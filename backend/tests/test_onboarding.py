@@ -22,5 +22,28 @@ class OnboardingServiceTests(unittest.TestCase):
         self.assertNotEqual(code, hashlib.sha256(code.encode()).hexdigest())
 
 
+class CompleteEndpointTests(unittest.TestCase):
+    def test_unknown_code_is_rejected_before_password_hashing(self):
+        from unittest.mock import MagicMock
+
+        from fastapi.testclient import TestClient
+
+        from backend.api import onboarding
+        from backend.main import app
+
+        session = MagicMock()
+        session.scalar.return_value = None  # No setup code matches the digest.
+        session_factory = MagicMock()
+        session_factory.return_value.__enter__.return_value = session
+        payload = dict(code="x" * 40, display_name="Admin", email="admin@example.org", password="a" * 12)
+        with patch.object(onboarding, "SessionLocal", session_factory), \
+                patch.object(onboarding, "password_hasher") as hasher:
+            response = TestClient(app).post("/setup/complete", json=payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "Invalid or expired setup code"})
+        hasher.hash.assert_not_called()
+        session_factory.begin.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

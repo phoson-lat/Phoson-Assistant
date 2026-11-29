@@ -9,10 +9,11 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.user import SetupCode, User
-from backend.schemas.onboarding import SetupComplete, SetupStatus
+from backend.schemas.onboarding import SetupComplete, SetupResult, SetupStatus
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 password_hasher = PasswordHasher()
+INVALID_CODE = "Invalid or expired setup code"
 
 
 def issue_setup_code(ttl_hours: int = 1) -> str:
@@ -32,26 +33,35 @@ def status():
         return {"completed": session.scalar(select(func.count()).select_from(User)) > 0}
 
 
-@router.post("/complete", status_code=201)
+def _code_is_usable(session, code: SetupCode | None) -> bool:
+    """A code is usable while unconsumed, unexpired, and before any account exists."""
+    return (code is not None and code.consumed_at is None and
+            code.expires_at > datetime.now(timezone.utc) and
+            not session.scalar(select(func.count()).select_from(User)))
+
+
+@router.post("/complete", status_code=201, response_model=SetupResult)
 def complete(payload: SetupComplete):
     digest = hashlib.sha256(payload.code.get_secret_value().encode()).hexdigest()
-    # Hash before acquiring the code row lock to minimize transaction time.
+    # Reject unknown codes before the deliberately expensive Argon2 hash so that
+    # unauthenticated requests cannot burn CPU and memory with arbitrary passwords.
+    with SessionLocal() as session:
+        if not _code_is_usable(session, session.scalar(select(SetupCode).where(SetupCode.digest == digest))):
+            raise HTTPException(status_code=400, detail=INVALID_CODE)
+    # Hash outside the row lock to minimize transaction time; the code is re-checked under the lock.
     password_hash = password_hasher.hash(payload.password.get_secret_value())
     try:
         with SessionLocal.begin() as session:
             code = session.scalar(select(SetupCode).where(SetupCode.digest == digest).with_for_update())
-            if (code is None or code.consumed_at is not None or
-                    code.expires_at <= datetime.now(timezone.utc) or
-                    session.scalar(select(func.count()).select_from(User))):
-                raise HTTPException(status_code=400, detail="Invalid or expired setup code")
+            if not _code_is_usable(session, code):
+                raise HTTPException(status_code=400, detail=INVALID_CODE)
             # Consume atomically with account creation; uniqueness and DB constraints are final safeguards.
             code.consumed_at = datetime.now(timezone.utc)
             user = User(display_name=payload.display_name, email=payload.email,
                         password_hash=password_hash, phone=payload.phone)
             session.add(user)
             session.flush()
-            result = {"id": user.id, "display_name": user.display_name, "email": user.email,
-                      "phone": user.phone, "is_admin": True}
-            return result
+            return SetupResult(id=user.id, display_name=user.display_name, email=user.email,
+                               phone=user.phone, is_admin=True)
     except IntegrityError:
-        raise HTTPException(status_code=400, detail="Invalid or expired setup code") from None
+        raise HTTPException(status_code=400, detail=INVALID_CODE) from None

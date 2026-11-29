@@ -29,3 +29,13 @@ class SetupComplete(BaseModel):
 
 class SetupStatus(BaseModel):
     completed: bool
+
+
+class SetupResult(BaseModel):
+    """The created administrator; never includes the password, its hash, or the setup code."""
+
+    id: int
+    display_name: str
+    email: str
+    phone: str | None
+    is_admin: bool
