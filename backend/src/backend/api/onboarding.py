@@ -57,7 +57,7 @@ def complete(payload: SetupComplete):
                 raise HTTPException(status_code=400, detail=INVALID_CODE)
             # Consume atomically with account creation; uniqueness and DB constraints are final safeguards.
             code.consumed_at = datetime.now(timezone.utc)
-            user = User(display_name=payload.display_name, email=payload.email,
+            user = User(display_name=payload.display_name, email=payload.email.strip().casefold(),
                         password_hash=password_hash, phone=payload.phone)
             session.add(user)
             session.flush()

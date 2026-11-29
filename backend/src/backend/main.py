@@ -4,9 +4,11 @@ from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 
 from backend.api.onboarding import router as onboarding_router
+from backend.api.auth import router as auth_router
 
 app = FastAPI(root_path="/api")
 app.include_router(onboarding_router)
+app.include_router(auth_router)
 
 
 @app.exception_handler(RequestValidationError)
