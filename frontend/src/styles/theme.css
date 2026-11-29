@@ -1,0 +1,186 @@
+/*
+ * Phoson theme ported from Phoson-Desktop (src/styles/theme.css).
+ *
+ * Flat surfaces with 1px hairlines, no glassmorphism, shadows, or glow, and a
+ * single violet accent used sparingly. `globals.css` remains the token source;
+ * this file overrides the heavy tokens for the light and dark variants.
+ */
+
+:root {
+  --phoson-surface: #ffffff;
+  --phoson-surface-2: #f7f7f8;
+  --phoson-hairline: #e6e6e8;
+
+  /* No decorative depth: borders express hierarchy. */
+  --dashboard-shell: none;
+  --dashboard-radial-primary: transparent;
+  --dashboard-radial-secondary: transparent;
+  --dashboard-panel: var(--phoson-surface);
+  --dashboard-panel-strong: var(--phoson-surface-2);
+  --dashboard-panel-soft: transparent;
+  --dashboard-border: var(--phoson-hairline);
+  --dashboard-hover: rgba(0, 0, 0, 0.04);
+  --dashboard-active: rgba(91, 46, 255, 0.10);
+  --dashboard-accent-border: rgba(91, 46, 255, 0.30);
+  --dashboard-accent-glow: none;
+  --dashboard-shadow: none;
+  --dashboard-shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.14);
+  --glow: transparent;
+  --grid-line: transparent;
+  --radius: 0.625rem; /* 10px */
+}
+
+.dark {
+  --phoson-surface: #111112;
+  --phoson-surface-2: #17171a;
+  --phoson-hairline: #242428;
+  --muted-foreground: #8b8b93;
+  --dashboard-hover: rgba(255, 255, 255, 0.045);
+  --dashboard-shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Shell: no radial gradient or grid ───────────────────────────────────── */
+.dashboard-shell-overlay {
+  background: var(--background);
+}
+.grid-bg {
+  background-image: none;
+}
+.glow-violet {
+  box-shadow: none;
+}
+
+/* ── Panels: flat + hairline ─────────────────────────────────────────────── */
+.dashboard-panel,
+.dashboard-panel-strong {
+  background: var(--phoson-surface);
+  border-color: var(--phoson-hairline);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.dashboard-panel-strong {
+  background: var(--phoson-surface-2);
+}
+.dashboard-glow {
+  box-shadow: none;
+}
+
+
+/* ── Badges: hairline pill chip, no fill ─────────────────────────────────── */
+[data-slot="badge"] {
+  background: transparent;
+  border: 1px solid var(--phoson-hairline);
+  border-radius: 9999px;
+  padding-inline: 0.55rem;
+  color: var(--muted-foreground);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+[data-slot="badge"] svg {
+  opacity: 0.7;
+}
+
+/* ── Sidebar: the only elevated surface ──────────────────────────────────── */
+:root {
+  --phoson-sidebar-shadow: 4px 0 24px rgba(0, 0, 0, 0.06);
+}
+.dark {
+  --phoson-sidebar-shadow: 4px 0 28px rgba(0, 0, 0, 0.42);
+}
+.app-sidebar {
+  box-shadow: var(--phoson-sidebar-shadow);
+}
+
+/* ── Onboarding: animated entrances ─────────────────────────────────────── */
+@keyframes phoson-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+@keyframes phoson-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes phoson-dot-fill {
+  from {
+    transform: scaleX(0.3);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.phoson-step-in {
+  animation: phoson-step-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes phoson-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+.phoson-text-in {
+  animation: phoson-text-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.phoson-pop {
+  animation: phoson-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.phoson-dot-fill {
+  animation: phoson-dot-fill 0.3s ease-out both;
+}
+
+/* Staggered entrance for direct children (up to 16). */
+.phoson-stagger > * {
+  animation: phoson-step-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.phoson-stagger > *:nth-child(1) { animation-delay: 0.03s; }
+.phoson-stagger > *:nth-child(2) { animation-delay: 0.06s; }
+.phoson-stagger > *:nth-child(3) { animation-delay: 0.09s; }
+.phoson-stagger > *:nth-child(4) { animation-delay: 0.12s; }
+.phoson-stagger > *:nth-child(5) { animation-delay: 0.15s; }
+.phoson-stagger > *:nth-child(6) { animation-delay: 0.18s; }
+.phoson-stagger > *:nth-child(7) { animation-delay: 0.21s; }
+.phoson-stagger > *:nth-child(8) { animation-delay: 0.24s; }
+.phoson-stagger > *:nth-child(9) { animation-delay: 0.27s; }
+.phoson-stagger > *:nth-child(10) { animation-delay: 0.30s; }
+.phoson-stagger > *:nth-child(11) { animation-delay: 0.33s; }
+.phoson-stagger > *:nth-child(12) { animation-delay: 0.36s; }
+.phoson-stagger > *:nth-child(13) { animation-delay: 0.39s; }
+.phoson-stagger > *:nth-child(14) { animation-delay: 0.42s; }
+.phoson-stagger > *:nth-child(15) { animation-delay: 0.45s; }
+.phoson-stagger > *:nth-child(16) { animation-delay: 0.48s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .phoson-step-in,
+  .phoson-text-in,
+  .phoson-pop,
+  .phoson-dot-fill,
+  .phoson-stagger > * {
+    animation: none;
+  }
+}

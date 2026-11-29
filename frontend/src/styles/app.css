@@ -1,0 +1,25 @@
+/*
+ * Shell adjustments for the web build, mirroring Phoson-Desktop's app.css.
+ *
+ * `globals.css` references `var(--font-dm-sans)`; the font itself is loaded via
+ * <link> in index.html, so the variable is defined here.
+ */
+
+:root {
+  --font-dm-sans: "DM Sans";
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
