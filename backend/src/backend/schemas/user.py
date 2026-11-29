@@ -4,7 +4,7 @@ import re
 from datetime import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 class StrictModel(BaseModel):
@@ -12,7 +12,6 @@ class StrictModel(BaseModel):
 
 
 def validate_email(value: str) -> str:
-    # Practical syntax check without introducing an email-validation dependency.
     if len(value) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
         raise ValueError("email must be a valid email address")
     return value
@@ -23,6 +22,7 @@ class UserProfile(StrictModel):
 
     display_name: str = Field(min_length=1, max_length=100)
     email: str
+    phone: str | None = Field(default=None, max_length=32)
 
     _validate_email = field_validator("email")(validate_email)
 
@@ -32,6 +32,7 @@ class UserProfilePatch(StrictModel):
 
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     email: str | None = None
+    phone: str | None = Field(default=None, max_length=32)
 
     @field_validator("display_name", "email")
     @classmethod
@@ -40,6 +41,18 @@ class UserProfilePatch(StrictModel):
             raise ValueError("null is not a valid value for this field")
         if info.field_name == "email":
             return validate_email(value)
+        return value
+
+
+class PasswordChange(StrictModel):
+    current_password: SecretStr
+    new_password: SecretStr = Field(min_length=12, max_length=128)
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def passwords_not_blank(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("password must not be blank")
         return value
 
 
@@ -102,7 +115,8 @@ class UserPreferences(StrictModel):
         return value
 
 
-class UserPreferencesPatch(StrictModel):
+class UserPreferencesPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     language: str | None = Field(default=None, min_length=2, max_length=35)
     timezone: str | None = None
     notifications: NotificationPreferencesPatch | None = None

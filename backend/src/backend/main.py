@@ -5,10 +5,16 @@ from fastapi.encoders import jsonable_encoder
 
 from backend.api.onboarding import router as onboarding_router
 from backend.api.auth import router as auth_router
+from backend.api.avatar import router as avatar_router
+from backend.api.users import router as users_router
+from backend.api.preferences import router as preferences_router
 
 app = FastAPI(root_path="/api")
 app.include_router(onboarding_router)
 app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(preferences_router)
+app.include_router(avatar_router)
 
 
 @app.exception_handler(RequestValidationError)

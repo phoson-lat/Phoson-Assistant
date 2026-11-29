@@ -19,6 +19,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
     volumes:
       - ./backend/src:/app/src
+      - avatar_dev_data:/app/data/avatars
     depends_on:
       db:
         condition: service_healthy
@@ -47,3 +48,4 @@ services:
 
 volumes:
   postgres_dev_data:
+  avatar_dev_data:
