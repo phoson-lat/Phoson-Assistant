@@ -12,14 +12,13 @@ import { PREVIEW_ALLOWED, useSession } from '@/lib/session'
 function errorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
   if (error.status === 0) return error.message
-  if (error.status === 400 || error.status === 401 || error.status === 422) return 'Incorrect email or password.'
-  if (error.status === 404 || error.status === 405) return 'Sign-in is not available on this server yet.'
+  if (error.status === 401 || error.status === 422) return 'Incorrect email or password.'
   if (error.status === 429) return 'Too many attempts. Wait a moment and try again.'
   return error.message
 }
 
 export default function LoginPage() {
-  const { signedIn, enterPreview } = useSession()
+  const { signedIn, enterPreview, signOutReason } = useSession()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -32,7 +31,7 @@ export default function LoginPage() {
     setBusy(true)
     setError('')
     try {
-      const user = await login(email.trim(), password)
+      const { user } = await login(email.trim(), password)
       setPassword('')
       // The login gate now redirects to the screen that was requested before sign-in.
       signedIn(user)
@@ -60,6 +59,11 @@ export default function LoginPage() {
             Sign in to Phoson
           </h1>
           <p className="mt-1.5 text-sm text-muted-foreground">Use the administrator account created during setup.</p>
+          {signOutReason && (
+            <p role="status" className="mt-4 rounded-[var(--radius)] border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-3 py-2 text-xs">
+              {signOutReason}
+            </p>
+          )}
 
           <form noValidate onSubmit={onSubmit} className="mt-8 space-y-4">
             <div className="space-y-1.5">

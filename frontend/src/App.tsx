@@ -11,7 +11,7 @@ import ChannelsPage from '@/features/channels/ChannelsPage'
 import ChatPage from '@/features/chat/ChatPage'
 import IntegrationsPage from '@/features/integrations/IntegrationsPage'
 import OnboardingPage from '@/features/onboarding/OnboardingPage'
-import SettingsPage from '@/features/settings/SettingsPage'
+import { SettingsDialog, SettingsRedirect } from '@/features/settings/SettingsDialog'
 import TasksPage from '@/features/tasks/TasksPage'
 import { ThreadsProvider } from '@/lib/threads'
 import ToolsPage from '@/features/tools/ToolsPage'
@@ -25,7 +25,6 @@ const SECTION_TITLES: Record<string, string> = {
   channels: 'Channels',
   tools: 'Tools',
   integrations: 'Integrations',
-  settings: 'Settings',
 }
 
 function useIsMobile() {
@@ -76,12 +75,14 @@ function Layout() {
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
             <Route path="/integrations" element={<IntegrationsPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/settings/:section" element={<SettingsPage />} />
+            <Route path="/settings" element={<SettingsRedirect />} />
+            <Route path="/settings/:section" element={<SettingsRedirect />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />
           </Routes>
         </div>
       </main>
+      {/* Opens over any screen when the URL has ?settings=<section>. */}
+      <SettingsDialog />
     </div>
   )
 }

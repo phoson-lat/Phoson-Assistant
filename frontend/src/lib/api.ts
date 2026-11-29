@@ -5,6 +5,58 @@
 
 const API_BASE = '/api'
 
+/*
+ * Session token from POST /auth/login, sent as `Authorization: Bearer`.
+ * It lives in localStorage so a sign-in survives reloads and new tabs until it
+ * expires (12 hours) or the user signs out.
+ */
+const TOKEN_KEY = 'phoson.session'
+
+type StoredToken = { token: string; expiresAt: string }
+
+// Fallback when storage is unavailable (private windows, blocked site data).
+let memoryToken: StoredToken | null = null
+
+const isLive = (stored: StoredToken | null): stored is StoredToken => Boolean(stored?.token) && Date.parse(stored!.expiresAt) > Date.now()
+
+function readStored(): StoredToken | null {
+  try {
+    const stored = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as StoredToken | null
+    if (isLive(stored)) return stored
+    localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Unreadable or unavailable storage counts as no stored session.
+  }
+  return null
+}
+
+function storeToken(token: string, expiresAt: string) {
+  const stored = { token, expiresAt }
+  memoryToken = null
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(stored))
+  } catch {
+    // Without storage the session still works until the page reloads. Storage
+    // stays the source of truth otherwise, so signing out in another tab applies here too.
+    memoryToken = stored
+  }
+}
+
+export function clearToken() {
+  memoryToken = null
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+function currentToken(): StoredToken | null {
+  const stored = readStored()
+  if (stored) return stored
+  return isLive(memoryToken) ? memoryToken : null
+}
+
 /** A failed API call. `fields` maps request body fields to validation messages (HTTP 422). */
 export class ApiError extends Error {
   constructor(
@@ -22,31 +74,59 @@ type ValidationIssue = { loc?: (string | number)[]; msg?: string }
 // FastAPI prefixes custom validator messages with "Value error, ".
 const cleanMessage = (msg: string) => msg.replace(/^Value error, /, '')
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+// Lets the session react when the server rejects the stored token mid-use.
+const unauthorizedListeners = new Set<() => void>()
+
+/** Subscribe to "the server rejected our session"; returns the unsubscribe function. */
+export function onUnauthorized(listener: () => void) {
+  unauthorizedListeners.add(listener)
+  return () => void unauthorizedListeners.delete(listener)
+}
+
+/** Sends an authenticated request and returns the successful response; throws ApiError otherwise. */
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const token = currentToken()?.token
   let response: Response
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
+      headers: {
+        Accept: 'application/json',
+        // FormData bodies set their own multipart boundary.
+        ...(typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
     })
   } catch {
     throw new ApiError(0, 'Could not reach the server. Check that it is running and try again.')
   }
+  if (response.ok) return response
+
+  if (response.status === 401 && token) {
+    // A rejected token is useless; forget it so the app falls back to sign-in.
+    clearToken()
+    unauthorizedListeners.forEach(listener => listener())
+  }
 
   const body: unknown = await response.json().catch(() => null)
-  if (response.ok) return body as T
-
   const detail = (body as { detail?: unknown } | null)?.detail
   if (Array.isArray(detail)) {
     const fields: Record<string, string> = {}
     for (const issue of detail as ValidationIssue[]) {
-      // loc looks like ["body", "<field>"]; keep the first message per field.
+      // loc looks like ["body", "<field>", ...]; keep the first message per top-level field.
       const field = issue.loc?.[0] === 'body' ? issue.loc[1] : undefined
       if (typeof field === 'string' && issue.msg && !fields[field]) fields[field] = cleanMessage(issue.msg)
     }
     throw new ApiError(response.status, 'Some fields are invalid.', fields)
   }
   throw new ApiError(response.status, typeof detail === 'string' ? detail : `Request failed with status ${response.status}.`)
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init)
+  if (response.status === 204) return null as T
+  return (await response.json().catch(() => null)) as T
 }
 
 export type SetupStatus = { completed: boolean }
@@ -72,25 +152,97 @@ export const getSetupStatus = () => request<SetupStatus>('/setup/status')
 export const completeSetup = (payload: SetupRequest) =>
   request<SetupResult>('/setup/complete', { method: 'POST', body: JSON.stringify(payload) })
 
-/*
- * Authentication. The server does not implement these endpoints yet; the
- * client targets this contract so sign-in works as soon as they exist:
- *   GET  /api/auth/session  -> 200 SessionUser, or 401 when signed out
- *   POST /api/auth/login    -> 200 SessionUser and an HttpOnly session cookie
- * Same-origin fetches send the cookie automatically.
- */
+/* Authentication */
 
-export type SessionUser = { id: number; display_name: string; email: string }
+export type SessionUser = {
+  id: number
+  display_name: string
+  email: string
+  is_admin: boolean
+  /** Not returned by /auth/me yet; filled in after a profile update. */
+  phone?: string | null
+}
 
-/** The signed-in user, or null when there is no valid session (or no auth API yet). */
+type LoginResponse = { access_token: string; token_type: string; expires_at: string; user: SessionUser }
+
+/** The signed-in user, or null without a valid session. Throws only when the server is unreachable. */
 export async function getSession(): Promise<SessionUser | null> {
+  if (!currentToken()) return null
   try {
-    return await request<SessionUser>('/auth/session')
+    return await request<SessionUser>('/auth/me')
   } catch (error) {
-    if (error instanceof ApiError && error.status !== 0) return null
+    if (error instanceof ApiError && error.status === 401) return null
     throw error
   }
 }
 
-export const login = (email: string, password: string) =>
-  request<SessionUser>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
+export async function login(email: string, password: string): Promise<{ user: SessionUser; expiresAt: string }> {
+  const result = await request<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
+  storeToken(result.access_token, result.expires_at)
+  return { user: result.user, expiresAt: result.expires_at }
+}
+
+/** Revokes the session on the server; the local token is dropped even if that fails. */
+export async function logout() {
+  try {
+    if (currentToken()) await request<null>('/auth/logout', { method: 'POST' })
+  } catch {
+    // Already expired or revoked, or the server is down: signing out locally is enough.
+  } finally {
+    clearToken()
+  }
+}
+
+/** When the stored session expires, or null without one. */
+export const sessionExpiresAt = () => currentToken()?.expiresAt ?? null
+
+/* Account */
+
+export type UserProfile = { display_name: string; email: string; phone: string | null }
+
+/** Partial update: omitted fields stay unchanged; `phone: null` removes the number. */
+export const updateProfile = (patch: Partial<UserProfile>) =>
+  request<UserProfile>('/users/me', { method: 'PATCH', body: JSON.stringify(patch) })
+
+/** Succeeds with no body. The server then revokes every session, including this one. */
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  request<null>('/users/me/password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  })
+
+export type QuietHours = { start: string; end: string }
+
+export type UserPreferences = {
+  language: string
+  timezone: string
+  notifications: { enabled: boolean; quiet_hours: QuietHours | null }
+}
+
+export type UserPreferencesPatch = {
+  language?: string
+  timezone?: string
+  notifications?: { enabled?: boolean; quiet_hours?: QuietHours | null }
+}
+
+export const getPreferences = () => request<UserPreferences>('/users/me/preferences')
+
+export const updatePreferences = (patch: UserPreferencesPatch) =>
+  request<UserPreferences>('/users/me/preferences', { method: 'PATCH', body: JSON.stringify(patch) })
+
+/** The profile photo, or null when none was uploaded. Needs the bearer token, so it cannot be a plain <img src>. */
+export async function getAvatar(): Promise<Blob | null> {
+  try {
+    return await (await send('/users/me/avatar', { headers: { Accept: 'image/*' } })).blob()
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
+/** Expects a JPEG, PNG or WebP of at most 5 MB and 4096 px; use renderCrop() to produce one. */
+export async function uploadAvatar(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  await send('/users/me/avatar', { method: 'POST', body: form })
+}

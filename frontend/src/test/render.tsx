@@ -13,12 +13,17 @@ export const SIGNED_IN: SessionValue = {
   server: 'ready',
   setupCompleted: true,
   setupJustCompleted: false,
-  user: { id: 1, display_name: 'Administrator', email: 'admin@example.org' },
+  user: { id: 1, display_name: 'Administrator', email: 'admin@example.org', is_admin: true },
   preview: false,
   recheck: noop,
   markSetupCompleted: noop,
   signedIn: noop,
   enterPreview: noop,
+  signOut: async () => {},
+  signOutReason: null,
+  updateUser: noop,
+  avatarUrl: null,
+  reloadAvatar: async () => {},
 }
 
 /** Provides a fixed session so screens render without network calls. */
@@ -31,12 +36,14 @@ export function renderAt(path: string, routePattern: string, element: ReactEleme
   return render(
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <ThreadsProvider>
-          <Routes>
-            <Route path={routePattern} element={element} />
-            <Route path="*" element={<p>Redirected</p>} />
-          </Routes>
-        </ThreadsProvider>
+        <StaticSession>
+          <ThreadsProvider>
+            <Routes>
+              <Route path={routePattern} element={element} />
+              <Route path="*" element={<p>Redirected</p>} />
+            </Routes>
+          </ThreadsProvider>
+        </StaticSession>
       </MemoryRouter>
     </ThemeProvider>,
   )

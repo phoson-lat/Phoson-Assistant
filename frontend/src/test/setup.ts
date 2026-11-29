@@ -23,3 +23,21 @@ Object.defineProperty(window, 'matchMedia', {
     dispatchEvent: () => false,
   }),
 })
+
+// jsdom lacks ResizeObserver; Radix measures some controls (Switch) with it.
+if (!('ResizeObserver' in window)) {
+  Object.defineProperty(window, 'ResizeObserver', {
+    configurable: true,
+    value: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  })
+}
+
+// jsdom lacks object URLs; image previews and avatar blobs use them.
+if (typeof URL.createObjectURL !== 'function') {
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:test' })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} })
+}

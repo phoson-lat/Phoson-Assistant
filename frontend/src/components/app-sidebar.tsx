@@ -1,10 +1,13 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
-import { Bot, ListChecks, Plug, Radio, Search, Settings, SquarePen, Wrench, X } from 'lucide-react'
+import { Bot, ListChecks, LogOut, Plug, Radio, Search, Settings, SquarePen, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ChannelIcon } from '@/components/channel-icon'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { UserAvatar } from '@/components/user-avatar'
+import { useSettingsDialog } from '@/features/settings/SettingsDialog'
+import { useSession } from '@/lib/session'
 import { useThreads } from '@/lib/threads'
 import { cn } from '@/lib/utils'
 
@@ -72,6 +75,8 @@ interface AppSidebarProps {
 
 export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSidebarProps) {
   const { threads } = useThreads()
+  const { user, signOut, avatarUrl } = useSession()
+  const { section: settingsSection, open: openSettings } = useSettingsDialog()
   // Close the mobile drawer with Escape (in addition to the overlay).
   useEffect(() => {
     if (!mobile || !open) return
@@ -151,28 +156,43 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
 
           {/* Footer: identity + theme and settings */}
           <div className="flex items-center gap-0.5 border-t border-[var(--dashboard-border)] px-2 py-2">
-            <div className="grid size-7 shrink-0 place-items-center rounded-full border border-[var(--dashboard-border)]">
-              <PhosonLogo size={16} showText={false} />
-            </div>
+            {user ? (
+              <UserAvatar name={user.display_name} src={avatarUrl} />
+            ) : (
+              <div className="grid size-7 shrink-0 place-items-center rounded-full border border-[var(--dashboard-border)]">
+                <PhosonLogo size={16} showText={false} />
+              </div>
+            )}
             <div className="min-w-0 flex-1 pl-2 leading-tight">
-              <div className="truncate text-[0.72rem]">Administrator</div>
-              <div className="truncate text-[0.62rem] text-muted-foreground">Phoson Assistant · Preview</div>
+              <div className="truncate text-[0.72rem]">{user?.display_name ?? 'Preview'}</div>
+              <div className="truncate text-[0.62rem] text-muted-foreground">{user?.email ?? 'Not signed in'}</div>
             </div>
             <ThemeToggle />
-            <NavLink
-              to="/settings"
-              onClick={onNavigate}
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate?.()
+                openSettings()
+              }}
               title="Settings"
               aria-label="Settings"
-              className={({ isActive }) =>
-                cn(
-                  'grid size-8 shrink-0 place-items-center rounded-lg transition-colors dashboard-hover hover:text-foreground',
-                  isActive ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-muted-foreground',
-                )
-              }
+              aria-haspopup="dialog"
+              className={cn(
+                'grid size-8 shrink-0 place-items-center rounded-lg transition-colors dashboard-hover hover:text-foreground',
+                settingsSection ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-muted-foreground',
+              )}
             >
               <Settings className="size-[1.05rem]" />
-            </NavLink>
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              title={user ? 'Sign out' : 'Leave preview'}
+              aria-label={user ? 'Sign out' : 'Leave preview'}
+              className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
+            >
+              <LogOut className="size-[1.05rem]" />
+            </button>
           </div>
         </div>
       </aside>

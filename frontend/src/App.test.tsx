@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import App from './App'
 import { renderApp } from '@/test/render'
@@ -26,5 +26,16 @@ describe('App shell', () => {
   it('redirects unknown paths to chat', () => {
     renderApp('/nowhere', <App />)
     expect(screen.getByRole('heading', { name: 'What should your agents work on?' })).toBeInTheDocument()
+  })
+
+  it('opens settings as a modal over the current screen', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ language: 'en', timezone: 'UTC', notifications: { enabled: true, quiet_hours: null } }), { status: 200 })))
+    renderApp('/tasks', <App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    expect(within(dialog).getByRole('button', { name: 'Account' })).toHaveAttribute('aria-current', 'page')
+    // The screen behind stays mounted.
+    expect(screen.getByRole('heading', { name: 'Tasks', level: 1, hidden: true })).toBeInTheDocument()
+    vi.unstubAllGlobals()
   })
 })

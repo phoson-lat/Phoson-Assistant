@@ -23,13 +23,22 @@ function mockServer(routes: Record<string, Reply | Reply[]>) {
 
 const pending = { status: 200, body: { completed: false } }
 const completed = { status: 200, body: { completed: true } }
-const signedOut = { status: 401, body: { detail: 'Not authenticated' } }
-const admin = { status: 200, body: { id: 1, display_name: 'Alex', email: 'alex@example.com' } }
-const notFound = { status: 404, body: { detail: 'Not Found' } }
+const unauthorized = { status: 401, body: { detail: 'Invalid or expired session' } }
+const ALEX = { id: 1, display_name: 'Alex', email: 'alex@example.com', is_admin: true }
+const me = { status: 200, body: ALEX }
+const noAvatar = { status: 404, body: { detail: 'Avatar not found' } }
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+const loginOk = { status: 200, body: { access_token: 'token-123', token_type: 'bearer', expires_at: inHours(12), user: ALEX } }
+
+/** A session saved by an earlier sign-in. */
+const storeSession = (token = 'token-123', expiresAt = inHours(12)) =>
+  localStorage.setItem('phoson.session', JSON.stringify({ token, expiresAt }))
+
+const authHeader = (init: unknown) => ((init as RequestInit).headers as Record<string, string>).Authorization
 
 describe('redirectFor', () => {
   const base = { setupCompleted: true, setupJustCompleted: false, user: null, preview: false }
-  const user = { id: 1, display_name: 'Alex', email: 'alex@example.com' }
+  const user = { id: 1, display_name: 'Alex', email: 'alex@example.com', is_admin: true }
 
   it('sends everything to onboarding until setup is done', () => {
     const state = { ...base, setupCompleted: false }
@@ -72,20 +81,42 @@ describe('app start-up', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('asks for sign-in when setup is done and there is no session', async () => {
-    mockServer({ '/api/setup/status': completed, '/api/auth/session': signedOut })
+  it('asks for sign-in when setup is done and there is no stored session', async () => {
+    const fetchMock = mockServer({ '/api/setup/status': completed })
     renderApp('/tasks', <App />, 'live')
     expect(await screen.findByRole('heading', { name: 'Sign in to Phoson' })).toBeInTheDocument()
+    // Without a token there is nothing to check against /auth/me.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('opens the requested screen when a session exists', async () => {
-    mockServer({ '/api/setup/status': completed, '/api/auth/session': admin })
+  it('opens the requested screen when the stored session is valid', async () => {
+    storeSession()
+    const fetchMock = mockServer({ '/api/setup/status': completed, '/api/auth/me': me, '/api/users/me/avatar': noAvatar })
     renderApp('/tasks', <App />, 'live')
     expect(await screen.findByRole('heading', { name: 'Tasks', level: 1 })).toBeInTheDocument()
+    expect(authHeader(fetchMock.mock.calls[1][1])).toBe('Bearer token-123')
+    expect(screen.getByText('alex@example.com')).toBeInTheDocument()
+  })
+
+  it('drops a token the server rejects and asks for sign-in', async () => {
+    storeSession('revoked')
+    mockServer({ '/api/setup/status': completed, '/api/auth/me': unauthorized })
+    renderApp('/tasks', <App />, 'live')
+    expect(await screen.findByRole('heading', { name: 'Sign in to Phoson' })).toBeInTheDocument()
+    expect(localStorage.getItem('phoson.session')).toBeNull()
+  })
+
+  it('ignores an expired token without asking the server', async () => {
+    storeSession('old', inHours(-1))
+    const fetchMock = mockServer({ '/api/setup/status': completed })
+    renderApp('/tasks', <App />, 'live')
+    expect(await screen.findByRole('heading', { name: 'Sign in to Phoson' })).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('sends signed-in people away from onboarding', async () => {
-    mockServer({ '/api/setup/status': completed, '/api/auth/session': admin })
+    storeSession()
+    mockServer({ '/api/setup/status': completed, '/api/auth/me': me, '/api/users/me/avatar': noAvatar })
     renderApp('/onboarding', <App />, 'live')
     expect(await screen.findByRole('heading', { name: 'What should your agents work on?' })).toBeInTheDocument()
   })
@@ -98,28 +129,46 @@ describe('app start-up', () => {
     expect(await screen.findByRole('heading', { name: 'Welcome to Phoson' })).toBeInTheDocument()
   })
 
-  it('signs in and returns to the screen that was requested', async () => {
-    const fetchMock = mockServer({ '/api/setup/status': completed, '/api/auth/session': signedOut, '/api/auth/login': admin })
+  it('signs in, stores the token, and returns to the screen that was requested', async () => {
+    const fetchMock = mockServer({ '/api/setup/status': completed, '/api/auth/login': loginOk, '/api/users/me/avatar': noAvatar })
     renderApp('/tasks', <App />, 'live')
-    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'alex@example.com' } })
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: ' alex@example.com ' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse-battery' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('heading', { name: 'Tasks', level: 1 })).toBeInTheDocument()
-    const init = fetchMock.mock.calls[2][1] as RequestInit
+    const init = fetchMock.mock.calls[1][1] as RequestInit
     expect(JSON.parse(init.body as string)).toEqual({ email: 'alex@example.com', password: 'correct-horse-battery' })
+    expect(JSON.parse(localStorage.getItem('phoson.session')!).token).toBe('token-123')
   })
 
-  it('says when the server has no sign-in yet', async () => {
-    mockServer({ '/api/setup/status': completed, '/api/auth/session': notFound, '/api/auth/login': notFound })
+  it('shows a generic message for wrong credentials', async () => {
+    mockServer({ '/api/setup/status': completed, '/api/auth/login': { status: 401, body: { detail: 'Invalid email or password' } } })
     renderApp('/login', <App />, 'live')
     fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'alex@example.com' } })
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse-battery' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-in is not available on this server yet.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect email or password.')
+    expect(localStorage.getItem('phoson.session')).toBeNull()
+  })
+
+  it('signs out by revoking the token and returning to sign-in', async () => {
+    storeSession()
+    const fetchMock = mockServer({
+      '/api/setup/status': completed,
+      '/api/auth/me': me,
+      '/api/users/me/avatar': noAvatar,
+      '/api/auth/logout': { status: 204, body: null },
+    })
+    renderApp('/chat', <App />, 'live')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in to Phoson' })).toBeInTheDocument()
+    const logoutCall = fetchMock.mock.calls.find(([input]) => String(input) === '/api/auth/logout')
+    expect(authHeader(logoutCall?.[1])).toBe('Bearer token-123')
+    expect(localStorage.getItem('phoson.session')).toBeNull()
   })
 
   it('opens the development preview from the sign-in screen', async () => {
-    mockServer({ '/api/setup/status': completed, '/api/auth/session': signedOut })
+    mockServer({ '/api/setup/status': completed })
     renderApp('/login', <App />, 'live')
     fireEvent.click(await screen.findByRole('button', { name: /open the preview without signing in/i }))
     expect(await screen.findByRole('heading', { name: 'What should your agents work on?' })).toBeInTheDocument()
