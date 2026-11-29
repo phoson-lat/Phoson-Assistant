@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
 import OnboardingPage from './OnboardingPage'
+import { StaticSession } from '@/test/render'
 
 const CODE = 'c'.repeat(64)
 
@@ -20,12 +21,15 @@ function mockFetch(...replies: Reply[]) {
   return fetchMock
 }
 
-const notCompleted = { status: 200, body: { completed: false } }
+const markSetupCompleted = vi.fn()
 
+/** The route gate renders onboarding only while setup is pending, so no status request happens here. */
 function renderPage() {
   render(
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <OnboardingPage />
+      <StaticSession value={{ setupCompleted: false, user: null, markSetupCompleted }}>
+        <OnboardingPage />
+      </StaticSession>
     </MemoryRouter>,
   )
 }
@@ -33,8 +37,7 @@ function renderPage() {
 const continueButton = () => screen.getByRole('button', { name: /continue/i })
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
-async function reachAccountStep() {
-  await waitFor(() => expect(continueButton()).toBeEnabled())
+function reachAccountStep() {
   fireEvent.click(continueButton())
   type('Setup code', CODE)
   fireEvent.click(continueButton())
@@ -49,36 +52,19 @@ function fillAccount() {
 }
 
 describe('onboarding', () => {
-  beforeEach(() => vi.unstubAllGlobals())
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    markSetupCompleted.mockClear()
+  })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('lets people skip to the app preview', () => {
-    mockFetch(notCompleted)
+  it('offers a development-only skip to the app preview', () => {
     renderPage()
     expect(screen.getByRole('link', { name: 'Skip to the app preview' })).toHaveAttribute('href', '/chat')
   })
 
-  it('shows a finished state when setup was already completed', async () => {
-    mockFetch({ status: 200, body: { completed: true } })
+  it('validates each step on the client before moving on', () => {
     renderPage()
-    expect(await screen.findByRole('heading', { name: 'Setup already completed' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /open phoson/i })).toHaveAttribute('href', '/chat')
-  })
-
-  it('blocks setup until the server is reachable and offers a retry', async () => {
-    const fetchMock = mockFetch(new TypeError('Failed to fetch'), notCompleted)
-    renderPage()
-    expect(await screen.findByText('Cannot reach the server')).toBeInTheDocument()
-    expect(continueButton()).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
-    await waitFor(() => expect(continueButton()).toBeEnabled())
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('validates each step on the client before moving on', async () => {
-    mockFetch(notCompleted)
-    renderPage()
-    await waitFor(() => expect(continueButton()).toBeEnabled())
     fireEvent.click(continueButton())
     type('Setup code', 'too-short')
     fireEvent.click(continueButton())
@@ -102,12 +88,12 @@ describe('onboarding', () => {
   })
 
   it('creates the administrator and never shows the password back', async () => {
-    const fetchMock = mockFetch(notCompleted, {
+    const fetchMock = mockFetch({
       status: 201,
       body: { id: 1, display_name: 'Alex', email: 'alex@example.com', phone: null, is_admin: true },
     })
     renderPage()
-    await reachAccountStep()
+    reachAccountStep()
     fillAccount()
     type('Email address', '  alex@example.com ')
     fireEvent.click(continueButton())
@@ -117,7 +103,9 @@ describe('onboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
 
     expect(await screen.findByRole('heading', { name: 'Your instance is ready' })).toBeInTheDocument()
-    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(markSetupCompleted).toHaveBeenCalledOnce()
+    expect(screen.getByRole('link', { name: /continue to sign in/i })).toHaveAttribute('href', '/login')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('/api/setup/complete')
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body as string)).toEqual({
@@ -130,9 +118,9 @@ describe('onboarding', () => {
   })
 
   it('sends people back to the code step when the server rejects the code', async () => {
-    mockFetch(notCompleted, { status: 400, body: { detail: 'Invalid or expired setup code' } })
+    mockFetch({ status: 400, body: { detail: 'Invalid or expired setup code' } })
     renderPage()
-    await reachAccountStep()
+    reachAccountStep()
     fillAccount()
     fireEvent.click(continueButton())
     fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
@@ -142,12 +130,12 @@ describe('onboarding', () => {
   })
 
   it('maps server validation errors to their fields', async () => {
-    mockFetch(notCompleted, {
+    mockFetch({
       status: 422,
       body: { detail: [{ type: 'value_error', loc: ['body', 'email'], msg: 'Value error, email must be a valid email address' }] },
     })
     renderPage()
-    await reachAccountStep()
+    reachAccountStep()
     fillAccount()
     fireEvent.click(continueButton())
     fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
@@ -157,9 +145,9 @@ describe('onboarding', () => {
   })
 
   it('keeps people on the review step when the server is unreachable', async () => {
-    mockFetch(notCompleted, new TypeError('Failed to fetch'))
+    mockFetch(new TypeError('Failed to fetch'))
     renderPage()
-    await reachAccountStep()
+    reachAccountStep()
     fillAccount()
     fireEvent.click(continueButton())
     fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))

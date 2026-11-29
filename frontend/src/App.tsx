@@ -5,6 +5,8 @@ import { Menu } from 'lucide-react'
 import { AppSidebar } from '@/components/app-sidebar'
 import { Button } from '@/components/ui/button'
 import AgentsPage from '@/features/agents/AgentsPage'
+import { Gate } from '@/features/auth/gate'
+import LoginPage from '@/features/auth/LoginPage'
 import ChannelsPage from '@/features/channels/ChannelsPage'
 import ChatPage from '@/features/chat/ChatPage'
 import IntegrationsPage from '@/features/integrations/IntegrationsPage'
@@ -84,16 +86,34 @@ function Layout() {
   )
 }
 
+// Every screen waits for the setup/session check, then goes to onboarding, sign-in or the app.
 export default function App() {
   return (
     <Routes>
-      <Route path="/onboarding" element={<OnboardingPage />} />
+      <Route
+        path="/onboarding"
+        element={
+          <Gate area="onboarding">
+            <OnboardingPage />
+          </Gate>
+        }
+      />
+      <Route
+        path="/login"
+        element={
+          <Gate area="login">
+            <LoginPage />
+          </Gate>
+        }
+      />
       <Route
         path="*"
         element={
-          <ThreadsProvider>
-            <Layout />
-          </ThreadsProvider>
+          <Gate area="app">
+            <ThreadsProvider>
+              <Layout />
+            </ThreadsProvider>
+          </Gate>
         }
       />
     </Routes>

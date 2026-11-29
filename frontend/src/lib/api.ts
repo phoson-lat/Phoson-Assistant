@@ -71,3 +71,26 @@ export const getSetupStatus = () => request<SetupStatus>('/setup/status')
 
 export const completeSetup = (payload: SetupRequest) =>
   request<SetupResult>('/setup/complete', { method: 'POST', body: JSON.stringify(payload) })
+
+/*
+ * Authentication. The server does not implement these endpoints yet; the
+ * client targets this contract so sign-in works as soon as they exist:
+ *   GET  /api/auth/session  -> 200 SessionUser, or 401 when signed out
+ *   POST /api/auth/login    -> 200 SessionUser and an HttpOnly session cookie
+ * Same-origin fetches send the cookie automatically.
+ */
+
+export type SessionUser = { id: number; display_name: string; email: string }
+
+/** The signed-in user, or null when there is no valid session (or no auth API yet). */
+export async function getSession(): Promise<SessionUser | null> {
+  try {
+    return await request<SessionUser>('/auth/session')
+  } catch (error) {
+    if (error instanceof ApiError && error.status !== 0) return null
+    throw error
+  }
+}
+
+export const login = (email: string, password: string) =>
+  request<SessionUser>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })

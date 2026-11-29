@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, RotateCw, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ApiError, completeSetup, getSetupStatus, type SetupResult } from '@/lib/api'
+import { ApiError, completeSetup, type SetupResult } from '@/lib/api'
+import { PREVIEW_ALLOWED, useSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 // Layout and motion follow Phoson-Desktop's features/onboarding.tsx.
@@ -103,25 +104,15 @@ function StepHeading({ title, children }: { title: string; children: ReactNode }
   )
 }
 
-type ServerState = 'loading' | 'ready' | 'completed' | 'unreachable'
-
 export default function OnboardingPage() {
-  const [server, setServer] = useState<ServerState>('loading')
+  // The route gate only renders this page while setup is pending or just finished here.
+  const { markSetupCompleted, enterPreview } = useSession()
   const [step, setStep] = useState(0)
   const [form, setForm] = useState<Form>(EMPTY_FORM)
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [created, setCreated] = useState<SetupResult | null>(null)
-
-  const checkStatus = useCallback(() => {
-    setServer('loading')
-    getSetupStatus()
-      .then(status => setServer(status.completed ? 'completed' : 'ready'))
-      .catch(() => setServer('unreachable'))
-  }, [])
-
-  useEffect(checkStatus, [checkStatus])
 
   const update = (field: Field) => (event: React.ChangeEvent<HTMLInputElement>) => {
     setForm(current => ({ ...current, [field]: event.target.value }))
@@ -163,6 +154,7 @@ export default function OnboardingPage() {
       // Drop the secrets from memory as soon as the server has them.
       setForm(current => ({ ...current, code: '', password: '', confirm: '' }))
       setCreated(result)
+      markSetupCompleted()
     } catch (error) {
       const apiError = error instanceof ApiError ? error : new ApiError(0, 'Something went wrong. Try again.')
       const fieldErrors = Object.fromEntries(Object.entries(apiError.fields).filter(([field]) => field in FIELD_STEP)) as Errors
@@ -187,7 +179,7 @@ export default function OnboardingPage() {
     else next()
   }
 
-  const finished = created !== null || server === 'completed'
+  const finished = created !== null
 
   return (
     <div className="dashboard-shell-overlay min-h-full overflow-y-auto">
@@ -222,14 +214,17 @@ export default function OnboardingPage() {
             ))}
           </div>
           <ThemeToggle />
-          <Link
-            to="/chat"
-            title="Skip to the app preview"
-            aria-label="Skip to the app preview"
-            className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
-          >
-            <X className="size-4" />
-          </Link>
+          {PREVIEW_ALLOWED && !finished && (
+            <Link
+              to="/chat"
+              onClick={enterPreview}
+              title="Skip to the app preview (development only)"
+              aria-label="Skip to the app preview"
+              className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
+            >
+              <X className="size-4" />
+            </Link>
+          )}
         </header>
 
         {/* ── Content (key replays the entrance animations) ─────────────── */}
@@ -238,12 +233,10 @@ export default function OnboardingPage() {
             {finished && (
               <div className="max-w-xl space-y-8">
                 <ShieldCheck className="phoson-pop size-12 text-success" />
-                <StepHeading title={created ? 'Your instance is ready' : 'Setup already completed'}>
-                  {created
-                    ? `${created.display_name} is now the administrator of this Phoson instance.`
-                    : 'This instance already has an administrator. Setup can only be completed once.'}
+                <StepHeading title="Your instance is ready">
+                  {created.display_name} is now the administrator of this Phoson instance. Sign in to start using it.
                 </StepHeading>
-                {created && (
+                {(
                   <dl className={cn(ANIM, 'divide-y divide-[var(--phoson-hairline)] border-y border-[var(--phoson-hairline)] text-sm')} style={at(220)}>
                     <div className="flex justify-between gap-4 py-3">
                       <dt className="text-muted-foreground">Administrator</dt>
@@ -268,17 +261,6 @@ export default function OnboardingPage() {
                   <p className={cn(ANIM, 'max-w-lg text-base text-muted-foreground')} style={at(180)}>
                     Create the administrator account for this self-hosted instance. You will need the one-time setup code printed by the server.
                   </p>
-                  {server === 'unreachable' && (
-                    <div className={ANIM} style={at(240)}>
-                      <Note title="Cannot reach the server" tone="danger">
-                        <p>Setup needs the Phoson server. Check that it is running, then try again.</p>
-                        <Button type="button" variant="outline" size="sm" className="mt-3" onClick={checkStatus}>
-                          <RotateCw />
-                          Try again
-                        </Button>
-                      </Note>
-                    </div>
-                  )}
                 </div>
                 <ul className="space-y-6 lg:pl-10">
                   {features.map((feature, i) => (
@@ -382,19 +364,18 @@ export default function OnboardingPage() {
               Back
             </Button>
           ) : (
-            <span className="text-xs text-muted-foreground">{server === 'loading' ? 'Checking server…' : 'Self-hosted administrator setup'}</span>
+            <span className="text-xs text-muted-foreground">Self-hosted administrator setup</span>
           )}
 
           {finished ? (
             <Button asChild>
-              <Link to="/chat">
-                Open Phoson
+              <Link to="/login">
+                Continue to sign in
                 <ChevronRight />
               </Link>
             </Button>
           ) : step < STEPS.length - 1 ? (
-            <Button type="submit" disabled={server !== 'ready'}>
-              {server === 'loading' && <Loader2 className="animate-spin" />}
+            <Button type="submit">
               Continue
               <ChevronRight />
             </Button>
