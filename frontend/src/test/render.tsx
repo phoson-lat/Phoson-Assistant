@@ -4,9 +4,13 @@ import type { ReactElement, ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { SessionContext, SessionProvider, type SessionValue } from '@/lib/session'
+import { ConversationsProvider } from '@/lib/conversations'
 import { ThreadsProvider } from '@/lib/threads'
 
 const noop = () => {}
+
+/** The development preview: no signed-in user, sample data everywhere. */
+export const PREVIEW: Partial<SessionValue> = { user: null, preview: true }
 
 /** A signed-in administrator on a reachable, set-up server. */
 export const SIGNED_IN: SessionValue = {
@@ -32,17 +36,19 @@ export function StaticSession({ value = {}, children }: { value?: Partial<Sessio
 }
 
 /** Render an element at a route, with the same providers as main.tsx. */
-export function renderAt(path: string, routePattern: string, element: ReactElement) {
+export function renderAt(path: string, routePattern: string, element: ReactElement, session: Partial<SessionValue> = {}) {
   return render(
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <StaticSession>
-          <ThreadsProvider>
-            <Routes>
-              <Route path={routePattern} element={element} />
-              <Route path="*" element={<p>Redirected</p>} />
-            </Routes>
-          </ThreadsProvider>
+        <StaticSession value={session}>
+          <ConversationsProvider>
+            <ThreadsProvider>
+              <Routes>
+                <Route path={routePattern} element={element} />
+                <Route path="*" element={<p>Redirected</p>} />
+              </Routes>
+            </ThreadsProvider>
+          </ConversationsProvider>
         </StaticSession>
       </MemoryRouter>
     </ThemeProvider>,

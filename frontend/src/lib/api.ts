@@ -98,7 +98,9 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
         ...init?.headers,
       },
     })
-  } catch {
+  } catch (error) {
+    // A deliberate cancel (leaving a conversation mid-stream) is not a server problem.
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError(0, 'Could not reach the server. Check that it is running and try again.')
   }
   if (response.ok) return response
@@ -246,3 +248,40 @@ export async function uploadAvatar(file: File) {
   form.append('file', file)
   await send('/users/me/avatar', { method: 'POST', body: form })
 }
+
+/* Conversations */
+
+export type Conversation = { id: number; title: string | null; created_at: string }
+
+export type ServerMessage = {
+  id: number
+  conversation_id: number
+  role: 'user' | 'assistant' | string
+  content: string
+  created_at: string
+}
+
+export type TaskStatus = 'queued' | 'running' | 'done' | 'failed'
+
+export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
+
+export const createConversation = (title: string | null) =>
+  request<Conversation>('/conversations', { method: 'POST', body: JSON.stringify({ title }) })
+
+export const listMessages = (conversationId: number, signal?: AbortSignal) =>
+  request<ServerMessage[]>(`/conversations/${conversationId}/messages`, { signal })
+
+/** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
+export const postMessage = (conversationId: number, content: string) =>
+  request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+
+/** The task answering a user message. Needed for its id: postMessage does not return it. */
+export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>
+  request<TaskInfo>(`/conversations/${conversationId}/messages/${messageId}/task`, { signal })
+
+/** Opens the task's Server-Sent Events stream; `lastEventId` resumes after that event. */
+export const openTaskEvents = (taskId: number, lastEventId: string | undefined, signal: AbortSignal) =>
+  send(`/tasks/${taskId}/events`, {
+    signal,
+    headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
+  })

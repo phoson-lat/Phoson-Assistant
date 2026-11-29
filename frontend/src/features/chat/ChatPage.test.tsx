@@ -1,12 +1,12 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { renderAt } from '@/test/render'
+import { PREVIEW, renderAt } from '@/test/render'
 import ChatPage from './ChatPage'
 
-describe('ChatPage', () => {
+describe('ChatPage (development preview)', () => {
   it('starts a new local conversation from a suggestion and labels the preview reply', () => {
-    renderAt('/chat', '/chat/:threadId?', <ChatPage />)
+    renderAt('/chat', '/chat/:threadId?', <ChatPage />, PREVIEW)
     expect(screen.getByRole('heading', { name: 'What should your agents work on?' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Draft a weekly status update' }))
     expect(screen.getByRole('heading', { name: 'Draft a weekly status update' })).toBeInTheDocument()
@@ -15,7 +15,7 @@ describe('ChatPage', () => {
   })
 
   it('shows tool calls and lets people decide on an approval without sending anything', () => {
-    renderAt('/chat/pr-review', '/chat/:threadId?', <ChatPage />)
+    renderAt('/chat/pr-review', '/chat/:threadId?', <ChatPage />, PREVIEW)
     expect(screen.getByRole('heading', { name: 'Review open pull requests' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /3 tool calls/ }))
     expect(screen.getByText('pytest tests/test_scheduler.py')).toBeInTheDocument()
@@ -24,7 +24,7 @@ describe('ChatPage', () => {
   })
 
   it('appends a sent message to the open thread', () => {
-    renderAt('/chat/support-faq', '/chat/:threadId?', <ChatPage />)
+    renderAt('/chat/support-faq', '/chat/:threadId?', <ChatPage />, PREVIEW)
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Also add a section about passkeys' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     expect(screen.getByText('Also add a section about passkeys')).toBeInTheDocument()
@@ -32,7 +32,7 @@ describe('ChatPage', () => {
   })
 
   it('notes that Telegram replies stay in the original thread', () => {
-    renderAt('/chat/daily-brief', '/chat/:threadId?', <ChatPage />)
+    renderAt('/chat/daily-brief', '/chat/:threadId?', <ChatPage />, PREVIEW)
     expect(screen.getByText(/Replies go to the original Telegram thread/)).toBeInTheDocument()
   })
 })

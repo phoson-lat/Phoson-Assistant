@@ -7,6 +7,8 @@ import { ChannelIcon } from '@/components/channel-icon'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { UserAvatar } from '@/components/user-avatar'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
+import { relativeTime, useConversations } from '@/lib/conversations'
+import type { ChannelId } from '@/lib/sample-data'
 import { useSession } from '@/lib/session'
 import { useThreads } from '@/lib/threads'
 import { cn } from '@/lib/utils'
@@ -51,6 +53,8 @@ const rowClass = (active?: boolean) =>
     active ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-foreground/85 dashboard-hover',
   )
 
+type SidebarItem = { id: string; title: string; channel: ChannelId; updated: string; unread?: boolean }
+
 function NavRow({ to, icon: Icon, label, onNavigate }: { to: string; icon: IconType; label: string; onNavigate?: () => void }) {
   return (
     <NavLink to={to} onClick={onNavigate} className={({ isActive }) => rowClass(isActive)}>
@@ -74,8 +78,13 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSidebarProps) {
-  const { threads } = useThreads()
   const { user, signOut, avatarUrl } = useSession()
+  const { threads } = useThreads()
+  const { conversations } = useConversations()
+  // Signed in: the real conversations; development preview: the sample threads.
+  const items: SidebarItem[] = user
+    ? conversations.map(item => ({ id: String(item.id), title: item.title, channel: 'web', updated: relativeTime(item.updatedAt) }))
+    : threads
   const { section: settingsSection, open: openSettings } = useSettingsDialog()
   // Close the mobile drawer with Escape (in addition to the overlay).
   useEffect(() => {
@@ -140,7 +149,8 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             <SectionLabel>Conversations</SectionLabel>
             <nav aria-label="Conversations" className="space-y-0.5">
-              {threads.map(thread => (
+              {items.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">No conversations yet.</p>}
+              {items.map(thread => (
                 <NavLink key={thread.id} to={`/chat/${thread.id}`} onClick={onNavigate} title={thread.title} className={({ isActive }) => rowClass(isActive)}>
                   <ChannelIcon channel={thread.channel} size={15} />
                   <span className={cn('min-w-0 flex-1 truncate', thread.unread && 'font-medium text-foreground')}>{thread.title}</span>
