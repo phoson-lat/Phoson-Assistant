@@ -5,9 +5,26 @@ import { Menu } from 'lucide-react'
 import { AppSidebar } from '@/components/app-sidebar'
 import { Button } from '@/components/ui/button'
 import AgentsPage from '@/features/agents/AgentsPage'
+import ChannelsPage from '@/features/channels/ChannelsPage'
+import ChatPage from '@/features/chat/ChatPage'
+import IntegrationsPage from '@/features/integrations/IntegrationsPage'
 import OnboardingPage from '@/features/onboarding/OnboardingPage'
+import SettingsPage from '@/features/settings/SettingsPage'
+import TasksPage from '@/features/tasks/TasksPage'
+import { ThreadsProvider } from '@/lib/threads'
+import ToolsPage from '@/features/tools/ToolsPage'
 
 const MOBILE_QUERY = '(max-width: 767px)'
+
+const SECTION_TITLES: Record<string, string> = {
+  chat: 'Chat',
+  agents: 'Agents',
+  tasks: 'Tasks',
+  channels: 'Channels',
+  tools: 'Tools',
+  integrations: 'Integrations',
+  settings: 'Settings',
+}
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(() => window.matchMedia?.(MOBILE_QUERY).matches ?? false)
@@ -41,7 +58,7 @@ function Layout() {
           <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             Assistant
             <span className="mx-2 opacity-40">/</span>
-            <span className="text-foreground">Agents</span>
+            <span className="text-foreground">{SECTION_TITLES[pathname.split('/')[1]] ?? 'Chat'}</span>
           </div>
           <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-[0.7rem]">
             <span className="size-1.5 rounded-full bg-warning" />
@@ -50,8 +67,16 @@ function Layout() {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Routes>
+            <Route path="/chat" element={<ChatPage />} />
+            <Route path="/chat/:threadId" element={<ChatPage />} />
             <Route path="/agents" element={<AgentsPage />} />
-            <Route path="*" element={<Navigate to="/agents" replace />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/channels" element={<ChannelsPage />} />
+            <Route path="/tools" element={<ToolsPage />} />
+            <Route path="/integrations" element={<IntegrationsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings/:section" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/chat" replace />} />
           </Routes>
         </div>
       </main>
@@ -63,7 +88,14 @@ export default function App() {
   return (
     <Routes>
       <Route path="/onboarding" element={<OnboardingPage />} />
-      <Route path="*" element={<Layout />} />
+      <Route
+        path="*"
+        element={
+          <ThreadsProvider>
+            <Layout />
+          </ThreadsProvider>
+        }
+      />
     </Routes>
   )
 }

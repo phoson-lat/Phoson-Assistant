@@ -4,19 +4,10 @@ import { Bot, Check, ChevronDown, Clock3, MoreHorizontal, Plus, Search, Sparkles
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { agents as exampleAgents, type Agent, type AgentStatus } from '@/lib/sample-data'
 import { cn } from '@/lib/utils'
 
-type AgentStatus = 'Active' | 'Draft'
-type Agent = { name: string; description: string; status: AgentStatus; updated: string; tasks: string }
 type Filter = 'All agents' | AgentStatus
-
-// Deliberately local sample content; this screen is not connected to a backend.
-const exampleAgents: Agent[] = [
-  { name: 'Customer support', description: 'Answers common questions and helps customers find the right solution.', status: 'Active', updated: '2 hours ago', tasks: '128 conversations' },
-  { name: 'Content writer', description: 'Creates clear, on-brand copy for product pages, emails, and social posts.', status: 'Active', updated: 'Yesterday', tasks: '46 tasks completed' },
-  { name: 'Research assistant', description: 'Turns broad questions into concise, well-organized research briefs.', status: 'Active', updated: '2 days ago', tasks: '32 reports created' },
-  { name: 'Meeting notes', description: 'Summarizes discussions and turns decisions into actionable next steps.', status: 'Draft', updated: '1 week ago', tasks: 'Not published' },
-]
 
 const filters: Filter[] = ['All agents', 'Active', 'Draft']
 

@@ -1,9 +1,11 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
-import { Bot, Boxes, CircleHelp, Rocket, Search, Settings, X } from 'lucide-react'
+import { Bot, ListChecks, Plug, Radio, Search, Settings, SquarePen, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
+import { ChannelIcon } from '@/components/channel-icon'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { useThreads } from '@/lib/threads'
 import { cn } from '@/lib/utils'
 
 /* ── Building blocks (mirroring Phoson-Desktop's features/sidebar.tsx) ───── */
@@ -55,17 +57,6 @@ function NavRow({ to, icon: Icon, label, onNavigate }: { to: string; icon: IconT
   )
 }
 
-/** Placeholder row for sections that do not exist yet. */
-function SoonRow({ icon: Icon, label }: { icon: IconType; label: string }) {
-  return (
-    <div aria-disabled="true" className={cn(rowClass(), 'cursor-default text-muted-foreground hover:bg-transparent')}>
-      <Icon className="size-[1.05rem] shrink-0 opacity-60" />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <span className="text-[0.62rem] text-muted-foreground">Soon</span>
-    </div>
-  )
-}
-
 function SectionLabel({ children }: { children: ReactNode }) {
   return <div className="px-2.5 pb-1 pt-4 text-[0.7rem] font-medium text-muted-foreground">{children}</div>
 }
@@ -80,6 +71,7 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSidebarProps) {
+  const { threads } = useThreads()
   // Close the mobile drawer with Escape (in addition to the overlay).
   useEffect(() => {
     if (!mobile || !open) return
@@ -125,17 +117,36 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
             {mobile && <IconButton icon={X} label="Close navigation" onClick={onDismiss} />}
           </div>
 
-          <nav aria-label="Workspace" className="space-y-0.5 px-2 pb-1 pt-1">
+          <div className="space-y-0.5 px-2 pb-1 pt-1">
+            <NavLink to="/chat" end onClick={onNavigate} className={({ isActive }) => cn(rowClass(isActive), 'text-foreground')}>
+              <SquarePen className="size-[1.05rem] shrink-0 opacity-80" />
+              <span className="min-w-0 flex-1 truncate">New chat</span>
+            </NavLink>
+          </div>
+
+          <nav aria-label="Workspace" className="space-y-0.5 px-2 pb-1">
             <NavRow to="/agents" icon={Bot} label="Agents" onNavigate={onNavigate} />
-            <NavRow to="/onboarding" icon={Rocket} label="Setup preview" onNavigate={onNavigate} />
+            <NavRow to="/tasks" icon={ListChecks} label="Tasks" onNavigate={onNavigate} />
+            <NavRow to="/channels" icon={Radio} label="Channels" onNavigate={onNavigate} />
+            <NavRow to="/tools" icon={Wrench} label="Tools" onNavigate={onNavigate} />
+            <NavRow to="/integrations" icon={Plug} label="Integrations" onNavigate={onNavigate} />
           </nav>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-            <SectionLabel>Workspace</SectionLabel>
-            <div className="space-y-0.5">
-              <SoonRow icon={Boxes} label="Integrations" />
-              <SoonRow icon={CircleHelp} label="Help center" />
-            </div>
+            <SectionLabel>Conversations</SectionLabel>
+            <nav aria-label="Conversations" className="space-y-0.5">
+              {threads.map(thread => (
+                <NavLink key={thread.id} to={`/chat/${thread.id}`} onClick={onNavigate} title={thread.title} className={({ isActive }) => rowClass(isActive)}>
+                  <ChannelIcon channel={thread.channel} size={15} />
+                  <span className={cn('min-w-0 flex-1 truncate', thread.unread && 'font-medium text-foreground')}>{thread.title}</span>
+                  {thread.unread ? (
+                    <span className="size-1.5 shrink-0 rounded-full bg-violet" aria-label="Unread" />
+                  ) : (
+                    <span className="shrink-0 text-[0.62rem] text-muted-foreground">{thread.updated}</span>
+                  )}
+                </NavLink>
+              ))}
+            </nav>
           </div>
 
           {/* Footer: identity + theme and settings */}
@@ -144,11 +155,24 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
               <PhosonLogo size={16} showText={false} />
             </div>
             <div className="min-w-0 flex-1 pl-2 leading-tight">
-              <div className="truncate text-[0.72rem]">Phoson Assistant</div>
-              <div className="truncate text-[0.62rem] text-muted-foreground">Preview</div>
+              <div className="truncate text-[0.72rem]">Administrator</div>
+              <div className="truncate text-[0.62rem] text-muted-foreground">Phoson Assistant · Preview</div>
             </div>
             <ThemeToggle />
-            <IconButton icon={Settings} label="Settings (coming soon)" disabled />
+            <NavLink
+              to="/settings"
+              onClick={onNavigate}
+              title="Settings"
+              aria-label="Settings"
+              className={({ isActive }) =>
+                cn(
+                  'grid size-8 shrink-0 place-items-center rounded-lg transition-colors dashboard-hover hover:text-foreground',
+                  isActive ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-muted-foreground',
+                )
+              }
+            >
+              <Settings className="size-[1.05rem]" />
+            </NavLink>
           </div>
         </div>
       </aside>
