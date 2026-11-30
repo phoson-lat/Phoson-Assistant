@@ -1,32 +1,79 @@
-import { Fragment, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Check, ChevronRight, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
 
+import { Markdown } from '@/components/markdown'
 import { PhosonLogo } from '@/components/phoson-logo'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
+import { useThrottledValue } from '@/lib/use-throttled-value'
 import { cn } from '@/lib/utils'
 
 /* Chat building blocks shared by the live chat and the sample-data preview. */
 
 /* ── Message rendering ───────────────────────────────────────────────────── */
 
-/** Minimal inline formatting for sample text: **bold** and `code`. */
-export function RichText({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+/**
+ * One block of agent text as Markdown. While streaming, re-rendering is throttled
+ * (~140 ms) so each chunk does not re-parse the whole reply; the final text is exact.
+ */
+export function TextBlock({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const shown = useThrottledValue(text, streaming)
   return (
-    <>
-      {parts.map((part, i) => {
-        if (part.startsWith('**') && part.endsWith('**')) return <strong key={i} className="font-semibold">{part.slice(2, -2)}</strong>
-        if (part.startsWith('`') && part.endsWith('`'))
-          return (
-            <code key={i} className="rounded bg-[var(--phoson-surface-2)] px-1 py-0.5 font-mono text-[0.8em]">
-              {part.slice(1, -1)}
-            </code>
-          )
-        return <Fragment key={i}>{part}</Fragment>
-      })}
-    </>
+    <div className="text-[0.9375rem] text-foreground">
+      <Markdown content={shown} streaming={streaming} />
+    </div>
+  )
+}
+
+/** A small per-message action shown on hover or focus (Phoson-Desktop's MessageAction). */
+function MessageAction({ icon: Icon, label, onClick }: { icon: typeof Copy; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
+    >
+      <Icon className="size-3.5" />
+    </button>
+  )
+}
+
+/** Copy with a short confirmation. */
+function CopyAction({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <MessageAction
+      icon={copied ? Check : Copy}
+      label={copied ? 'Copied' : label}
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+          .catch(() => {})
+      }}
+    />
+  )
+}
+
+/** Hidden until the message is hovered or focused, like Phoson-Desktop. */
+const ACTIONS_ROW = 'flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100'
+
+/** A failed reply, shown apart from the content: the error is not text from the model. */
+export function TurnError({ message }: { message: string }) {
+  return (
+    <div role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/[0.07] px-3 py-2 text-xs">
+      <AlertCircle className="mt-px size-3.5 shrink-0 text-danger" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-danger">The reply failed</p>
+        <p className="mt-0.5 break-words text-muted-foreground">{message}</p>
+      </div>
+    </div>
   )
 }
 
@@ -102,23 +149,33 @@ function ApprovalCard({ approval, decision, onDecide }: { approval: ApprovalRequ
   )
 }
 
+/** One turn of the thread, laid out like Phoson-Desktop's MessageRow. */
 export function Message({ message, decision, onDecide }: { message: ChatMessage; decision?: Decision; onDecide: (id: string, decision: Decision) => void }) {
   if (message.role === 'user') {
     return (
-      <div className="flex flex-col items-end gap-1">
+      <div className="group/msg flex flex-col items-end gap-1">
         <div className="chat-bubble-user max-w-[85%] whitespace-pre-wrap sm:max-w-[76%]">{message.text}</div>
-        <span className="px-1 text-[0.65rem] text-muted-foreground">{message.time}</span>
+        <div className="flex items-center gap-1.5">
+          <div className={ACTIONS_ROW}>
+            <CopyAction text={message.text} label="Copy your message" />
+          </div>
+          <span className="px-1 text-[0.65rem] text-muted-foreground">{message.time}</span>
+        </div>
       </div>
     )
   }
+  // Agent turns have no bubble: tool calls, then the reply as Markdown.
   return (
-    <div className="flex flex-col">
+    <div className="group/msg flex flex-col">
       {message.tools && <ToolGroup tools={message.tools} />}
-      <div className="chat-bubble-agent mt-1 whitespace-pre-wrap text-[0.9375rem] leading-relaxed">
-        <RichText text={message.text} />
-      </div>
+      {message.text && <TextBlock text={message.text} />}
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
-      <span className="mt-1 text-[0.65rem] text-muted-foreground">{message.time}</span>
+      <div className="mt-1 flex items-center gap-1.5">
+        <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
+        <div className={ACTIONS_ROW}>
+          <CopyAction text={message.text} label="Copy response" />
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 
 import { ChannelIcon } from '@/components/channel-icon'
 import { agentName, channelLabel, type ChatMessage, type Thread } from '@/lib/sample-data'
 import { useSession } from '@/lib/session'
 import { useThreads } from '@/lib/threads'
+import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { Composer, Message, Welcome, type Decision } from './chat-ui'
 import { LiveChat } from './LiveChat'
 
@@ -28,12 +29,12 @@ function PreviewChat() {
   const navigate = useNavigate()
   const { threads, append, create, markRead } = useThreads()
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
-  const scrollRef = useRef<HTMLDivElement>(null)
   const thread = threads.find(item => item.id === threadId)
+  const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(thread?.id)
 
   useEffect(() => {
-    scrollRef.current?.scrollTo?.({ top: scrollRef.current.scrollHeight })
-  }, [thread?.messages.length, threadId])
+    stick()
+  }, [thread?.messages.length, threadId, stick])
 
   useEffect(() => {
     if (threadId) markRead(threadId)
@@ -74,7 +75,7 @@ function PreviewChat() {
           </div>
         </div>
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div key={thread.id} className="phoson-stagger mx-auto max-w-3xl space-y-6 px-4 py-6">
+          <div key={thread.id} ref={contentRef} className="phoson-stagger mx-auto max-w-3xl space-y-6 px-4 py-6">
             {thread.messages.map(message => (
               <Message key={message.id} message={message} decision={message.role === 'agent' && message.approval ? decisions[message.approval.id] : undefined} onDecide={(id, value) => setDecisions(map => ({ ...map, [id]: value }))} />
             ))}

@@ -51,9 +51,8 @@ function offsetOf(zone: string) {
 /** Every IANA time zone the browser knows, labelled with its current UTC offset. */
 export function timeZoneOptions(current: string) {
   if (!zoneCache) {
-    // Typed in newer TypeScript libs only; available in all current browsers.
-    const intl = Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }
-    const zones = intl.supportedValuesOf?.('timeZone') ?? []
+    // Guarded for older browsers; all current ones list their IANA zones.
+    const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
     // Browsers list canonical zones only, without UTC itself.
     zoneCache = ['UTC', ...zones.filter(zone => zone !== 'UTC')].map(zone => {
       const offset = offsetOf(zone)

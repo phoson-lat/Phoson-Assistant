@@ -229,3 +229,57 @@
 .phoson-dots > span:nth-child(3) {
   animation-delay: 0.3s;
 }
+
+/* Light sweep for "building" states (diagrams, previews) and the thinking label. */
+@keyframes phoson-shimmer {
+  0% {
+    background-position: -150% 0;
+  }
+  100% {
+    background-position: 250% 0;
+  }
+}
+.phoson-shimmer {
+  background-image: linear-gradient(100deg, transparent 20%, rgba(91, 46, 255, 0.22) 50%, transparent 80%);
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: phoson-shimmer 1.5s linear infinite;
+}
+
+/* Rendered Markdown in agent replies (Phoson-Desktop's markdown renderer). */
+.prose-chat {
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.prose-chat > *:first-child {
+  margin-top: 0;
+}
+.prose-chat > *:last-child {
+  margin-bottom: 0;
+}
+.prose-chat p,
+.prose-chat ul,
+.prose-chat ol,
+.prose-chat blockquote,
+.prose-chat pre,
+.prose-chat table {
+  max-width: 100%;
+}
+.prose-chat img {
+  height: auto;
+}
+.prose-chat [id] {
+  scroll-margin-top: 1rem;
+}
+/* Display math scrolls instead of widening the thread. */
+.prose-chat .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phoson-shimmer {
+    animation: none;
+  }
+}

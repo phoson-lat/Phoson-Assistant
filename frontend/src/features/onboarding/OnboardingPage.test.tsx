@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter } from 'react-router'
 
 import OnboardingPage from './OnboardingPage'
 import { StaticSession } from '@/test/render'
@@ -26,7 +26,7 @@ const markSetupCompleted = vi.fn()
 /** The route gate renders onboarding only while setup is pending, so no status request happens here. */
 function renderPage() {
   render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter>
       <StaticSession value={{ setupCompleted: false, user: null, markSetupCompleted }}>
         <OnboardingPage />
       </StaticSession>

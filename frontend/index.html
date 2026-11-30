@@ -5,6 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Phoson Assistant agent workspace" />
     <title>Phoson Assistant</title>
+    <!-- Same mark as Phoson-Desktop: ICO for older browsers, SVG where supported, PNG for iOS home screens. -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script>
+      // Apply the saved theme before first paint, matching next-themes in main.tsx
+      // (storage key "theme", dark by default, "system" follows the OS).
+      ;(function () {
+        var theme = 'dark'
+        try {
+          theme = localStorage.getItem('theme') || 'dark'
+        } catch (e) {}
+        if (theme === 'system') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        if (theme !== 'light' && theme !== 'dark') theme = 'dark'
+        document.documentElement.classList.add(theme)
+        document.documentElement.style.colorScheme = theme
+      })()
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

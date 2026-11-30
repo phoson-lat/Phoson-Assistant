@@ -1,5 +1,5 @@
 import { useCallback, useEffect, type ComponentType } from 'react'
-import { Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useParams, useSearchParams } from 'react-router'
 import { Bell, Cpu, Database, Info, KeyRound, Palette, ShieldCheck, User } from 'lucide-react'
 
 import { Notice, StatusBadge, useNotice } from '@/components/page'

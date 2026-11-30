@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink } from 'react-router'
 import { Bot, ListChecks, LogOut, Plug, Radio, Search, Settings, SquarePen, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'

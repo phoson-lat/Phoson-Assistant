@@ -98,7 +98,7 @@ export type SaveStatus = 'idle' | 'saving' | 'saved'
 export function useSave() {
   const [status, setStatus] = useState<SaveStatus>('idle')
   const [error, setError] = useState('')
-  const timer = useRef<number>()
+  const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
 

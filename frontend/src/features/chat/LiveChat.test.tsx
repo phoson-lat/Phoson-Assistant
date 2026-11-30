@@ -96,7 +96,7 @@ describe('LiveChat', () => {
     expect(await screen.findByText('Tell me a joke')).toBeInTheDocument()
 
     await act(async () => stream.push(sse(1, 'attempt.started', { attempt: 1 })))
-    expect(await screen.findByRole('status')).toHaveTextContent('Thinking…')
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Thinking/)
     await act(async () => stream.push(sse(2, 'assistant.delta', { attempt: 1, content: 'Why did the cat' })))
     expect(await screen.findByText(/Why did the cat/)).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Writing…')
@@ -131,7 +131,7 @@ describe('LiveChat', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Attempt 1 failed. Retrying…')
     expect(screen.queryByText('Half an ans')).not.toBeInTheDocument()
     await act(async () => stream.push(sse(4, 'attempt.started', { attempt: 2 })))
-    expect(await screen.findByRole('status')).toHaveTextContent('Thinking… (attempt 2 of 3)')
+    expect(await screen.findByRole('status')).toHaveTextContent(/Thinking \(attempt 2 of 3\)/)
   })
 
   it('resumes a reply in progress when the conversation is opened', async () => {
@@ -177,14 +177,14 @@ describe('LiveChat', () => {
 
   it('says when no worker has picked the reply up', async () => {
     rememberConversation()
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     mockServer({
       'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
       'GET /api/tasks/5/events': openSseResponse().response,
     })
     renderChat('/chat/7')
-    expect(await screen.findByText('Waiting for the agent…')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the agent/), { timeout: 3000 })
     await act(async () => vi.advanceTimersByTime(21_000))
     expect(screen.getByRole('status')).toHaveTextContent(/check that the agent worker is running/i)
   })

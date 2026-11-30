@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeProvider } from 'next-themes'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { SessionValue } from '@/lib/session'
@@ -42,7 +42,7 @@ function renderSettings(path: string, session: Partial<SessionValue> = {}) {
   const url = path.startsWith('/settings/') && section !== 'profile' ? `/chat?settings=${section}` : path === '/settings' ? '/chat?settings=account' : path
   return render(
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-      <MemoryRouter initialEntries={[url]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={[url]}>
         <StaticSession value={session}>
           <Routes>
             <Route path="/settings/:section" element={<SettingsRedirect />} />

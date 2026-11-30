@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'

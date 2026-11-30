@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import { AlertTriangle, Cpu, Globe, RotateCw, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { ApiError, createConversation, getAgentModel, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
+import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
-import { cn } from '@/lib/utils'
-import { Composer, Message, RichText, Welcome } from './chat-ui'
+import { ThinkingIndicator } from '@/components/thinking-indicator'
+import { Composer, Message, TextBlock, TurnError, Welcome } from './chat-ui'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
 /* The chat backed by the server: conversations, queued replies and their live stream. */
@@ -99,27 +100,34 @@ function statusText(reply: PendingReply, slow: boolean) {
   }
 }
 
+/**
+ * The reply being generated, like Phoson-Desktop's streaming turn: "Thinking" until
+ * text arrives, then the text itself rendered as Markdown as it streams.
+ */
 function PendingReplyView({ reply }: { reply: PendingReply }) {
   const elapsed = useElapsed(reply.since)
   const slow = reply.phase === 'waiting' && elapsed > SLOW_START_MS
+  const status = statusText(reply, slow)
   return (
-    <div className="flex flex-col">
-      {reply.text && (
-        <div className="chat-bubble-agent mt-1 whitespace-pre-wrap text-[0.9375rem] leading-relaxed" aria-busy="true">
-          <RichText text={reply.text} />
-          <span className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-violet" aria-hidden />
+    <div className="flex flex-col" aria-busy="true">
+      {reply.text ? (
+        <>
+          <TextBlock text={reply.text} streaming />
+          {/* Announced to assistive technology without repeating every chunk. */}
+          <p role="status" className="sr-only">
+            {status}
+          </p>
+        </>
+      ) : reply.phase === 'retrying' || slow ? (
+        <p role="status" className="flex items-center gap-2 py-1 text-xs text-warning">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          {status}
+        </p>
+      ) : (
+        <div role="status">
+          <ThinkingIndicator label={status.replace(/…/g, '')} />
         </div>
       )}
-      <p role="status" className={cn('mt-1 flex items-center gap-2 text-xs', slow || reply.phase === 'retrying' ? 'text-warning' : 'text-muted-foreground')}>
-        {reply.phase !== 'streaming' && (
-          <span className="phoson-dots inline-flex gap-0.5" aria-hidden>
-            <span className="size-1 rounded-full bg-current" />
-            <span className="size-1 rounded-full bg-current" />
-            <span className="size-1 rounded-full bg-current" />
-          </span>
-        )}
-        {statusText(reply, slow)}
-      </p>
     </div>
   )
 }
@@ -130,13 +138,14 @@ function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
   const noModel = useAgentModelMissing(failure)
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
 
-  // Follow the conversation as it grows, including streamed text.
+  // Your own message always brings the thread to its end; the reply then follows while you stay there.
+  const lastRole = messages.at(-1)?.role
   useEffect(() => {
-    scrollRef.current?.scrollTo?.({ top: scrollRef.current.scrollHeight })
-  }, [messages.length, pending?.text, pending?.phase])
+    if (lastRole === 'user') stick()
+  }, [messages.length, lastRole, stick])
 
   if (load === 'not-found') {
     return (
@@ -162,7 +171,7 @@ function Conversation({ id }: { id: number }) {
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+        <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
           {load === 'loading' && (
             <p role="status" className="text-center text-xs text-muted-foreground">
               Loading conversation…
@@ -181,12 +190,7 @@ function Conversation({ id }: { id: number }) {
             <Message key={message.id} message={toChatMessage(message)} onDecide={noop} />
           ))}
           {pending && <PendingReplyView reply={pending} />}
-          {failure && (
-            <div role="alert" className="flex gap-2.5 rounded-[var(--radius)] border border-danger/35 p-3 text-xs">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" />
-              <p>{failure}</p>
-            </div>
-          )}
+          {failure && <TurnError message={failure} />}
         </div>
       </div>
 

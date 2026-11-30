@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { ThemeProvider } from 'next-themes'
 import type { ReactElement, ReactNode } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router'
 
 import { SessionContext, SessionProvider, type SessionValue } from '@/lib/session'
 import { ConversationsProvider } from '@/lib/conversations'
@@ -39,7 +39,7 @@ export function StaticSession({ value = {}, children }: { value?: Partial<Sessio
 export function renderAt(path: string, routePattern: string, element: ReactElement, session: Partial<SessionValue> = {}) {
   return render(
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={[path]}>
         <StaticSession value={session}>
           <ConversationsProvider>
             <ThreadsProvider>
@@ -62,7 +62,7 @@ export function renderAt(path: string, routePattern: string, element: ReactEleme
 export function renderApp(path: string, app: ReactElement, session: Partial<SessionValue> | 'live' = {}) {
   return render(
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={[path]}>
         {session === 'live' ? <SessionProvider>{app}</SessionProvider> : <StaticSession value={session}>{app}</StaticSession>}
       </MemoryRouter>
     </ThemeProvider>,
