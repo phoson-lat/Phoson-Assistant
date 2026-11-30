@@ -8,7 +8,12 @@ import ChatPage from './ChatPage'
 type Reply = Response | { status: number; body: unknown } | (() => Response)
 
 /** Answers by "METHOD path", in order for repeated requests. Unlisted requests fail the test. */
-function mockServer(routes: Record<string, Reply | Reply[]>) {
+function mockServer(overrides: Record<string, Reply | Reply[]>) {
+  // The agent has a model unless a test says otherwise.
+  const routes: Record<string, Reply | Reply[]> = {
+    'GET /api/users/me/agent/model': { status: 200, body: { provider_connection_id: 1, provider_connection_name: 'My OpenAI', provider: 'openai', model: 'gpt-4.1-mini' } },
+    ...overrides,
+  }
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input)}`
     const entry = routes[key]
@@ -68,7 +73,8 @@ describe('LiveChat', () => {
     expect(await screen.findByText('your')).toBeInTheDocument()
     expect(screen.getByText('your').tagName).toBe('STRONG')
     expect(stored()).toEqual([expect.objectContaining({ id: 7, title: 'Plan my week' })])
-    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({ title: 'Plan my week' })
+    const create = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/conversations')
+    expect(JSON.parse(create![1]!.body as string)).toEqual({ title: 'Plan my week' })
     // The reply is final: the composer is free again.
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Thanks' } })
@@ -189,5 +195,15 @@ describe('LiveChat', () => {
     renderChat('/chat/7')
     expect(await screen.findByText('Conversation not found')).toBeInTheDocument()
     expect(stored()).toEqual([])
+  })
+
+  it('asks for a model before chatting when the agent has none', async () => {
+    mockServer({ 'GET /api/users/me/agent/model': { status: 404, body: { detail: 'Agent model is not configured' } } })
+    renderChat('/chat')
+    expect(await screen.findByText(/your agent has no model yet/i)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hello' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    expect(screen.getByText('Choose a model for your agent first.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Choose a model' })).toBeInTheDocument()
   })
 })

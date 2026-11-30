@@ -11,7 +11,8 @@ import { AccountSection } from './AccountSection'
 import { SignInRequired } from './controls'
 import { NotificationsSection } from './NotificationsSection'
 import { usePreferences } from './preferences'
-import { AboutSection, AppearanceSection, AutonomySection, DataSection, ModelsSection } from './PreviewSections'
+import { ModelsSection } from './ModelsSection'
+import { AboutSection, AppearanceSection, AutonomySection, DataSection } from './PreviewSections'
 import { SecuritySection } from './SecuritySection'
 
 /*
@@ -27,16 +28,16 @@ const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?
   { id: 'security', label: 'Security', icon: KeyRound },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'models', label: 'Models', icon: Cpu, preview: true },
+  { id: 'models', label: 'Models', icon: Cpu },
   { id: 'autonomy', label: 'Autonomy & safety', icon: ShieldCheck, preview: true },
   { id: 'data', label: 'Data', icon: Database, preview: true },
   { id: 'about', label: 'About', icon: Info },
 ]
 
 // Sections saved by the server need a signed-in user.
-const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications']
+const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications', 'models']
 // Preview sections keep a save that only explains nothing is stored yet.
-const PREVIEW_SAVES: SectionId[] = ['models', 'autonomy']
+const PREVIEW_SAVES: SectionId[] = ['autonomy']
 
 const PARAM = 'settings'
 
@@ -100,7 +101,14 @@ export function SettingsDialog() {
 
   return (
     <Dialog open={section !== null} onOpenChange={value => !value && close()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        // Start keyboard focus on the open section rather than the first one in the list.
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement).querySelector<HTMLElement>('nav [aria-current="page"]')?.focus()
+        }}
+      >
         <DialogHeader className="px-5 py-4 text-left">
           <DialogTitle className="text-base">Settings</DialogTitle>
           <DialogDescription className="text-xs">Your account and how Phoson works for you on this instance.</DialogDescription>
@@ -151,10 +159,10 @@ export function SettingsDialog() {
                   {current === 'account' && user && <AccountSection user={user} prefs={prefs} />}
                   {current === 'security' && user && <SecuritySection user={user} />}
                   {current === 'notifications' && <NotificationsSection prefs={prefs} />}
+                  {current === 'models' && <ModelsSection />}
                 </>
               )}
               {current === 'appearance' && <AppearanceSection />}
-              {current === 'models' && <ModelsSection />}
               {current === 'autonomy' && <AutonomySection />}
               {current === 'data' && <DataSection onAction={setNotice} />}
               {current === 'about' && <AboutSection />}

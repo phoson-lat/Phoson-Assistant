@@ -1,68 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTheme } from 'next-themes'
-import { AlertTriangle, Check, Download, Monitor, Moon, Sun } from 'lucide-react'
+import { AlertTriangle, Download, Monitor, Moon, Sun } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { Field, SectionTitle, SimpleSelect, ToggleRow } from './controls'
+import { Field, SectionTitle, ToggleRow } from './controls'
 
 /* Sections without a server API yet: they work in the page but nothing is saved. */
-
-const MODELS: Record<string, string[]> = {
-  anthropic: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
-  openai: ['gpt-5', 'gpt-5-mini'],
-  openrouter: ['anthropic/claude-sonnet-5-5', 'openai/gpt-5'],
-}
-
-export function ModelsSection() {
-  const [provider, setProvider] = useState('anthropic')
-  const [primary, setPrimary] = useState(MODELS.anthropic[0])
-  const [fast, setFast] = useState(MODELS.anthropic[2])
-  useEffect(() => {
-    setPrimary(MODELS[provider][0])
-    setFast(MODELS[provider][MODELS[provider].length - 1])
-  }, [provider])
-  const modelOptions = MODELS[provider].map(value => ({ value, label: value }))
-  return (
-    <div className="space-y-5">
-      <SectionTitle title="Models" hint="Providers compatible with phoson_llm. Requests to external providers leave your infrastructure." />
-      <Field label="Provider" htmlFor="models-provider">
-        <SimpleSelect
-          id="models-provider"
-          value={provider}
-          onChange={setProvider}
-          options={[
-            { value: 'anthropic', label: 'Anthropic' },
-            { value: 'openai', label: 'OpenAI' },
-            { value: 'openrouter', label: 'OpenRouter' },
-          ]}
-        />
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Primary model" htmlFor="models-primary" hint="Planning and execution.">
-          <SimpleSelect id="models-primary" value={primary} onChange={setPrimary} options={modelOptions} />
-        </Field>
-        <Field label="Fast model" htmlFor="models-fast" hint="Event relevance and risk classification.">
-          <SimpleSelect id="models-fast" value={fast} onChange={setFast} options={modelOptions} />
-        </Field>
-      </div>
-      <div className="rounded-xl border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] p-4">
-        <p className="text-xs font-medium">Required capabilities</p>
-        <ul className="mt-2 space-y-1.5 text-xs">
-          {['Tool calling', 'Structured output', 'Image input'].map(capability => (
-            <li key={capability} className="flex items-center gap-2">
-              <Check className="size-3.5 text-success" />
-              {capability}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 text-[0.68rem] text-muted-foreground">If a selected model loses a required capability, you will be asked to switch models.</p>
-      </div>
-      <p className="text-[0.68rem] text-muted-foreground">API keys are configured on the server through environment variables and are never entered in the browser.</p>
-    </div>
-  )
-}
 
 const LEVELS = [
   { level: 0, name: 'Reactive', body: 'Only responds to your requests.' },

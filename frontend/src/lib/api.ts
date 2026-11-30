@@ -285,3 +285,92 @@ export const openTaskEvents = (taskId: number, lastEventId: string | undefined, 
     signal,
     headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
   })
+
+/* Model providers */
+
+export type ProviderId = 'openai' | 'anthropic' | 'openrouter' | 'ollama' | 'chatgpt'
+
+export type ProviderCatalogEntry = { id: ProviderId; name: string; requires_api_key: boolean; requires_base_url: boolean }
+
+/**
+ * A saved provider account. Credentials are never returned, only whether one is stored
+ * (`has_api_key`); for ChatGPT that credential is an OAuth sign-in, not an API key.
+ */
+export type ProviderConnection = {
+  id: number
+  name: string
+  provider: ProviderId
+  base_url: string
+  has_api_key: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type ProviderConnectionCreate = { name: string; provider: ProviderId; api_key?: string; base_url?: string }
+
+/** Omit `api_key` to keep the stored key; sending one replaces it. */
+export type ProviderConnectionUpdate = { name?: string; api_key?: string; base_url?: string }
+
+export type ProviderModel = { id: string; name: string }
+
+export type AgentModel = { provider_connection_id: number; provider_connection_name: string; provider: ProviderId; model: string }
+
+export const getProviderCatalog = () => request<ProviderCatalogEntry[]>('/providers/catalog')
+
+export const listProviderConnections = () => request<ProviderConnection[]>('/users/me/provider-connections')
+
+export const createProviderConnection = (payload: ProviderConnectionCreate) =>
+  request<ProviderConnection>('/users/me/provider-connections', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateProviderConnection = (id: number, patch: ProviderConnectionUpdate) =>
+  request<ProviderConnection>(`/users/me/provider-connections/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+
+/** Also clears the agent's model when it used this connection. */
+export const deleteProviderConnection = (id: number) => request<null>(`/users/me/provider-connections/${id}`, { method: 'DELETE' })
+
+/** Calls the provider now; 502 when it rejects the key or cannot be reached. */
+export const testProviderConnection = (id: number) => request<{ ok: true }>(`/users/me/provider-connections/${id}/test`, { method: 'POST' })
+
+/** Asks the provider for its current model list; can fail even for a saved connection. */
+export const listProviderModels = (id: number, signal?: AbortSignal) => request<ProviderModel[]>(`/users/me/provider-connections/${id}/models`, { signal })
+
+/** The agent's model, or null when none was chosen yet (404). */
+export async function getAgentModel(): Promise<AgentModel | null> {
+  try {
+    return await request<AgentModel>('/users/me/agent/model')
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
+export const setAgentModel = (connectionId: number, model: string) =>
+  request<AgentModel>('/users/me/agent/model', { method: 'PUT', body: JSON.stringify({ provider_connection_id: connectionId, model }) })
+
+/*
+ * ChatGPT sign-in with a device code. The server holds the OAuth tokens; the browser
+ * only shows the code and polls. Connections made this way cannot be tested or list
+ * models yet (501).
+ */
+
+export type ChatGPTDeviceStart = {
+  authorization_id: number
+  user_code: string
+  verification_uri: string
+  /** Seconds until the code expires. */
+  expires_in: number
+  /** Minimum seconds between polls. */
+  interval: number
+}
+
+export type ChatGPTDevicePoll =
+  | { status: 'pending'; provider_connection_id: null }
+  | { status: 'complete'; provider_connection_id: number }
+  | { status: 'expired'; provider_connection_id: null }
+
+export const startChatGPTDevice = (name?: string) =>
+  request<ChatGPTDeviceStart>('/users/me/provider-connections/chatgpt/device/start', { method: 'POST', body: JSON.stringify(name ? { name } : {}) })
+
+/** 429 means the poll came before the interval elapsed: wait longer. */
+export const pollChatGPTDevice = (authorizationId: number) =>
+  request<ChatGPTDevicePoll>(`/users/me/provider-connections/chatgpt/device/poll/${authorizationId}`, { method: 'POST' })

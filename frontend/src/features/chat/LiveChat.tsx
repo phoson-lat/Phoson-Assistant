@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, Globe, RotateCw, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Globe, RotateCw, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { ApiError, createConversation, postMessage, type ServerMessage } from '@/lib/api'
+import { useSettingsDialog } from '@/features/settings/SettingsDialog'
+import { ApiError, createConversation, getAgentModel, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import type { ChatMessage } from '@/lib/sample-data'
 import { cn } from '@/lib/utils'
@@ -31,6 +32,46 @@ function toChatMessage(message: ServerMessage): ChatMessage {
 }
 
 const noop = () => {}
+
+/* ── Agent model check ──────────────────────────────────────────────────── */
+
+/**
+ * Whether the agent has a model. Without one every reply fails after its retries,
+ * so the chat says so up front. Checked again when settings close or a reply fails.
+ */
+function useAgentModelMissing(recheckOn: unknown) {
+  const { section } = useSettingsDialog()
+  const [missing, setMissing] = useState(false)
+  useEffect(() => {
+    if (section !== null) return
+    let cancelled = false
+    getAgentModel()
+      .then(model => !cancelled && setMissing(model === null))
+      // Unknown is not missing: let the server decide.
+      .catch(() => !cancelled && setMissing(false))
+    return () => {
+      cancelled = true
+    }
+  }, [section, recheckOn])
+  return missing
+}
+
+function NoModelNotice() {
+  const { open } = useSettingsDialog()
+  return (
+    <div role="alert" className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-2 px-4 sm:flex-row sm:items-center">
+      <p className="flex flex-1 items-start gap-2 text-xs text-warning">
+        <Cpu className="mt-0.5 size-3.5 shrink-0" />
+        Your agent has no model yet. Add a provider and choose a model to start chatting.
+      </p>
+      <Button type="button" variant="outline" size="sm" className="self-start sm:self-auto" onClick={() => open('models')}>
+        Choose a model
+      </Button>
+    </div>
+  )
+}
+
+const NO_MODEL_HINT = 'Choose a model for your agent first.'
 
 /* ── Reply in progress ──────────────────────────────────────────────────── */
 
@@ -88,6 +129,7 @@ function PendingReplyView({ reply }: { reply: PendingReply }) {
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
+  const noModel = useAgentModelMissing(failure)
   const scrollRef = useRef<HTMLDivElement>(null)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
 
@@ -157,7 +199,14 @@ function Conversation({ id }: { id: number }) {
           </button>
         </div>
       )}
-      <Composer onSend={send} placeholder="Message your agent…" hint={HINT} busy={pending !== null || load !== 'ready'} busyHint={pending ? BUSY_HINT : undefined} />
+      {noModel && !pending && <NoModelNotice />}
+      <Composer
+        onSend={send}
+        placeholder="Message your agent…"
+        hint={HINT}
+        busy={pending !== null || load !== 'ready' || noModel}
+        busyHint={pending ? BUSY_HINT : noModel ? NO_MODEL_HINT : undefined}
+      />
     </div>
   )
 }
@@ -169,6 +218,7 @@ function NewConversation() {
   const { add, remove } = useConversations()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const noModel = useAgentModelMissing(null)
 
   async function start(text: string) {
     if (busy) return false
@@ -197,7 +247,7 @@ function NewConversation() {
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Welcome onPick={text => void start(text)} />
+        <Welcome onPick={text => void (noModel ? undefined : start(text))} />
       </div>
       {error && (
         <p role="alert" className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 px-4 text-xs text-danger">
@@ -205,7 +255,8 @@ function NewConversation() {
           {error}
         </p>
       )}
-      <Composer onSend={start} placeholder="Ask your agent anything…" hint={HINT} busy={busy} busyHint="Starting the conversation…" />
+      {noModel && <NoModelNotice />}
+      <Composer onSend={start} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }
