@@ -1,0 +1,234 @@
+"""PostgreSQL integration tests for transactional conversation tasks and worker leases.
+
+Set TEST_DATABASE_URL to a disposable PostgreSQL database. Tests isolate their
+schema and never modify application tables.
+"""
+import asyncio
+import os
+import secrets
+import sys
+from pathlib import Path
+
+# Allow direct execution from backend/tests as well as unittest discovery at repo root.
+_BACKEND_ROOT = str(Path(__file__).resolve().parents[1])
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+import unittest
+from datetime import timedelta
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, update, func
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from backend.models.user import Base, User
+from backend.models.conversation import Conversation, Message
+from backend.models.task import Task
+from backend.models.task_event import TaskEvent
+
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
+class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = make_url(TEST_DATABASE_URL)
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg")
+        cls.admin_engine = create_engine(url, pool_pre_ping=True)
+        cls.schema = "worker_test_" + secrets.token_hex(8)
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{cls.schema}"')
+        cls.engine = create_engine(url, pool_pre_ping=True,
+                                   connect_args={"options": f"-csearch_path={cls.schema}"})
+        Base.metadata.create_all(cls.engine)
+        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        from backend.api import conversations, task_stream
+        from backend.api.auth import current_user
+        from backend.main import app
+        from backend.schemas.auth import CurrentUser
+        cls.conversations = conversations
+        cls.task_stream = task_stream
+        cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        cls.engine.dispose()
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP SCHEMA "{cls.schema}" CASCADE')
+        cls.admin_engine.dispose()
+
+    def setUp(self):
+        with self.sessions.begin() as session:
+            session.execute(update(Task).values(status="failed"))
+            session.query(Task).delete()
+            session.query(Message).delete()
+            session.query(Conversation).delete()
+            session.query(User).delete()
+            self.user = User(display_name="Worker test", email=f"{secrets.token_hex(8)}@example.org",
+                             password_hash="not-used")
+            session.add(self.user)
+            session.flush()
+            self.user_id = self.user.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id, display_name="Worker test", email="worker@example.org", is_admin=True
+        )
+        self.api_patch = patch.object(self.conversations, "SessionLocal", self.sessions)
+        self.api_patch.start()
+        self.stream_patch = patch.object(self.task_stream, "SessionLocal", self.sessions)
+        self.stream_patch.start()
+
+    def tearDown(self):
+        self.stream_patch.stop()
+        self.api_patch.stop()
+        self.app.dependency_overrides.pop(self.current_user, None)
+
+    def create_conversation(self):
+        response = self.client.post("/conversations", json={"title": "Integration"})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["id"]
+
+    def post_message(self, conversation_id, content="question"):
+        response = self.client.post(f"/conversations/{conversation_id}/messages", json={"content": content})
+        self.assertEqual(response.status_code, 202, response.text)
+        return response.json()["id"]
+
+    def test_task_stream_replays_all_pages_with_cursor_and_attempt(self):
+        from backend.models.task_event import TaskEvent
+        conversation_id = self.create_conversation()
+        message_id = self.post_message(conversation_id)
+        with self.sessions.begin() as session:
+            task = session.scalar(select(Task).where(Task.message_id == message_id))
+            task.status = "done"
+            session.add_all(TaskEvent(task_id=task.id, sequence=i, attempt=2, type="delta", data={"n": i})
+                            for i in range(1, 206))
+            task_id = task.id
+        response = self.client.get(f"/tasks/{task_id}/events", headers={"Last-Event-ID": "100"})
+        self.assertEqual(response.status_code, 200)
+        lines = response.text.splitlines()
+        ids = [int(line[4:]) for line in lines if line.startswith("id: ")]
+        self.assertEqual(ids, list(range(101, 206)))
+        self.assertIn('"attempt":2', response.text)
+        self.assertNotIn("event: done", response.text)
+
+    def test_task_stream_requires_authentication_and_hides_other_users(self):
+        conversation_id = self.create_conversation()
+        task_id = self.post_message(conversation_id)
+        self.app.dependency_overrides.pop(self.current_user, None)
+        self.assertEqual(self.client.get(f"/tasks/{task_id}/events").status_code, 401)
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id + 10000, display_name="Other", email="other@example.org", is_admin=False
+        )
+        self.assertEqual(self.client.get(f"/tasks/{task_id}/events").status_code, 404)
+
+    def test_delete_conversation_checks_owner_and_pending_then_cascades(self):
+        conversation_id = self.create_conversation()
+        task_id = self.post_message(conversation_id)
+        self.assertEqual(self.client.delete(f"/conversations/{conversation_id}").status_code, 409)
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id + 1, display_name="Other", email="other@example.org", is_admin=True
+        )
+        self.assertEqual(self.client.delete(f"/conversations/{conversation_id}").status_code, 404)
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id, display_name="Worker test", email="worker@example.org", is_admin=True
+        )
+        with self.sessions.begin() as session:
+            task = session.scalar(select(Task).where(Task.message_id == task_id))
+            task.status = "done"
+            session.add(TaskEvent(task_id=task.id, sequence=1, attempt=1, type="assistant.completed", data={}))
+        response = self.client.delete(f"/conversations/{conversation_id}")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(self.client.delete(f"/conversations/{conversation_id}").status_code, 404)
+        with self.sessions() as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(Message)), 0)
+            self.assertEqual(session.scalar(select(func.count()).select_from(Task)), 0)
+            self.assertEqual(session.scalar(select(func.count()).select_from(TaskEvent)), 0)
+
+    def test_api_atomically_persists_user_message_and_task_and_rejects_duplicate_pending(self):
+        conversation_id = self.create_conversation()
+        message_id = self.post_message(conversation_id)
+        rejected = self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "again"})
+        self.assertEqual(rejected.status_code, 409)
+        with self.sessions() as session:
+            task = session.scalar(select(Task).where(Task.message_id == message_id))
+            self.assertEqual((task.status, task.attempts), ("queued", 0))
+            self.assertEqual(session.scalar(select(func.count()).select_from(Message)), 1)
+
+    def test_claim_and_fake_runtime_response_complete_task(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "hello")
+        class Runtime:
+            async def stream(self, history):
+                self.history = history
+                yield "hello "
+                yield "back"
+        runtime = Runtime()
+        with patch("backend.worker.SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(__import__("backend.worker", fromlist=["process_one"]).process_one(runtime)))
+            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello"})
+            with self.sessions() as session:
+                task = session.scalar(select(Task))
+                self.assertEqual((task.status, task.attempts), ("done", 1))
+                self.assertIsNone(task.claim_token)
+                self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "hello back")
+
+    def test_tool_events_are_persisted_without_arguments_or_results(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+
+        class Runtime:
+            async def stream_events(self, history):
+                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "call-1", "args": "secret"}
+                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "call-1", "success": True, "result": "secret"}
+                yield "Done"
+
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(Runtime())))
+        with self.sessions() as session:
+            events = session.scalars(select(TaskEvent).order_by(TaskEvent.sequence)).all()
+            tools = [e for e in events if e.type.startswith("tool.")]
+            self.assertEqual([e.type for e in tools], ["tool.started", "tool.completed"])
+            self.assertEqual(tools[1].data, {"tool": "sandbox_exec", "call_id": "call-1", "success": True})
+            self.assertNotIn("secret", str([e.data for e in tools]))
+
+    def test_failure_retries_until_exhausted(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        class BrokenRuntime:
+            async def stream(self, history):
+                raise RuntimeError("transient")
+                yield ""
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            for attempt in range(worker.MAX_ATTEMPTS):
+                self.assertTrue(asyncio.run(worker.process_one(BrokenRuntime())))
+            with self.sessions() as session:
+                task = session.scalar(select(Task))
+                self.assertEqual((task.status, task.attempts), ("failed", worker.MAX_ATTEMPTS))
+
+    def test_expired_claim_is_reclaimed_and_stale_token_is_fenced(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            first_id, old_token = worker._claim(lease_seconds=1)
+            with self.sessions.begin() as session:
+                session.execute(update(Task).where(Task.id == first_id).values(lease_expires_at=func.now() - timedelta(seconds=1)))
+            second_id, new_token = worker._claim()
+            self.assertEqual(first_id, second_id)
+            self.assertNotEqual(old_token, new_token)
+            self.assertFalse(worker._complete(first_id, old_token, conversation_id, "stale"))
+            self.assertTrue(worker._complete(second_id, new_token, conversation_id, "current"))
+            with self.sessions() as session:
+                self.assertEqual(session.scalar(select(func.count()).select_from(Message).where(Message.role == "assistant")), 1)
+                self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "current")
+
+
+if __name__ == "__main__":
+    unittest.main()
