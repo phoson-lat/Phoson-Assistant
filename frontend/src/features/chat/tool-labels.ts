@@ -1,0 +1,169 @@
+import type { LucideIcon } from 'lucide-react'
+import { Globe, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+
+/*
+ * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
+ * (same verbs, detail rules, duration format and group summary as the CLI).
+ */
+
+const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
+  sandbox_exec: { verb: 'running command', icon: SquareTerminal },
+  bash: { verb: 'running command', icon: Terminal },
+  web_search: { verb: 'searching the web', icon: Search },
+  web_fetch: { verb: 'fetching page', icon: Globe },
+}
+
+const MCP_NAME = /^mcp[_-]/i
+
+/** snake_case, kebab-case or camelCase → readable words (Desktop's humanize). */
+const humanize = (name: string) =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_\-.\s]+/g, ' ')
+    .trim()
+    .toLowerCase() || name
+
+/** The row's verb and icon. A server-provided label wins over the generic verb. */
+export function toolPresentation(name: string, label?: string): { verb: string; icon: LucideIcon } {
+  const known = VERBS[name]
+  const mcp = MCP_NAME.test(name)
+  const icon = known?.icon ?? (mcp ? Plug : Sparkles)
+  if (label) return { verb: label, icon }
+  if (known) return known
+  if (!name) return { verb: 'preparing a tool call', icon }
+  return { verb: mcp ? 'using MCP' : `using ${humanize(name)}`, icon }
+}
+
+/** Longest one-line detail (same as the CLI). */
+const MAX_DETAIL = 72
+const ARGS_PREVIEW_BUDGET = 80
+
+const clip = (text: string) => {
+  const oneLine = text.split(/\s+/).filter(Boolean).join(' ')
+  return oneLine.length > MAX_DETAIL ? `${oneLine.slice(0, MAX_DETAIL)}…` : oneLine
+}
+
+const argText = (value: unknown): string => {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (value === null || value === undefined) return ''
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** argv as a shell-like line: quote only the parts that need it. */
+const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
+
+/**
+ * Parsed tool arguments, or null. The server sends them as a JSON string capped at
+ * 2000 characters; a truncated string is display text only and is never parsed.
+ */
+export function parseArgs(args: string | undefined, truncated: boolean | undefined): Record<string, unknown> | null {
+  if (!args || truncated) return null
+  try {
+    const value = JSON.parse(args) as unknown
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** "What" the tool acts on: the command, a path, query or URL, else a key=value summary (CLI rules). */
+export function toolDetail(name: string, args: string | undefined, truncated: boolean | undefined): string {
+  const parsed = parseArgs(args, truncated)
+  if (!parsed) return args ? clip(args) : ''
+  if ((name === 'sandbox_exec' || name === 'bash') && parsed.command !== undefined) {
+    return clip(Array.isArray(parsed.command) ? shellLine(parsed.command) : argText(parsed.command))
+  }
+  for (const key of ['path', 'query', 'url', 'pattern', 'name']) {
+    const value = parsed[key]
+    if (typeof value === 'string' && value) return value
+  }
+  const keys = Object.keys(parsed)
+  if (keys.length === 0) return ''
+  if (keys.length === 1) return clip(argText(parsed[keys[0]]))
+  const parts: string[] = []
+  let budget = 0
+  for (const key of keys) {
+    const part = `${key}=${argText(parsed[key])}`
+    budget += part.length
+    if (budget > ARGS_PREVIEW_BUDGET) {
+      parts.push('…')
+      break
+    }
+    parts.push(part)
+  }
+  return clip(parts.join(' '))
+}
+
+/** 850ms under a second, 1.2s under a minute, 2m05s after (same as the CLI). */
+export function formatDurationMs(ms: number) {
+  if (ms < 1000) return `${ms}ms`
+  const seconds = ms / 1000
+  if (seconds < 60) return `${seconds.toFixed(1)}s`
+  const total = Math.round(seconds)
+  return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, '0')}s`
+}
+
+/** First line of an error, clipped like the CLI's card. */
+export function errorHeadline(error: string) {
+  const first = error.split(/\r?\n/).find(line => line.trim()) ?? error
+  return first.length > MAX_DETAIL ? `${first.slice(0, MAX_DETAIL)}…` : first
+}
+
+/** Output lines shown before "+N more lines" (= the CLI's _BASH_PREVIEW_LINES). */
+export const PREVIEW_LINES = 6
+
+/** Terminal escapes (OSC titles and colors, CSI/SGR). */
+// eslint-disable-next-line no-control-regex
+const TERMINAL_ESCAPES = /\x1b\][^\x1b\x07\n]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g
+
+export function outputLines(text: string) {
+  const clean = text.replace(TERMINAL_ESCAPES, '').trim()
+  const all = clean ? clean.split(/\r?\n/) : []
+  return { all, preview: all.slice(0, PREVIEW_LINES), hidden: Math.max(0, all.length - PREVIEW_LINES) }
+}
+
+export type CommandResult = { stdout: string; stderr: string; returncode?: number; timedOut: boolean; truncated: boolean }
+
+/**
+ * The sandbox's result ({stdout, stderr, returncode, ...}) when the text parses;
+ * null for other tools, truncated results or anything unexpected.
+ */
+export function parseCommandResult(result: string | undefined, truncated: boolean | undefined): CommandResult | null {
+  if (!result || truncated) return null
+  try {
+    const value = JSON.parse(result) as Record<string, unknown>
+    if (!value || typeof value !== 'object' || (!('stdout' in value) && !('stderr' in value))) return null
+    const code = value.returncode ?? value.return_code ?? value.exit_code
+    return {
+      stdout: typeof value.stdout === 'string' ? value.stdout : '',
+      stderr: typeof value.stderr === 'string' ? value.stderr : '',
+      returncode: typeof code === 'number' ? code : undefined,
+      timedOut: value.timed_out === true || value.timeout === true,
+      truncated: value.truncated === true || value.stdout_truncated === true || value.stderr_truncated === true,
+    }
+  } catch {
+    return null
+  }
+}
+
+const SUMMARY_MAX_NAMES = 4
+
+/** Summary of consecutive tool calls: "4 tools used · sandbox_exec ×3, web_fetch · ✗ 1 error · 3.2s". */
+export function toolGroupSummary(tools: { tool: string; status: string; durationMs?: number }[]) {
+  const counts = new Map<string, number>()
+  for (const tool of tools) counts.set(tool.tool, (counts.get(tool.tool) ?? 0) + 1)
+  const entries = [...counts.entries()]
+  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+  if (entries.length > SUMMARY_MAX_NAMES) names.push('…')
+  return {
+    count: tools.length,
+    names,
+    errors: tools.filter(tool => tool.status === 'failed').length,
+    totalMs: tools.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0),
+  }
+}

@@ -65,4 +65,24 @@ describe('followTask', () => {
     controller.abort()
     await expect(pending).rejects.toThrow()
   })
+
+  it('parses tool events with their details in camelCase', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse(
+          sse(1, 'attempt.started', { attempt: 1 }),
+          sse(2, 'tool.composing', { index: 0, tool: '', attempt: 1 }),
+          sse(3, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, label: 'Listing files', args: '{"command":["ls"]}', args_truncated: false, attempt: 1 }),
+          sse(4, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c1', index: 0, success: false, duration_ms: 1830, result: '{"stdout":""}', result_truncated: true, error: 'Sandbox request failed', attempt: 1 }),
+          sse(5, 'assistant.completed', { attempt: 1, content: 'Done' }),
+        ),
+      ),
+    )
+    const events: TaskEvent[] = []
+    await followTask(7, event => events.push(event), new AbortController().signal, [0])
+    expect(events[1]).toEqual({ type: 'tool.composing', attempt: 1, index: 0, tool: '' })
+    expect(events[2]).toMatchObject({ type: 'tool.started', callId: 'c1', index: 0, label: 'Listing files', args: '{"command":["ls"]}', argsTruncated: false })
+    expect(events[3]).toMatchObject({ type: 'tool.completed', callId: 'c1', success: false, durationMs: 1830, result: '{"stdout":""}', resultTruncated: true, error: 'Sandbox request failed' })
+  })
 })

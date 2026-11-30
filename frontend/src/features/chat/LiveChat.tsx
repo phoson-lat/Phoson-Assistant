@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Globe, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Globe, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
@@ -10,9 +10,11 @@ import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
-import { Composer, Message, TextBlock, TurnError, Welcome } from './chat-ui'
+import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { useDeleteConversation } from './use-delete-conversation'
+import type { ReplyPart } from './reply-parts'
+import { ReplyParts } from './tool-ui'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
 /* The chat backed by the server: conversations, queued replies and their live stream. */
@@ -37,6 +39,14 @@ function toChatMessage(message: ServerMessage): ChatMessage {
 
 const noop = () => {}
 
+/** Tool activity kept for an assistant message, found by the user message it answers. */
+function partsFor(turnParts: Record<number, ReplyPart[]>, messages: ServerMessage[], index: number) {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') return turnParts[messages[i].id]
+  }
+  return undefined
+}
+
 /* ── Agent model check ──────────────────────────────────────────────────── */
 
 /**
@@ -46,9 +56,15 @@ const noop = () => {}
 function useAgentModelMissing(recheckOn: unknown) {
   const { section } = useSettingsDialog()
   const { model, refresh } = useAgentModel()
-  // Settings may have changed it, and a failed reply may mean it was removed.
+  // The provider loads it once; check again only when settings close (they may have
+  // changed it) or a reply fails (it may have been removed), never just for mounting.
+  const previous = useRef({ section, recheckOn })
   useEffect(() => {
-    if (section === null) refresh()
+    const before = previous.current
+    previous.current = { section, recheckOn }
+    const settingsClosed = before.section !== null && section === null
+    const failedSince = before.recheckOn !== recheckOn && Boolean(recheckOn)
+    if (settingsClosed || failedSince) refresh()
   }, [section, recheckOn, refresh])
   return model === null
 }
@@ -108,24 +124,27 @@ function statusText(reply: PendingReply, slow: boolean) {
 function PendingReplyView({ reply }: { reply: PendingReply }) {
   const slow = useElapsedOver(reply.since, SLOW_START_MS, reply.phase === 'waiting')
   const status = statusText(reply, slow)
+  const last = reply.parts.at(-1)
+  // Tools composing or running: say the agent is at work, even after earlier text.
+  const working = reply.parts.some(part => part.kind === 'tool' && (part.tool.status === 'running' || part.tool.status === 'composing'))
+  // Text still arriving speaks for itself; otherwise something visible fills the wait.
+  const writing = last?.kind === 'text' && !working
   return (
     <div className="flex flex-col" aria-busy="true">
-      {reply.text ? (
-        <>
-          <TextBlock text={reply.text} streaming />
-          {/* Announced to assistive technology without repeating every chunk. */}
-          <p role="status" className="sr-only">
-            {status}
-          </p>
-        </>
-      ) : reply.phase === 'retrying' || slow ? (
+      <ReplyParts parts={reply.parts} streaming />
+      {reply.phase === 'retrying' || slow ? (
         <p role="status" className="flex items-center gap-2 py-1 text-xs text-warning">
           <AlertTriangle className="size-3.5 shrink-0" />
           {status}
         </p>
+      ) : writing ? (
+        // Announced to assistive technology without repeating every chunk.
+        <p role="status" className="sr-only">
+          {status}
+        </p>
       ) : (
         <div role="status">
-          <ThinkingIndicator label={status.replace(/…/g, '')} />
+          {working ? <ThinkingIndicator label="Working" icon={Hammer} /> : <ThinkingIndicator label={status.replace(/…/g, '')} />}
         </div>
       )}
     </div>
@@ -176,7 +195,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
 
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
-  const { messages, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
+  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -227,9 +246,10 @@ function Conversation({ id }: { id: number }) {
               </Button>
             </div>
           )}
-          {messages.map(message => (
-            <Message key={message.id} message={toChatMessage(message)} onDecide={noop} />
-          ))}
+          {messages.map((message, i) => {
+            const parts = message.role === 'assistant' ? partsFor(turnParts, messages, i) : undefined
+            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} />
+          })}
           {pending && <PendingReplyView reply={pending} />}
           {failure && <TurnError message={failure} />}
         </div>

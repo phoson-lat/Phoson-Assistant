@@ -150,7 +150,18 @@ function ApprovalCard({ approval, decision, onDecide }: { approval: ApprovalRequ
 }
 
 /** One turn of the thread, laid out like Phoson-Desktop's MessageRow. */
-export function Message({ message, decision, onDecide }: { message: ChatMessage; decision?: Decision; onDecide: (id: string, decision: Decision) => void }) {
+export function Message({
+  message,
+  decision,
+  onDecide,
+  body,
+}: {
+  message: ChatMessage
+  decision?: Decision
+  onDecide: (id: string, decision: Decision) => void
+  /** Replaces the agent's tools and text, e.g. with ordered reply parts. */
+  body?: ReactNode
+}) {
   if (message.role === 'user') {
     return (
       <div className="group/msg flex flex-col items-end gap-1">
@@ -167,8 +178,12 @@ export function Message({ message, decision, onDecide }: { message: ChatMessage;
   // Agent turns have no bubble: tool calls, then the reply as Markdown.
   return (
     <div className="group/msg flex flex-col">
-      {message.tools && <ToolGroup tools={message.tools} />}
-      {message.text && <TextBlock text={message.text} />}
+      {body ?? (
+        <>
+          {message.tools && <ToolGroup tools={message.tools} />}
+          {message.text && <TextBlock text={message.text} />}
+        </>
+      )}
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>

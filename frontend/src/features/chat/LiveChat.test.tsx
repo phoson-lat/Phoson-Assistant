@@ -206,4 +206,101 @@ describe('LiveChat', () => {
     expect(screen.getByText('Choose a model for your agent first.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Choose a model' })).toBeInTheDocument()
   })
+
+  describe('tool calls', () => {
+    const lsArgs = '{"command":["ls","-la"]}'
+    const lsResult = JSON.stringify({ stdout: Array.from({ length: 9 }, (_, i) => `file-${i}`).join('\n'), stderr: '', returncode: 0 })
+
+    it('streams composing, running and finished calls in order with the text', async () => {
+      rememberConversation()
+      const stream = openSseResponse()
+      mockServer({
+        'GET /api/conversations/7/messages': [ok([userMessage(11, 'List my files')]), ok([userMessage(11, 'List my files'), agentMessage(12, 'Here are your files.')])],
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': stream.response,
+      })
+      renderChat('/chat/7')
+      await act(async () => {
+        stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+        stream.push(sse(2, 'tool.composing', { index: 0, tool: '', attempt: 1 }))
+      })
+      expect(await screen.findByText('preparing a tool call')).toBeInTheDocument()
+
+      await act(async () => stream.push(sse(3, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: lsArgs, args_truncated: false, attempt: 1 })))
+      expect(await screen.findByText('running command')).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent(/^Working/)
+      expect(screen.getByText('· ls -la')).toBeInTheDocument()
+      expect(screen.getByLabelText('Running')).toBeInTheDocument()
+      expect(screen.queryByText('preparing a tool call')).not.toBeInTheDocument()
+
+      await act(async () => {
+        stream.push(sse(4, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c1', index: 0, success: true, duration_ms: 412, result: lsResult, attempt: 1 }))
+        stream.push(sse(5, 'assistant.delta', { attempt: 1, content: 'Here are your files.' }))
+      })
+      expect(await screen.findByText('· 412ms')).toBeInTheDocument()
+      expect(screen.getByLabelText('Done')).toBeInTheDocument()
+      // Text is arriving: no visible indicator, only the announcement.
+      expect(screen.getByRole('status')).toHaveClass('sr-only')
+
+      await act(async () => {
+        stream.push(sse(6, 'assistant.completed', { attempt: 1, content: 'Here are your files.' }))
+        stream.close()
+      })
+      // The call stays with the finished reply, and expands to its output.
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: /running command/ }))
+      expect(screen.getByText(/file-0/)).toBeInTheDocument()
+      expect(screen.queryByText(/file-8/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '… +3 more lines' }))
+      expect(screen.getByText(/file-8/)).toBeInTheDocument()
+      expect(screen.getByText('exit 0')).toBeInTheDocument()
+    })
+
+    it('heads finished calls with a summary while keeping each call and its failure visible', async () => {
+      rememberConversation()
+      mockServer({
+        'GET /api/conversations/7/messages': [ok([userMessage(11, 'Check the sandbox')]), ok([userMessage(11, 'Check the sandbox'), agentMessage(12, 'Checked.')])],
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': () =>
+          sseResponse(
+            sse(1, 'attempt.started', { attempt: 1 }),
+            sse(2, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["nproc"]}', attempt: 1 }),
+            sse(3, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c1', success: true, duration_ms: 300, result: '{"stdout":"10","stderr":"","returncode":0}', attempt: 1 }),
+            sse(4, 'tool.started', { tool: 'sandbox_exec', call_id: 'c2', index: 1, args: '{"command":["free","-h"]}', attempt: 1 }),
+            sse(5, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c2', success: false, duration_ms: 900, error: 'Sandbox request failed: free not found', attempt: 1 }),
+            sse(6, 'assistant.delta', { attempt: 1, content: 'Checked.' }),
+            sse(7, 'assistant.completed', { attempt: 1, content: 'Checked.' }),
+          ),
+      })
+      renderChat('/chat/7')
+      const summary = await screen.findByRole('button', { name: /2 tools used/ })
+      expect(summary).toHaveTextContent('sandbox_exec ×2')
+      expect(summary).toHaveTextContent('✗ 1 error')
+      expect(summary).toHaveTextContent('1.2s')
+      // Each call's detail shows without a click; the summary folds them.
+      expect(summary).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Sandbox request failed: free not found')).toBeInTheDocument()
+      expect(screen.getByText('· free -h')).toBeInTheDocument()
+      fireEvent.click(summary)
+      expect(screen.queryByText('· free -h')).not.toBeInTheDocument()
+    })
+
+    it('clears tool activity when an attempt fails and a new one starts', async () => {
+      rememberConversation()
+      const stream = openSseResponse()
+      mockServer({
+        'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': stream.response,
+      })
+      renderChat('/chat/7')
+      await act(async () => {
+        stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+        stream.push(sse(2, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["ls"]}', attempt: 1 }))
+      })
+      expect(await screen.findByText('running command')).toBeInTheDocument()
+      await act(async () => stream.push(sse(3, 'attempt.failed', { attempt: 1 })))
+      await waitFor(() => expect(screen.queryByText('running command')).not.toBeInTheDocument())
+    })
+  })
 })

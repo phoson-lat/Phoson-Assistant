@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { followTask, type TaskEvent } from '@/lib/task-stream'
+import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
 
 /*
  * One server-backed conversation: its history, the reply being generated, and sending.
@@ -21,25 +22,40 @@ export type ReplyPhase =
   /** An attempt failed and the task will run again. */
   | 'retrying'
 
-export type PendingReply = { phase: ReplyPhase; attempt: number; text: string; since: number }
+/** The reply being generated: text and tool calls in the order they happened. */
+export type PendingReply = { phase: ReplyPhase; attempt: number; since: number; parts: ReplyPart[] }
 
 export type LoadState = 'loading' | 'ready' | 'not-found' | 'error'
 
 const MAX_ATTEMPTS = 3
 
 function applyEvent(current: PendingReply | null, event: TaskEvent): PendingReply | null {
-  const base = current ?? { phase: 'waiting' as const, attempt: 0, text: '', since: Date.now() }
+  const base: PendingReply = current ?? { phase: 'waiting', attempt: 0, since: Date.now(), parts: [] }
   switch (event.type) {
-    // A retry is a separate model call: drop the partial text of the failed one.
+    // A new attempt is a separate model call that starts from scratch: clear its text and tools.
     case 'attempt.started':
-      return { ...base, phase: 'thinking', attempt: event.attempt, text: '' }
-    case 'assistant.delta':
-      return { ...base, phase: 'streaming', attempt: event.attempt, text: (base.attempt === event.attempt ? base.text : '') + event.content }
+      return { ...base, phase: 'thinking', attempt: event.attempt, parts: [] }
     case 'attempt.failed':
-      return { ...base, phase: 'retrying', attempt: event.attempt, text: '' }
+      return { ...base, phase: 'retrying', attempt: event.attempt, parts: [] }
+    case 'assistant.delta':
+      return { ...base, phase: 'streaming', attempt: event.attempt, parts: applyPartEvent(base.parts, event) }
+    case 'tool.composing':
+    case 'tool.started':
+    case 'tool.completed':
+      return { ...base, parts: applyPartEvent(base.parts, event) }
     default:
       return base
   }
+}
+
+/**
+ * The parts to keep with the finished reply. The final text is authoritative: if the
+ * streamed text differs (a retried model turn can leak partial text), keep the tools
+ * and show the final text after them.
+ */
+function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
+  if (replyText(parts) === content) return parts
+  return [...parts.filter(part => part.kind === 'tool'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
 }
 
 function failureMessage(reason?: string) {
@@ -58,22 +74,32 @@ export function useLiveConversation(conversationId: number) {
   const [failure, setFailure] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  /**
+   * Tool activity of finished replies, by the id of the user message they answer.
+   * The server keeps only the final text, so this lasts until the page reloads.
+   */
+  const [turnParts, setTurnParts] = useState<Record<number, ReplyPart[]>>({})
   const controller = useRef<AbortController | null>(null)
+  /**
+   * The reply as of the latest event, updated synchronously. A state updater would run
+   * only at the next render, so a stream arriving in one chunk could finish before its
+   * tool events were applied, and the finished reply would lose them.
+   */
+  const replyRef = useRef<PendingReply | null>(null)
   // Mirrors `pending` for event handlers that must not wait for a re-render.
   const busy = useRef(false)
 
   const setReply = useCallback((next: PendingReply | null | ((current: PendingReply | null) => PendingReply | null)) => {
-    setPending(current => {
-      const value = typeof next === 'function' ? next(current) : next
-      busy.current = value !== null
-      return value
-    })
+    const value = typeof next === 'function' ? next(replyRef.current) : next
+    replyRef.current = value
+    busy.current = value !== null
+    setPending(value)
   }, [])
 
   /** Streams the task answering the latest user message into `pending`, then into the history. */
   const follow = useCallback(
-    async (taskId: number, signal: AbortSignal) => {
-      setReply(current => ({ phase: 'waiting', attempt: 0, text: '', since: current?.since ?? Date.now() }))
+    async (taskId: number, userMessageId: number, signal: AbortSignal) => {
+      setReply(current => ({ phase: 'waiting', attempt: 0, since: current?.since ?? Date.now(), parts: [] }))
       try {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
         if (outcome.status === 'failed') {
@@ -81,6 +107,9 @@ export function useLiveConversation(conversationId: number) {
           setFailure(failureMessage(outcome.reason))
           return
         }
+        // Keep the tool activity with the finished reply, in order.
+        const parts = finalParts(replyRef.current?.parts ?? [], outcome.content)
+        if (hasTools(parts)) setTurnParts(map => ({ ...map, [userMessageId]: parts }))
         // Show the reply at once, then sync with the server for its real id.
         setMessages(list => [...list, { id: -Date.now(), conversation_id: conversationId, role: 'assistant', content: outcome.content, created_at: new Date().toISOString() }])
         setReply(null)
@@ -106,6 +135,7 @@ export function useLiveConversation(conversationId: number) {
     setReply(null)
     setFailure(null)
     setNotice(null)
+    setTurnParts({})
     ;(async () => {
       try {
         const history = await listMessages(conversationId, abort.signal)
@@ -116,7 +146,7 @@ export function useLiveConversation(conversationId: number) {
         const task = await getMessageTask(conversationId, last.id, abort.signal)
         if (task.status === 'failed') setFailure(failureMessage())
         else if (task.status === 'done') setMessages(await listMessages(conversationId, abort.signal))
-        else await follow(task.id, abort.signal)
+        else await follow(task.id, last.id, abort.signal)
       } catch (error) {
         if (abort.signal.aborted || isAbort(error)) return
         if (error instanceof ApiError && error.status === 404) {
@@ -140,7 +170,7 @@ export function useLiveConversation(conversationId: number) {
       setNotice(null)
       const optimistic: ServerMessage = { id: -Date.now(), conversation_id: conversationId, role: 'user', content: text, created_at: new Date().toISOString() }
       setMessages(list => [...list, optimistic])
-      setReply({ phase: 'sending', attempt: 0, text: '', since: Date.now() })
+      setReply({ phase: 'sending', attempt: 0, since: Date.now(), parts: [] })
 
       let saved: ServerMessage
       try {
@@ -163,7 +193,7 @@ export function useLiveConversation(conversationId: number) {
       void (async () => {
         try {
           const task = await getMessageTask(conversationId, saved.id, signal)
-          await follow(task.id, signal)
+          await follow(task.id, saved.id, signal)
         } catch (error) {
           if (signal.aborted || isAbort(error)) return
           setReply(null)
@@ -175,5 +205,5 @@ export function useLiveConversation(conversationId: number) {
     [conversationId, follow, setReply, touch],
   )
 
-  return { messages, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, reload: () => setReloadKey(key => key + 1) }
+  return { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, reload: () => setReloadKey(key => key + 1) }
 }

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { ComponentType, CSSProperties } from 'react'
 import { Brain } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -17,10 +17,10 @@ export const shimmerTextStyle: CSSProperties = {
  * "Thinking…" while the model has produced nothing yet, from Phoson-Desktop:
  * a light sweep and animated dots. `label` replaces the text for other states.
  */
-export function ThinkingIndicator({ label = 'Thinking', className }: { label?: string; className?: string }) {
+export function ThinkingIndicator({ label = 'Thinking', icon: Icon = Brain, className }: { label?: string; icon?: ComponentType<{ className?: string }>; className?: string }) {
   return (
     <div className={cn('flex items-center gap-2 py-1', className)} aria-live="polite" aria-busy>
-      <Brain className="size-4 shrink-0 animate-pulse text-violet" />
+      <Icon className="size-4 shrink-0 animate-pulse text-violet" />
       <span className="flex items-center text-sm font-medium">
         <span style={shimmerTextStyle}>{label}</span>
         <span className="phoson-dots ml-0.5 flex text-violet" aria-hidden>
