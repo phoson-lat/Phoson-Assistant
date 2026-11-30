@@ -40,16 +40,39 @@ function useIsMobile() {
   return mobile
 }
 
+// Same key and values as Phoson-Desktop, so the preference reads the same in both apps.
+const NAV_KEY = 'phoson.nav'
+
+/** Whether the desktop sidebar is collapsed to its rail, remembered in this browser. */
+function useCollapsedNav() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(NAV_KEY) === 'collapsed'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(NAV_KEY, collapsed ? 'collapsed' : 'open')
+    } catch {
+      // Storage unavailable: the choice lasts for this page load.
+    }
+  }, [collapsed])
+  return [collapsed, setCollapsed] as const
+}
+
 function Layout() {
   const mobile = useIsMobile()
   const [navOpen, setNavOpen] = useState(false)
+  const [collapsed, setCollapsed] = useCollapsedNav()
   const { pathname } = useLocation()
 
   useEffect(() => setNavOpen(false), [pathname, mobile])
 
   return (
     <div className="flex h-full min-h-0 bg-background">
-      <AppSidebar mobile={mobile} open={navOpen} onDismiss={() => setNavOpen(false)} />
+      <AppSidebar mobile={mobile} open={navOpen} onDismiss={() => setNavOpen(false)} collapsed={collapsed} onToggleCollapse={() => setCollapsed(value => !value)} />
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-3 py-2.5 sm:gap-3 sm:px-4">
           {mobile && (

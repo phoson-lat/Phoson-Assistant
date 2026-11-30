@@ -38,4 +38,37 @@ describe('App shell', () => {
     expect(screen.getByRole('heading', { name: 'Tasks', level: 1, hidden: true })).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
+
+  describe('collapsible sidebar', () => {
+    const sidebar = () => screen.getByRole('complementary', { name: 'Main navigation' })
+
+    it('collapses to an icon rail and remembers it, like Phoson-Desktop', () => {
+      const { unmount } = renderApp('/chat', <App />, PREVIEW)
+      fireEvent.click(within(sidebar()).getByRole('button', { name: 'Hide sidebar' }))
+      expect(within(sidebar()).queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument()
+      expect(within(sidebar()).getByRole('button', { name: 'Show sidebar' })).toBeInTheDocument()
+      expect(localStorage.getItem('phoson.nav')).toBe('collapsed')
+      unmount()
+
+      // Still collapsed after a reload.
+      renderApp('/chat', <App />, PREVIEW)
+      expect(within(sidebar()).getByRole('button', { name: 'Show sidebar' })).toBeInTheDocument()
+    })
+
+    it('keeps navigation usable from the rail', () => {
+      localStorage.setItem('phoson.nav', 'collapsed')
+      renderApp('/chat', <App />, PREVIEW)
+      fireEvent.click(within(sidebar()).getByRole('link', { name: 'Tasks' }))
+      expect(screen.getByRole('heading', { name: 'Tasks', level: 1 })).toBeInTheDocument()
+      expect(within(sidebar()).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page')
+    })
+
+    it('opens the full sidebar to reach conversations', () => {
+      localStorage.setItem('phoson.nav', 'collapsed')
+      renderApp('/chat', <App />, PREVIEW)
+      fireEvent.click(within(sidebar()).getByRole('button', { name: 'Conversations' }))
+      expect(within(sidebar()).getByRole('navigation', { name: 'Conversations' })).toBeInTheDocument()
+      expect(localStorage.getItem('phoson.nav')).toBe('open')
+    })
+  })
 })
