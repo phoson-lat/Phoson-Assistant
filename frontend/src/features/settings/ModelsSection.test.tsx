@@ -64,34 +64,43 @@ describe('ModelsSection', () => {
   beforeEach(() => vi.unstubAllGlobals())
   afterEach(() => vi.unstubAllGlobals())
 
-  it('shows saved connections as untested and the agent model from the live model list', async () => {
+  it('shows saved connections as untested and the agent model in a dropdown', async () => {
     mockServer(base())
     renderSection()
     expect(await screen.findByText('My OpenAI', { selector: 'p' })).toBeInTheDocument()
     expect(within(providerRow('My OpenAI')).getByText('Saved · not tested')).toBeInTheDocument()
     expect(within(providerRow('My OpenAI')).getByText('Used by the agent')).toBeInTheDocument()
-    expect(await screen.findByRole('radio', { name: 'gpt-4.1-mini' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(agentCard()).getByRole('combobox', { name: 'Model: gpt-4.1-mini' })).toBeInTheDocument()
     expect(within(agentCard()).getByText('In use: gpt-4.1-mini via My OpenAI')).toBeInTheDocument()
   })
 
-  it('saves a new model for the agent', async () => {
+  it('picks another model from the dropdown and saves it', async () => {
     const fetchMock = mockServer(base({ 'PUT /api/users/me/agent/model': ok({ ...AGENT, model: 'gpt-4.1' }) }))
     renderSection()
-    const save = await within(await screen.findByRole('form', { name: 'Agent model' })).findByRole('button', { name: 'Save changes' })
+    const save = within(await screen.findByRole('form', { name: 'Agent model' })).getByRole('button', { name: 'Save changes' })
     expect(save).toBeDisabled()
-    fireEvent.click(await screen.findByRole('radio', { name: 'gpt-4.1' }))
+    fireEvent.click(within(agentCard()).getByRole('combobox', { name: /^Model/ }))
+    const options = await screen.findByRole('listbox')
+    expect(within(options).getByRole('option', { name: /gpt-4\.1-mini/ })).toHaveAttribute('aria-selected')
+    fireEvent.click(within(options).getByRole('option', { name: 'gpt-4.1' }))
+    expect(within(agentCard()).getByRole('combobox', { name: 'Model: gpt-4.1' })).toBeInTheDocument()
     fireEvent.click(save)
     expect(await within(agentCard()).findByText('Saved')).toBeInTheDocument()
     expect(bodyOf(fetchMock, 'PUT /api/users/me/agent/model')).toEqual({ provider_connection_id: 1, model: 'gpt-4.1' })
   })
 
-  it('keeps the selector usable when the model list fails or is empty', async () => {
+  it('keeps the dropdown usable when the model list fails: retry, or type an ID', async () => {
     mockServer(base({ 'GET /api/users/me/provider-connections/1/models': [{ status: 502, body: { detail: 'Provider request failed' } }, ok([])] }))
     renderSection()
+    await screen.findByText('My OpenAI', { selector: 'p' })
+    fireEvent.click(within(agentCard()).getByRole('combobox', { name: /^Model/ }))
     expect(await screen.findByText(/could not load models/i)).toBeInTheDocument()
-    // Manual entry is offered while the list is unavailable.
-    expect(screen.getByLabelText('Model ID')).toHaveValue('gpt-4.1-mini')
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.change(screen.getByPlaceholderText(/type an ID/), { target: { value: 'my-custom-model' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Use my-custom-model/ }))
+    expect(within(agentCard()).getByRole('combobox', { name: 'Model: my-custom-model' })).toBeInTheDocument()
+
+    fireEvent.click(within(agentCard()).getByRole('combobox', { name: /^Model/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/has no models available/i)).toBeInTheDocument()
   })
 
@@ -177,12 +186,13 @@ describe('ModelsSection', () => {
   })
 
   describe('ChatGPT', () => {
-    it('shows a signed-in connection without testing and asks for the model by ID', async () => {
+    it('shows a signed-in connection without testing and lists its models', async () => {
       const fetchMock = mockServer(
         base({
           'GET /api/users/me/provider-connections': ok([CHATGPT]),
           'GET /api/users/me/agent/model': { status: 404, body: { detail: 'Agent model is not configured' } },
-          'PUT /api/users/me/agent/model': ok({ provider_connection_id: 12, provider_connection_name: 'Mi ChatGPT', provider: 'chatgpt', model: 'my-model' }),
+          'GET /api/users/me/provider-connections/12/models': ok([{ id: 'gpt-5.5', name: 'GPT-5.5' }]),
+          'PUT /api/users/me/agent/model': ok({ provider_connection_id: 12, provider_connection_name: 'Mi ChatGPT', provider: 'chatgpt', model: 'gpt-5.5' }),
         }),
       )
       renderSection()
@@ -192,13 +202,24 @@ describe('ModelsSection', () => {
       expect(within(row).getByText('Connected · testing not available yet')).toBeInTheDocument()
       expect(within(row).queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
 
-      // No model list for ChatGPT yet: typing the ID is the way.
-      expect(screen.getByText(/cannot list its models here yet/i)).toBeInTheDocument()
-      fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'my-model' } })
+      fireEvent.click(within(agentCard()).getByRole('combobox', { name: 'Choose a model' }))
+      fireEvent.click(await screen.findByRole('option', { name: /GPT-5\.5/ }))
       fireEvent.click(within(agentCard()).getByRole('button', { name: 'Save changes' }))
       expect(await within(agentCard()).findByText('Saved')).toBeInTheDocument()
-      expect(bodyOf(fetchMock, 'PUT /api/users/me/agent/model')).toEqual({ provider_connection_id: 12, model: 'my-model' })
-      expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/12/models'))).toBe(false)
+      expect(bodyOf(fetchMock, 'PUT /api/users/me/agent/model')).toEqual({ provider_connection_id: 12, model: 'gpt-5.5' })
+    })
+
+    it('falls back to typing an ID when a provider answers 501', async () => {
+      mockServer(
+        base({
+          'GET /api/users/me/provider-connections': ok([CHATGPT]),
+          'GET /api/users/me/provider-connections/12/models': { status: 501, body: { detail: 'Not supported yet' } },
+        }),
+      )
+      renderSection()
+      await screen.findByText('Mi ChatGPT', { selector: 'p' })
+      fireEvent.click(within(agentCard()).getByRole('combobox', { name: /Model|Choose a model/ }))
+      expect(await screen.findByText(/cannot list its models yet/i)).toBeInTheDocument()
     })
 
     it('connects with a device code instead of the API key form, then offers the new connection for the agent', async () => {
@@ -210,6 +231,7 @@ describe('ModelsSection', () => {
           },
           'POST /api/users/me/provider-connections/chatgpt/device/poll/3': ok({ status: 'complete', provider_connection_id: 12 }),
           'GET /api/users/me/provider-connections': [ok([OPENAI]), ok([OPENAI, CHATGPT])],
+          'GET /api/users/me/provider-connections/12/models': ok([{ id: 'gpt-5.5', name: 'GPT-5.5' }]),
         }),
       )
       renderSection()
@@ -225,7 +247,7 @@ describe('ModelsSection', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), { timeout: 3000 })
       expect(screen.getByText('Mi ChatGPT', { selector: 'p' })).toBeInTheDocument()
       expect(within(agentCard()).getByRole('combobox', { name: 'Provider account' })).toHaveTextContent('Mi ChatGPT')
-      expect(screen.getByLabelText('Model ID')).toHaveValue('')
+      expect(within(agentCard()).getByRole('combobox', { name: 'Choose a model' })).toBeInTheDocument()
     })
 
     it('only renames a ChatGPT connection when editing', async () => {

@@ -60,6 +60,7 @@ describe('ModelPicker in the composer', () => {
     const fetchMock = mockServer({
       'GET /api/users/me/agent/model': { status: 404, body: { detail: 'Agent model is not configured' } },
       'GET /api/users/me/provider-connections': ok([CHATGPT]),
+      'GET /api/users/me/provider-connections/12/models': { status: 501, body: { detail: 'Not supported yet' } },
       'PUT /api/users/me/agent/model': ok({ provider_connection_id: 12, provider_connection_name: 'Mi ChatGPT', provider: 'chatgpt', model: 'my-model' }),
     })
     renderChat()
@@ -100,5 +101,18 @@ describe('ModelPicker in the composer', () => {
     fireEvent.click(await within(list).findByRole('option', { name: 'gpt-4.1' }))
     expect(await within(list).findByRole('alert')).toHaveTextContent('Provider connection not found')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it("shows the model's name rather than its ID", async () => {
+    mockServer({
+      'GET /api/users/me/agent/model': ok({ provider_connection_id: 5, provider_connection_name: 'Work Anthropic', provider: 'anthropic', model: 'claude-sonnet-5-5' }),
+      'GET /api/users/me/provider-connections/5/models': ok([{ id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }]),
+    })
+    renderChat()
+    const button = await screen.findByRole('button', { name: /Agent model: Claude Sonnet 5\.5\. Change model/ })
+    expect(button).toHaveTextContent('Claude Sonnet 5.5')
+    expect(button).not.toHaveTextContent('claude-sonnet-5-5')
+    // The ID stays available in the tooltip.
+    expect(button).toHaveAttribute('title', expect.stringContaining('claude-sonnet-5-5'))
   })
 })

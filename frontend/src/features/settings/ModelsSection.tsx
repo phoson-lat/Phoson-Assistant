@@ -1,26 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, CircleAlert, Loader2, Pencil, Plus, RotateCw, Search, Trash2, Zap } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { CircleAlert, Loader2, Pencil, Plus, RotateCw, Trash2, Zap } from 'lucide-react'
 
 import { StatusBadge } from '@/components/page'
 import { ProviderLogo } from '@/components/provider-logo'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   ApiError,
   deleteProviderConnection,
   getAgentModel,
   getProviderCatalog,
   listProviderConnections,
-  listProviderModels,
   setAgentModel,
   testProviderConnection,
   type AgentModel,
   type ProviderCatalogEntry,
   type ProviderConnection,
-  type ProviderModel,
 } from '@/lib/api'
-import { cn } from '@/lib/utils'
 import { Field, SectionTitle, SettingsCard, SettingsGroups, SimpleSelect, useSave } from './controls'
+import { ModelCombobox } from './ModelCombobox'
 import { ProviderConnectionDialog } from './ProviderConnectionDialog'
 
 /*
@@ -47,110 +44,10 @@ function testFailure(error: unknown, provider: string) {
 
 /* ── Agent model ────────────────────────────────────────────────────────── */
 
-type ModelList = { status: 'idle' } | { status: 'loading' } | { status: 'unsupported' } | { status: 'error'; message: string } | { status: 'ready'; models: ProviderModel[] }
-
-function ModelPicker({ list, value, onChange, onRetry }: { list: ModelList; value: string; onChange: (model: string) => void; onRetry: () => void }) {
-  const [query, setQuery] = useState('')
-  const [manual, setManual] = useState(false)
-  const models = list.status === 'ready' ? list.models : []
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return q ? models.filter(model => `${model.id} ${model.name}`.toLowerCase().includes(q)) : models
-  }, [models, query])
-
-  // Without a usable list, typing the ID is the only way forward.
-  const listUnavailable = list.status === 'error' || list.status === 'unsupported' || (list.status === 'ready' && models.length === 0)
-  const showManual = manual || listUnavailable
-
-  return (
-    <div className="space-y-2">
-      {list.status === 'loading' && (
-        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" />
-          Loading models from the provider…
-        </p>
-      )}
-      {list.status === 'error' && (
-        <div role="alert" className="flex items-start justify-between gap-3 rounded-[var(--radius)] border border-danger/35 p-3 text-xs">
-          <span className="flex gap-2">
-            <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-danger" />
-            <span>Could not load models: {list.message} The connection is still saved; you can retry or enter a model ID below.</span>
-          </span>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            <RotateCw />
-            Retry
-          </Button>
-        </div>
-      )}
-      {list.status === 'unsupported' && (
-        <p className="text-xs text-muted-foreground">This provider cannot list its models here yet. Enter a model your plan supports, exactly as the provider names it.</p>
-      )}
-      {list.status === 'ready' && models.length === 0 && (
-        <p className="text-xs text-muted-foreground">This account has no models available. Enter a model ID below if you know one.</p>
-      )}
-
-      {list.status === 'ready' && models.length > 0 && (
-        <>
-          <label className="relative block">
-            <span className="sr-only">Search models</span>
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={query} onChange={event => setQuery(event.target.value)} placeholder={`Search ${models.length} models…`} className="h-8 pl-8 text-xs md:text-xs" />
-          </label>
-          <div role="radiogroup" aria-label="Model" className="max-h-52 overflow-y-auto rounded-[var(--radius)] border border-[var(--phoson-hairline)] p-1">
-            {filtered.length === 0 && <p className="px-2 py-3 text-center text-xs text-muted-foreground">No models match “{query}”.</p>}
-            {filtered.map(model => {
-              const active = model.id === value
-              return (
-                <button
-                  key={model.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
-                    onChange(model.id)
-                    setManual(false)
-                  }}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs',
-                    active ? 'bg-[var(--dashboard-active)] text-foreground' : 'dashboard-hover',
-                  )}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{model.name}</span>
-                    {model.name !== model.id && <span className="block truncate font-mono text-[0.65rem] text-muted-foreground">{model.id}</span>}
-                  </span>
-                  {active && <Check className="size-3.5 shrink-0 text-violet" />}
-                </button>
-              )
-            })}
-          </div>
-        </>
-      )}
-
-      {showManual ? (
-        <Field
-          label="Model ID"
-          htmlFor="agent-model-id"
-          hint={list.status === 'unsupported' ? 'Required: there is no list to pick from yet.' : 'Exactly as the provider names it, for example gpt-4.1-mini.'}
-        >
-          <Input
-            id="agent-model-id"
-            value={value}
-            maxLength={200}
-            spellCheck={false}
-            onChange={event => onChange(event.target.value)}
-            className="h-9 font-mono text-xs md:text-xs"
-          />
-        </Field>
-      ) : (
-        list.status === 'ready' && (
-          <button type="button" className="text-[0.68rem] text-violet-soft underline-offset-2 hover:underline" onClick={() => setManual(true)}>
-            Can't find it? Enter a model ID
-          </button>
-        )
-      )}
-    </div>
-  )
+/** The agent's account when it still exists, else the first one. */
+function defaultConnection(connections: ProviderConnection[], agent: AgentModel | null) {
+  const saved = agent?.provider_connection_id
+  return saved !== undefined && connections.some(item => item.id === saved) ? saved : (connections[0]?.id ?? null)
 }
 
 function AgentModelCard({
@@ -165,15 +62,13 @@ function AgentModelCard({
   suggested: number | null
   onSaved: (agent: AgentModel) => void
 }) {
-  const [connectionId, setConnectionId] = useState<number | null>(agent?.provider_connection_id ?? connections[0]?.id ?? null)
+  const [connectionId, setConnectionId] = useState<number | null>(() => defaultConnection(connections, agent))
   const [model, setModel] = useState(agent?.model ?? '')
-  const [list, setList] = useState<ModelList>({ status: 'idle' })
-  const [reloadKey, setReloadKey] = useState(0)
   const save = useSave()
 
   // Follow the saved selection, and fall back when the chosen connection disappears.
   useEffect(() => {
-    setConnectionId(current => (current !== null && connections.some(item => item.id === current) ? current : (agent?.provider_connection_id ?? connections[0]?.id ?? null)))
+    setConnectionId(current => (current !== null && connections.some(item => item.id === current) ? current : defaultConnection(connections, agent)))
   }, [connections, agent])
   useEffect(() => {
     if (agent) setModel(agent.model)
@@ -186,28 +81,6 @@ function AgentModelCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggested])
 
-  const provider = connections.find(item => item.id === connectionId)?.provider
-
-  // The provider's catalog is fetched live each time; it can fail independently of the saved connection.
-  useEffect(() => {
-    if (connectionId === null) return setList({ status: 'idle' })
-    // ChatGPT sign-ins cannot list models yet (the server answers 501).
-    if (provider === 'chatgpt') return setList({ status: 'unsupported' })
-    const abort = new AbortController()
-    setList({ status: 'loading' })
-    listProviderModels(connectionId, abort.signal)
-      .then(models => setList({ status: 'ready', models }))
-      .catch(error => {
-        if (abort.signal.aborted) return
-        if (error instanceof ApiError && error.status === 501) return setList({ status: 'unsupported' })
-        setList({
-          status: 'error',
-          message: error instanceof ApiError && error.status === 502 ? 'the provider did not answer.' : errorText(error, 'unknown error.'),
-        })
-      })
-    return () => abort.abort()
-  }, [connectionId, provider, reloadKey])
-
   if (connections.length === 0) {
     return (
       <SettingsCard title="Agent model" hint="The model your agent uses to plan and answer.">
@@ -217,7 +90,6 @@ function AgentModelCard({
   }
 
   const dirty = connectionId !== null && model.trim() !== '' && (connectionId !== agent?.provider_connection_id || model.trim() !== agent?.model)
-  const listed = list.status === 'ready' && list.models.some(item => item.id === model.trim())
 
   function changeConnection(value: string) {
     const next = Number(value)
@@ -253,12 +125,11 @@ function AgentModelCard({
           }))}
         />
       </Field>
-      <ModelPicker list={list} value={model} onChange={setModel} onRetry={() => setReloadKey(key => key + 1)} />
-      {model.trim() && list.status === 'ready' && list.models.length > 0 && !listed && (
-        <p className="flex items-center gap-1.5 text-[0.68rem] text-warning">
-          <CircleAlert className="size-3.5" />
-          This model is not in the provider's current list for this account.
-        </p>
+      {connectionId !== null && (
+        <Field label="Model" htmlFor="agent-model" hint="Listed live by the provider. Type an ID in the search to use one it does not list.">
+          {/* Remounted per account so its list and search start fresh. */}
+          <ModelCombobox key={connectionId} id="agent-model" connectionId={connectionId} value={model} onChange={setModel} />
+        </Field>
       )}
     </SettingsCard>
   )
