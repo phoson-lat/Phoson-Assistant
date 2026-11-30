@@ -41,3 +41,6 @@ if (typeof URL.createObjectURL !== 'function') {
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:test' })
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} })
 }
+
+// jsdom lacks scrollIntoView; cmdk scrolls the highlighted option into view.
+if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {}

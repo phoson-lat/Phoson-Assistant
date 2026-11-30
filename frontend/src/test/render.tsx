@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 
 import { SessionContext, SessionProvider, type SessionValue } from '@/lib/session'
+import { AgentModelProvider } from '@/lib/agent-model'
 import { ConversationsProvider } from '@/lib/conversations'
 import { ThreadsProvider } from '@/lib/threads'
 
@@ -41,14 +42,16 @@ export function renderAt(path: string, routePattern: string, element: ReactEleme
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
       <MemoryRouter initialEntries={[path]}>
         <StaticSession value={session}>
-          <ConversationsProvider>
-            <ThreadsProvider>
-              <Routes>
-                <Route path={routePattern} element={element} />
-                <Route path="*" element={<p>Redirected</p>} />
-              </Routes>
-            </ThreadsProvider>
-          </ConversationsProvider>
+          <AgentModelProvider>
+            <ConversationsProvider>
+              <ThreadsProvider>
+                <Routes>
+                  <Route path={routePattern} element={element} />
+                  <Route path="*" element={<p>Redirected</p>} />
+                </Routes>
+              </ThreadsProvider>
+            </ConversationsProvider>
+          </AgentModelProvider>
         </StaticSession>
       </MemoryRouter>
     </ThemeProvider>,

@@ -4,12 +4,14 @@ import { AlertTriangle, Cpu, Globe, Loader2, RotateCw, Trash2, X } from 'lucide-
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
-import { ApiError, createConversation, getAgentModel, postMessage, type ServerMessage } from '@/lib/api'
+import { useAgentModel } from '@/lib/agent-model'
+import { ApiError, createConversation, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TextBlock, TurnError, Welcome } from './chat-ui'
+import { ModelPicker } from './ModelPicker'
 import { useDeleteConversation } from './use-delete-conversation'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
@@ -43,19 +45,12 @@ const noop = () => {}
  */
 function useAgentModelMissing(recheckOn: unknown) {
   const { section } = useSettingsDialog()
-  const [missing, setMissing] = useState(false)
+  const { model, refresh } = useAgentModel()
+  // Settings may have changed it, and a failed reply may mean it was removed.
   useEffect(() => {
-    if (section !== null) return
-    let cancelled = false
-    getAgentModel()
-      .then(model => !cancelled && setMissing(model === null))
-      // Unknown is not missing: let the server decide.
-      .catch(() => !cancelled && setMissing(false))
-    return () => {
-      cancelled = true
-    }
-  }, [section, recheckOn])
-  return missing
+    if (section === null) refresh()
+  }, [section, recheckOn, refresh])
+  return model === null
 }
 
 function NoModelNotice() {
@@ -252,6 +247,7 @@ function Conversation({ id }: { id: number }) {
       {noModel && !pending && <NoModelNotice />}
       <Composer
         onSend={send}
+        badge={<ModelPicker />}
         placeholder="Message your agent…"
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
@@ -306,7 +302,7 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      <Composer onSend={start} badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }

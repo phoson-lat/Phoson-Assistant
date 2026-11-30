@@ -13,6 +13,7 @@ import IntegrationsPage from '@/features/integrations/IntegrationsPage'
 import OnboardingPage from '@/features/onboarding/OnboardingPage'
 import { SettingsDialog, SettingsRedirect } from '@/features/settings/SettingsDialog'
 import TasksPage from '@/features/tasks/TasksPage'
+import { AgentModelProvider } from '@/lib/agent-model'
 import { ConversationsProvider } from '@/lib/conversations'
 import { ThreadsProvider } from '@/lib/threads'
 import ToolsPage from '@/features/tools/ToolsPage'
@@ -135,11 +136,13 @@ export default function App() {
         path="*"
         element={
           <Gate area="app">
-            <ConversationsProvider>
-              <ThreadsProvider>
-                <Layout />
-              </ThreadsProvider>
-            </ConversationsProvider>
+            <AgentModelProvider>
+              <ConversationsProvider>
+                <ThreadsProvider>
+                  <Layout />
+                </ThreadsProvider>
+              </ConversationsProvider>
+            </AgentModelProvider>
           </Gate>
         }
       />
