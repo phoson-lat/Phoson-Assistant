@@ -271,6 +271,9 @@ export const createConversation = (title: string | null) =>
 export const listMessages = (conversationId: number, signal?: AbortSignal) =>
   request<ServerMessage[]>(`/conversations/${conversationId}/messages`, { signal })
 
+/** Deletes a conversation with its messages; 409 while a reply is still being generated. */
+export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
+
 /** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
 export const postMessage = (conversationId: number, content: string) =>
   request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })

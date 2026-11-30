@@ -186,7 +186,7 @@ describe('LiveChat', () => {
     renderChat('/chat/7')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the agent/), { timeout: 3000 })
     await act(async () => vi.advanceTimersByTime(21_000))
-    expect(screen.getByRole('status')).toHaveTextContent(/check that the agent worker is running/i)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/check that the agent worker is running/i), { timeout: 3000 })
   })
 
   it('forgets conversations the server does not know', async () => {

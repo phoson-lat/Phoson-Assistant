@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Globe, RotateCw, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Globe, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
@@ -10,6 +10,7 @@ import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TextBlock, TurnError, Welcome } from './chat-ui'
+import { useDeleteConversation } from './use-delete-conversation'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
 /* The chat backed by the server: conversations, queued replies and their live stream. */
@@ -76,13 +77,18 @@ const NO_MODEL_HINT = 'Choose a model for your agent first.'
 
 /* ── Reply in progress ──────────────────────────────────────────────────── */
 
-function useElapsed(since: number) {
-  const [now, setNow] = useState(Date.now())
+/** True once `active` has lasted `ms` since `since`: one timer, no re-render every second. */
+function useElapsedOver(since: number, ms: number, active: boolean) {
+  const [over, setOver] = useState(() => Date.now() - since >= ms)
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-  return now - since
+    if (!active) return setOver(false)
+    const remaining = since + ms - Date.now()
+    if (remaining <= 0) return setOver(true)
+    setOver(false)
+    const timer = window.setTimeout(() => setOver(true), remaining)
+    return () => window.clearTimeout(timer)
+  }, [since, ms, active])
+  return active && over
 }
 
 function statusText(reply: PendingReply, slow: boolean) {
@@ -105,8 +111,7 @@ function statusText(reply: PendingReply, slow: boolean) {
  * text arrives, then the text itself rendered as Markdown as it streams.
  */
 function PendingReplyView({ reply }: { reply: PendingReply }) {
-  const elapsed = useElapsed(reply.since)
-  const slow = reply.phase === 'waiting' && elapsed > SLOW_START_MS
+  const slow = useElapsedOver(reply.since, SLOW_START_MS, reply.phase === 'waiting')
   const status = statusText(reply, slow)
   return (
     <div className="flex flex-col" aria-busy="true">
@@ -133,6 +138,46 @@ function PendingReplyView({ reply }: { reply: PendingReply }) {
 }
 
 /* ── One conversation ───────────────────────────────────────────────────── */
+
+/** Header delete with the same two-step confirm as the sidebar; also reachable on touch screens. */
+function DeleteConversationButton({ id, title, busy }: { id: number; title: string; busy: boolean }) {
+  const { confirming, deleting, error, ask, cancel, confirm } = useDeleteConversation(id)
+  if (confirming) {
+    return (
+      <div className="flex shrink-0 items-center gap-1 text-xs" role="group" aria-label="Confirm deletion">
+        <span className="hidden text-muted-foreground sm:inline">Delete this conversation?</span>
+        <Button type="button" variant="ghost" size="sm" className="h-7 text-danger hover:bg-danger/10 hover:text-danger" onClick={() => void confirm()} disabled={deleting}>
+          {deleting && <Loader2 className="animate-spin" />}
+          Delete
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="h-7" onClick={cancel} disabled={deleting}>
+          Cancel
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      {error && (
+        <p role="alert" className="max-w-56 truncate text-[0.68rem] text-danger" title={error}>
+          {error}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-7 text-muted-foreground hover:text-danger"
+        onClick={ask}
+        disabled={busy}
+        title={busy ? 'Wait for the reply to finish before deleting' : 'Delete conversation'}
+        aria-label={`Delete ${title}`}
+      >
+        <Trash2 className="size-3.5" />
+      </Button>
+    </div>
+  )
+}
 
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
@@ -168,6 +213,7 @@ function Conversation({ id }: { id: number }) {
           </h1>
           <p className="truncate text-xs text-muted-foreground">Web conversation</p>
         </div>
+        <DeleteConversationButton id={id} title={title} busy={pending !== null} />
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">

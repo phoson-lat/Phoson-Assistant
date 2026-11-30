@@ -1,11 +1,12 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from 'react-router'
-import { Bot, ListChecks, LogOut, Plug, Radio, Search, Settings, SquarePen, Wrench, X } from 'lucide-react'
+import { Bot, ListChecks, Loader2, LogOut, Plug, Radio, Search, Settings, SquarePen, Trash2, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ChannelIcon } from '@/components/channel-icon'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { UserAvatar } from '@/components/user-avatar'
+import { useDeleteConversation } from '@/features/chat/use-delete-conversation'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { relativeTime, useConversations } from '@/lib/conversations'
 import type { ChannelId } from '@/lib/sample-data'
@@ -53,7 +54,81 @@ const rowClass = (active?: boolean) =>
     active ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-foreground/85 dashboard-hover',
   )
 
-type SidebarItem = { id: string; title: string; channel: ChannelId; updated: string; unread?: boolean }
+type SidebarItem = { id: string; title: string; channel: ChannelId; updated: string; unread?: boolean; deletable?: boolean }
+
+/** The row's link: title, channel and either the unread dot or the last activity. */
+function ConversationLink({ thread, onNavigate, trailing, reserve }: { thread: SidebarItem; onNavigate?: () => void; trailing?: ReactNode; reserve?: string }) {
+  return (
+    <NavLink to={`/chat/${thread.id}`} onClick={onNavigate} title={thread.title} className={({ isActive }) => cn(rowClass(isActive), reserve)}>
+      <ChannelIcon channel={thread.channel} size={15} />
+      <span className={cn('min-w-0 flex-1 truncate', thread.unread && 'font-medium text-foreground')}>{thread.title}</span>
+      {thread.unread ? <span className="size-1.5 shrink-0 rounded-full bg-violet" aria-label="Unread" /> : trailing}
+    </NavLink>
+  )
+}
+
+/**
+ * A server conversation the user can delete, with Phoson-Desktop's two-step confirm.
+ * The delete button sits next to the link (a button inside a link is invalid HTML):
+ * it shows on hover or keyboard focus, and always on touch screens.
+ */
+function DeletableConversation({ thread, onNavigate }: { thread: SidebarItem; onNavigate?: () => void }) {
+  const { confirming, deleting, error, ask, cancel, confirm } = useDeleteConversation(Number(thread.id))
+  return (
+    <div className="group/row">
+      <div className="relative">
+        <ConversationLink
+          thread={confirming ? { ...thread, unread: false } : thread}
+          onNavigate={onNavigate}
+          // Room for the delete icon, or for "Delete / No" while confirming, so the title truncates before them.
+          reserve={confirming ? 'pr-24' : 'pr-9'}
+          trailing={
+            !confirming && (
+              <span className="shrink-0 text-[0.62rem] text-muted-foreground transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:hidden">{thread.updated}</span>
+            )
+          }
+        />
+        {confirming ? (
+          <div className="absolute inset-y-0 right-1 flex items-center gap-0.5 rounded-md bg-[var(--phoson-surface-2)] pl-1">
+            <button
+              type="button"
+              onClick={() => void confirm()}
+              disabled={deleting}
+              aria-label={`Confirm deleting ${thread.title}`}
+              className="rounded px-1.5 py-0.5 text-[0.65rem] text-danger transition-colors hover:bg-danger/10"
+            >
+              {deleting ? <Loader2 className="size-3 animate-spin" /> : 'Delete'}
+            </button>
+            <button
+              type="button"
+              onClick={cancel}
+              disabled={deleting}
+              aria-label="Keep the conversation"
+              className="rounded px-1.5 py-0.5 text-[0.65rem] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              No
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={ask}
+            title="Delete conversation"
+            aria-label={`Delete ${thread.title}`}
+            className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-80 group-hover/row:opacity-80 hover:text-danger focus-visible:opacity-100 pointer-coarse:opacity-70"
+          >
+            <Trash2 className="size-3" />
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="px-2.5 pt-0.5 pb-1 text-[0.65rem] leading-snug text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
 
 function NavRow({ to, icon: Icon, label, onNavigate }: { to: string; icon: IconType; label: string; onNavigate?: () => void }) {
   return (
@@ -83,7 +158,7 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
   const { conversations } = useConversations()
   // Signed in: the real conversations; development preview: the sample threads.
   const items: SidebarItem[] = user
-    ? conversations.map(item => ({ id: String(item.id), title: item.title, channel: 'web', updated: relativeTime(item.updatedAt) }))
+    ? conversations.map(item => ({ id: String(item.id), title: item.title, channel: 'web', updated: relativeTime(item.updatedAt), deletable: true }))
     : threads
   const { section: settingsSection, open: openSettings } = useSettingsDialog()
   // Close the mobile drawer with Escape (in addition to the overlay).
@@ -150,17 +225,13 @@ export function AppSidebar({ mobile = false, open = false, onDismiss }: AppSideb
             <SectionLabel>Conversations</SectionLabel>
             <nav aria-label="Conversations" className="space-y-0.5">
               {items.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">No conversations yet.</p>}
-              {items.map(thread => (
-                <NavLink key={thread.id} to={`/chat/${thread.id}`} onClick={onNavigate} title={thread.title} className={({ isActive }) => rowClass(isActive)}>
-                  <ChannelIcon channel={thread.channel} size={15} />
-                  <span className={cn('min-w-0 flex-1 truncate', thread.unread && 'font-medium text-foreground')}>{thread.title}</span>
-                  {thread.unread ? (
-                    <span className="size-1.5 shrink-0 rounded-full bg-violet" aria-label="Unread" />
-                  ) : (
-                    <span className="shrink-0 text-[0.62rem] text-muted-foreground">{thread.updated}</span>
-                  )}
-                </NavLink>
-              ))}
+              {items.map(thread =>
+                thread.deletable ? (
+                  <DeletableConversation key={thread.id} thread={thread} onNavigate={onNavigate} />
+                ) : (
+                  <ConversationLink key={thread.id} thread={thread} onNavigate={onNavigate} trailing={<span className="shrink-0 text-[0.62rem] text-muted-foreground">{thread.updated}</span>} />
+                ),
+              )}
             </nav>
           </div>
 

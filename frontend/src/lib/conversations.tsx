@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
+import { ApiError, deleteConversation } from '@/lib/api'
 import { useSession } from '@/lib/session'
 
 /*
@@ -24,6 +25,11 @@ type ConversationsValue = {
   touch: (id: number) => void
   /** Forgets a conversation the server no longer knows. */
   remove: (id: number) => void
+  /**
+   * Deletes a conversation on the server and forgets it. Rejects with a readable
+   * message when a reply is still being generated; an unknown one counts as deleted.
+   */
+  destroy: (id: number) => Promise<void>
 }
 
 const ConversationsContext = createContext<ConversationsValue | null>(null)
@@ -70,7 +76,21 @@ export function ConversationsProvider({ children }: { children: ReactNode }) {
   const touch = useCallback((id: number) => update(list => list.map(item => (item.id === id ? { ...item, updatedAt: new Date().toISOString() } : item))), [update])
   const remove = useCallback((id: number) => update(list => list.filter(item => item.id !== id)), [update])
 
-  const value = useMemo(() => ({ conversations, add, touch, remove }), [conversations, add, touch, remove])
+  const destroy = useCallback(
+    async (id: number) => {
+      try {
+        await deleteConversation(id)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) throw new Error('The agent is still replying. Delete it when the reply finishes.')
+        // Already gone on the server: forgetting it here is all that is left to do.
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
+      remove(id)
+    },
+    [remove],
+  )
+
+  const value = useMemo(() => ({ conversations, add, touch, remove, destroy }), [conversations, add, touch, remove, destroy])
   return <ConversationsContext.Provider value={value}>{children}</ConversationsContext.Provider>
 }
 
