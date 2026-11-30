@@ -59,7 +59,7 @@ def _events(task_id: int, cursor: int, user_id: int) -> AsyncIterator[str]:
                 return
             if not events:
                 yield ": keep-alive\n\n"
-                await asyncio.sleep(1)
+                await asyncio.sleep(0.1)
     return generate()
 
 

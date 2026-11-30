@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import inspect
+import json
 import signal
 import uuid
 from datetime import timedelta
@@ -146,6 +147,53 @@ def _delta(task_id: int, token: str, text: str) -> bool:
         return True
 
 
+TOOL_EVENTS = frozenset({"tool.composing", "tool.started", "tool.completed"})
+# Tool arguments and results are shown to the conversation owner as previews;
+# bound them so a large file write or command output cannot bloat the event log.
+TOOL_ARGS_PREVIEW_CHARS = 2000
+TOOL_RESULT_PREVIEW_CHARS = 2000
+TOOL_ERROR_PREVIEW_CHARS = 500
+
+
+def _preview(value: Any, limit: int) -> tuple[str, bool]:
+    """Render a value as bounded text; returns (text, truncated)."""
+    if isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+        except (TypeError, ValueError):
+            text = repr(value)
+    return (text, False) if len(text) <= limit else (text[:limit], True)
+
+
+def _tool_event_data(event: dict) -> dict:
+    """Whitelist and bound the fields of an engine tool event for persistence."""
+    kind = event["type"]
+    data: dict[str, Any] = {"tool": str(event.get("tool") or "")[:128]}
+    index = event.get("index")
+    if isinstance(index, int) and not isinstance(index, bool):
+        data["index"] = index
+    if kind == "tool.composing":
+        return data
+    data["call_id"] = str(event.get("call_id") or "")[:128]
+    if isinstance(event.get("label"), str) and event["label"]:
+        data["label"] = event["label"][:200]
+    if kind == "tool.started":
+        if "args" in event:
+            data["args"], data["args_truncated"] = _preview(event["args"], TOOL_ARGS_PREVIEW_CHARS)
+        return data
+    data["success"] = bool(event.get("success"))
+    duration = event.get("duration_ms")
+    if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+        data["duration_ms"] = max(0, int(duration))
+    if event.get("result") not in (None, ""):
+        data["result"], data["result_truncated"] = _preview(event["result"], TOOL_RESULT_PREVIEW_CHARS)
+    if event.get("error"):
+        data["error"], _ = _preview(event["error"], TOOL_ERROR_PREVIEW_CHARS)
+    return data
+
+
 def _tool_event(task_id: int, token: str, event: dict) -> bool:
     with SessionLocal.begin() as session:
         task = session.scalar(select(Task).where(
@@ -153,11 +201,7 @@ def _tool_event(task_id: int, token: str, event: dict) -> bool:
         ).with_for_update())
         if task is None:
             return False
-        kind = event["type"]
-        data = {"tool": str(event.get("tool", ""))[:128], "call_id": str(event.get("call_id", ""))[:128]}
-        if kind == "tool.completed":
-            data["success"] = bool(event.get("success"))
-        _event(session, task_id, task.attempts, kind, data)
+        _event(session, task_id, task.attempts, event["type"], _tool_event_data(event))
         return True
 
 
@@ -224,7 +268,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             else:
                 stream = stream_method(history)
             async for delta in stream:
-                if isinstance(delta, dict) and delta.get("type") in {"tool.started", "tool.completed"}:
+                if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
                         raise RuntimeError("Task claim is stale")
                     continue

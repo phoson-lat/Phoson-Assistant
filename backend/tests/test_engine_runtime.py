@@ -30,18 +30,28 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         engine.stream.return_value = events([done])
         self.assertEqual([part async for part in runtime.stream([])], ["answer"])
 
-    async def test_stream_events_exposes_sanitized_tool_lifecycle(self):
-        from phoson_agent import AgentDoneEvent, AgentToolStartEvent, AgentToolDoneEvent
+    async def test_stream_events_exposes_tool_lifecycle_with_details(self):
+        from phoson_agent import AgentDoneEvent, AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent
         async def events():
-            yield AgentToolStartEvent(tool_name="sandbox_exec", tool_call_id="c1", args={"private": "secret"})
-            yield AgentToolDoneEvent(tool_name="sandbox_exec", tool_call_id="c1", result="secret")
+            yield AgentToolComposingEvent(index=0, tool_name="", args_chunk="{")
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk='"com')
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk='mand"')
+            yield AgentToolStartEvent(index=0, tool_name="sandbox_exec", tool_call_id="c1", args={"command": ["ls"]})
+            yield AgentToolDoneEvent(index=0, tool_name="sandbox_exec", tool_call_id="c1", result="ok", duration_ms=12)
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk="{")
             yield AgentDoneEvent(result=SimpleNamespace(final_content="done"))
         engine = SimpleNamespace(stream=Mock(return_value=events()))
         runtime = EngineRuntime(engine, None, "m")
         result = [event async for event in runtime.stream_events([])]
         self.assertEqual(result, [
-            {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1"},
-            {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "c1", "success": True},
+            {"type": "tool.composing", "index": 0, "tool": ""},
+            {"type": "tool.composing", "index": 0, "tool": "sandbox_exec"},
+            {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "label": None,
+             "args": {"command": ["ls"]}},
+            {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "label": None,
+             "success": True, "duration_ms": 12, "result": "ok", "error": None},
+            # Indexes restart each model turn, so a new composition is forwarded again.
+            {"type": "tool.composing", "index": 0, "tool": "sandbox_exec"},
             "done",
         ])
 

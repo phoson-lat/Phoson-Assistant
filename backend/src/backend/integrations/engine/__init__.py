@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from phoson_agent import (
     AgentDoneEvent, AgentEngine, AgentErrorEvent, AgentTokenEvent,
-    AgentToolStartEvent, AgentToolDoneEvent,
+    AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent,
 )
 from phoson_llm import build_chat
 from phoson_llm.schemas.inputs import Message, ModelConfig
@@ -83,11 +83,21 @@ class EngineRuntime:
                 yield event
 
     async def stream_events(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None):
-        """Stream visible text and sanitized tool lifecycle events."""
+        """Stream visible text and tool lifecycle events.
+
+        Tool events are dicts: ``tool.composing`` while the model is still
+        generating a call, ``tool.started`` when it executes (with its parsed
+        arguments) and ``tool.completed`` with its outcome. Callers are
+        responsible for bounding what they persist or forward.
+        """
         if self._closed:
             raise RuntimeError("engine runtime is closed")
         conversation = [Message(role=m["role"], content=m["content"]) for m in messages]
         emitted = False
+        # Composing deltas are throttled heartbeats; forward only state changes
+        # (a new call index, or its tool name becoming known). Indexes restart
+        # with every model turn, so the state resets once tools start running.
+        composing: dict[int, str] = {}
         stream = self._engine.stream(conversation, ModelConfig(model=self._model, system=self._system_prompt(context, bool(self._tools))))
         try:
             async for event in stream:
@@ -95,11 +105,18 @@ class EngineRuntime:
                     if event.content:
                         emitted = True
                         yield event.content
+                elif isinstance(event, AgentToolComposingEvent):
+                    if composing.get(event.index) != event.tool_name:
+                        composing[event.index] = event.tool_name
+                        yield {"type": "tool.composing", "index": event.index, "tool": event.tool_name}
                 elif isinstance(event, AgentToolStartEvent):
-                    yield {"type": "tool.started", "tool": event.tool_name, "call_id": event.tool_call_id}
+                    composing.clear()
+                    yield {"type": "tool.started", "tool": event.tool_name, "call_id": event.tool_call_id,
+                           "index": event.index, "label": event.label, "args": event.args}
                 elif isinstance(event, AgentToolDoneEvent):
                     yield {"type": "tool.completed", "tool": event.tool_name, "call_id": event.tool_call_id,
-                           "success": event.error is None}
+                           "index": event.index, "label": event.label, "success": event.error is None,
+                           "duration_ms": event.duration_ms, "result": event.result, "error": event.error}
                 elif isinstance(event, AgentErrorEvent):
                     raise RuntimeError(event.message)
                 elif isinstance(event, AgentDoneEvent):

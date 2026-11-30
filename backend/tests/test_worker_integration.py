@@ -177,14 +177,17 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 self.assertIsNone(task.claim_token)
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "hello back")
 
-    def test_tool_events_are_persisted_without_arguments_or_results(self):
+    def test_tool_events_are_persisted_with_bounded_details(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id)
 
         class Runtime:
             async def stream_events(self, history):
-                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "call-1", "args": "secret"}
-                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "call-1", "success": True, "result": "secret"}
+                yield {"type": "tool.composing", "index": 0, "tool": "sandbox_exec", "args_chunk": "raw"}
+                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "call-1", "index": 0,
+                       "args": {"command": ["echo", "x" * 5000]}, "extra": "dropped"}
+                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "call-1", "index": 0,
+                       "success": False, "duration_ms": 7, "result": "", "error": "boom"}
                 yield "Done"
 
         from backend import worker
@@ -193,9 +196,14 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         with self.sessions() as session:
             events = session.scalars(select(TaskEvent).order_by(TaskEvent.sequence)).all()
             tools = [e for e in events if e.type.startswith("tool.")]
-            self.assertEqual([e.type for e in tools], ["tool.started", "tool.completed"])
-            self.assertEqual(tools[1].data, {"tool": "sandbox_exec", "call_id": "call-1", "success": True})
-            self.assertNotIn("secret", str([e.data for e in tools]))
+            self.assertEqual([e.type for e in tools], ["tool.composing", "tool.started", "tool.completed"])
+            self.assertEqual(tools[0].data, {"tool": "sandbox_exec", "index": 0})
+            started = tools[1].data
+            self.assertNotIn("extra", started)
+            self.assertTrue(started["args_truncated"])
+            self.assertEqual(len(started["args"]), worker.TOOL_ARGS_PREVIEW_CHARS)
+            self.assertEqual(tools[2].data, {"tool": "sandbox_exec", "index": 0, "call_id": "call-1",
+                                             "success": False, "duration_ms": 7, "error": "boom"})
 
     def test_failure_retries_until_exhausted(self):
         conversation_id = self.create_conversation()
