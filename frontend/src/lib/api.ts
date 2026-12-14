@@ -377,3 +377,17 @@ export const startChatGPTDevice = (name?: string) =>
 /** 429 means the poll came before the interval elapsed: wait longer. */
 export const pollChatGPTDevice = (authorizationId: number) =>
   request<ChatGPTDevicePoll>(`/users/me/provider-connections/chatgpt/device/poll/${authorizationId}`, { method: 'POST' })
+
+/* Version */
+
+export type VersionInfo = {
+  current: string
+  latest: string | null
+  update_available: boolean
+  release_url: string | null
+  notes: string | null
+}
+
+export const getVersion = () => request<VersionInfo>('/version')
+
+export const forceVersionCheck = () => request<VersionInfo>('/version/check', { method: 'POST' })

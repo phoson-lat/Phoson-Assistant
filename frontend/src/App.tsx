@@ -4,6 +4,7 @@ import { Menu } from 'lucide-react'
 
 import { AppSidebar } from '@/components/app-sidebar'
 import { Button } from '@/components/ui/button'
+import { UpdateBanner } from '@/components/UpdateBanner'
 import AgentsPage from '@/features/agents/AgentsPage'
 import { Gate } from '@/features/auth/gate'
 import LoginPage from '@/features/auth/LoginPage'
@@ -91,6 +92,7 @@ function Layout() {
             Preview
           </span>
         </header>
+        <UpdateBanner />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Routes>
             <Route path="/chat" element={<ChatPage />} />

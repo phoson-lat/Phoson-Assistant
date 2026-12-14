@@ -15,6 +15,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
+      PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
     expose:
       - "8000"
     depends_on:
@@ -28,6 +29,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
+      PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
     depends_on:
       db:
         condition: service_healthy
