@@ -247,11 +247,66 @@ describe('SettingsDialog', () => {
       expect(screen.getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true')
     })
 
-    it('labels server-less sections as previews', () => {
+    it('loads and saves real autonomy settings when signed in', async () => {
+      const defaults = { default_level: 2, require_approval_sensitive: true, paused_all: false, monthly_token_budget: null, monthly_cost_limit_usd: null }
+      const fetchMock = mockServer({
+        'GET /api/users/me/preferences': { status: 200, body: PREFS },
+        'GET /api/users/me/autonomy': { status: 200, body: defaults },
+        'PATCH /api/users/me/autonomy': { status: 200, body: { ...defaults, paused_all: true } },
+      })
       renderSettings('/settings/autonomy')
-      expect(screen.getByText(/not connected to the server yet/i)).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('switch', { name: 'Pause all agents' }))
-      expect(screen.getByRole('status')).toHaveTextContent(/does not stop anything/)
+      expect(screen.queryByText(/not connected to the server yet/i)).not.toBeInTheDocument()
+      fireEvent.click(await screen.findByRole('switch', { name: 'Pause all agents' }))
+      expect(screen.getByRole('status')).toHaveTextContent(/All agents are paused/)
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByText('Autonomy settings saved.')).toBeInTheDocument()
+      expect(JSON.parse(bodyOf(fetchMock, 'PATCH /api/users/me/autonomy') as string)).toMatchObject({ paused_all: true })
+    })
+
+    it('loads and saves server settings from the Server section', async () => {
+      const initial = { ollama_allowlist: [], vllm_allowlist: [], version_repo: '', sandbox_enabled: false, sandbox_allow_root: false, updated_at: null }
+      const fetchMock = mockServer({
+        'GET /api/users/me/preferences': { status: 200, body: PREFS },
+        'GET /api/admin/settings': { status: 200, body: initial },
+        'GET /api/admin/sandbox/status': { status: 200, body: { enabled: false, allow_root: false, url_configured: false, secret_configured: false, reachable: null } },
+        'PATCH /api/admin/settings': { status: 200, body: { ...initial, ollama_allowlist: ['http://127.0.0.1:11434'], sandbox_enabled: true } },
+      })
+      renderSettings('/settings/server')
+      const allowlist = await screen.findByLabelText('Ollama allowlist')
+      fireEvent.change(allowlist, { target: { value: 'http://127.0.0.1:11434' } })
+      fireEvent.click(screen.getByRole('switch', { name: 'Enable sandbox tool' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(await screen.findByText('Server settings saved.')).toBeInTheDocument()
+      expect(JSON.parse(bodyOf(fetchMock, 'PATCH /api/admin/settings') as string)).toMatchObject({
+        ollama_allowlist: ['http://127.0.0.1:11434'],
+        sandbox_enabled: true,
+      })
+    })
+
+    it('requires password and confirmation before enabling sandbox root', async () => {
+      const initial = { ollama_allowlist: [], vllm_allowlist: [], version_repo: '', sandbox_enabled: true, sandbox_allow_root: false, updated_at: null }
+      const fetchMock = mockServer({
+        'GET /api/users/me/preferences': { status: 200, body: PREFS },
+        'GET /api/admin/settings': { status: 200, body: initial },
+        'GET /api/admin/sandbox/status': { status: 200, body: { enabled: true, allow_root: false, url_configured: true, secret_configured: true, reachable: true } },
+        'PATCH /api/admin/settings': { status: 200, body: { ...initial, sandbox_allow_root: true } },
+      })
+      renderSettings('/settings/server')
+      await screen.findByLabelText('Ollama allowlist')
+      fireEvent.click(screen.getByRole('switch', { name: 'Allow root execution in sandbox' }))
+      const save = screen.getByRole('button', { name: 'Save changes' })
+      expect(save).toBeDisabled()
+      fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'correct horse battery staple' } })
+      expect(save).toBeDisabled()
+      fireEvent.click(screen.getByRole('checkbox'))
+      expect(save).not.toBeDisabled()
+      fireEvent.click(save)
+      expect(await screen.findByText('Server settings saved.')).toBeInTheDocument()
+      expect(JSON.parse(bodyOf(fetchMock, 'PATCH /api/admin/settings') as string)).toMatchObject({
+        sandbox_allow_root: true,
+        current_password: 'correct horse battery staple',
+        confirm_allow_root: true,
+      })
     })
 
     it('opens old /settings links as the modal, mapping the former profile section to the account', () => {

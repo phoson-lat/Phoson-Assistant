@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Plus } from 'lucide-react'
 
 import { ChannelIcon } from '@/components/channel-icon'
 import { IconTile, Notice, Page, PageHeader, Panel, PreviewFootnote, SectionTitle, SoonBadge, StatusBadge, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { ApiError, createChannel, deleteChannel, getChannelCatalog, listChannels, patchChannel, type ChannelCatalogEntry, type Connector } from '@/lib/api'
+import { useSession } from '@/lib/session'
 import { channelLabel, threads, type ChannelKind } from '@/lib/sample-data'
 
 const upcoming: { id: ChannelKind; description: string }[] = [
@@ -42,7 +45,7 @@ function ToggleRow({ id, label, hint, checked, onChange, disabled }: { id: strin
   )
 }
 
-export default function ChannelsPage() {
+function ChannelsPreview() {
   const { notice, setNotice, clear } = useNotice()
   const [approvals, setApprovals] = useState(true)
   const [proactive, setProactive] = useState(true)
@@ -186,6 +189,177 @@ export default function ChannelsPage() {
       </div>
 
       <PreviewFootnote />
+    </Page>
+  )
+}
+
+export default function ChannelsPage() {
+  const { user } = useSession()
+  return user ? <LiveChannels /> : <ChannelsPreview />
+}
+
+function LiveChannels() {
+  const { notice, setNotice, clear } = useNotice()
+  const [catalog, setCatalog] = useState<ChannelCatalogEntry[]>([])
+  const [connections, setConnections] = useState<Connector[]>([])
+  const [kind, setKind] = useState('telegram')
+  const [name, setName] = useState('')
+  const [secret, setSecret] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  const fail = (caught: unknown) => setNotice(caught instanceof ApiError ? caught.message : 'Could not reach the server.')
+
+  const load = () => {
+    setLoading(true)
+    return Promise.all([getChannelCatalog(), listChannels()])
+      .then(([entries, rows]) => {
+        setCatalog(entries)
+        setConnections(rows)
+        if (entries.length > 0) setKind(current => (entries.some(entry => entry.id === current) ? current : entries[0].id))
+      })
+      .catch(fail)
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const kindName = (id: string) => catalog.find(entry => entry.id === id)?.name ?? channelLabel[id as ChannelKind] ?? id
+
+  const addChannel = async () => {
+    try {
+      await createChannel({
+        kind,
+        name: name.trim() || kindName(kind),
+        secret: secret.trim() ? { token: secret.trim() } : undefined,
+      })
+      setName('')
+      setSecret('')
+      setNotice('Channel saved.')
+      await load()
+    } catch (caught) {
+      fail(caught)
+    }
+  }
+
+  return (
+    <Page labelledBy="page-title">
+      <PageHeader eyebrow="Where you talk to your agents" title="Channels" subtitle="Each conversation is a thread on a channel. Memory is shared across all of them." />
+      <Notice message={notice} onDismiss={clear} className="mt-6" />
+
+      <div className="mt-8 grid gap-3 lg:grid-cols-2">
+        <Panel className="p-4">
+          <div className="flex items-start gap-3">
+            <IconTile>
+              <ChannelIcon channel="web" size={18} />
+            </IconTile>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-medium">Web</h2>
+                <StatusBadge tone="success">Built in</StatusBadge>
+              </div>
+              <p className="mt-1 text-[0.8125rem] text-muted-foreground">This interface. Always available while the server is reachable.</p>
+            </div>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/chat">Open chat</Link>
+            </Button>
+          </div>
+        </Panel>
+
+        {connections.map(row => (
+          <Panel key={row.id} className="p-4">
+            <div className="flex items-start gap-3">
+              <IconTile>
+                <ChannelIcon channel={row.kind as ChannelKind} size={18} />
+              </IconTile>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-medium">{row.name}</h2>
+                  <StatusBadge tone={row.enabled ? 'success' : 'muted'}>{row.enabled ? 'Enabled' : 'Disabled'}</StatusBadge>
+                </div>
+                <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+                  {kindName(row.kind)} · {row.has_secret ? 'secret stored' : 'no secret stored'}
+                </p>
+              </div>
+              <Switch
+                aria-label={`Enable ${row.name}`}
+                checked={row.enabled}
+                onCheckedChange={value => {
+                  void patchChannel(row.id, { enabled: value })
+                    .then(saved => setConnections(list => list.map(item => (item.id === row.id ? saved : item))))
+                    .catch(fail)
+                }}
+              />
+            </div>
+            <div className="mt-3 flex justify-end">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  void deleteChannel(row.id)
+                    .then(async () => {
+                      setNotice('Channel disconnected.')
+                      await load()
+                    })
+                    .catch(fail)
+                }}
+              >
+                Disconnect
+              </Button>
+            </div>
+          </Panel>
+        ))}
+        {!loading && connections.length === 0 && (
+          <Panel className="flex min-h-28 items-center justify-center text-sm text-muted-foreground">No external channels connected yet. Add one below.</Panel>
+        )}
+      </div>
+
+      <div className="mt-10">
+        <SectionTitle title="Add channel" hint="Secrets are stored encrypted and never shown again." />
+        <Panel className="mt-4 space-y-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="channel-kind" className="text-xs">
+                Kind
+              </Label>
+              <Select value={kind} onValueChange={setKind}>
+                <SelectTrigger id="channel-kind" className="h-9 w-full text-xs" aria-label="Channel kind">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {catalog.map(entry => (
+                    <SelectItem key={entry.id} value={entry.id} className="text-xs">
+                      {entry.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="channel-name" className="text-xs">
+                Name
+              </Label>
+              <Input id="channel-name" value={name} onChange={event => setName(event.target.value)} placeholder={kindName(kind)} className="h-9 text-xs md:text-xs" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="channel-secret" className="text-xs">
+                Bot token / secret
+              </Label>
+              <Input id="channel-secret" type="password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="Optional" className="h-9 text-xs md:text-xs" />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button size="sm" onClick={() => void addChannel()} disabled={catalog.length === 0}>
+              <Plus />
+              Add channel
+            </Button>
+          </div>
+        </Panel>
+      </div>
     </Page>
   )
 }

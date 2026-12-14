@@ -1,8 +1,10 @@
-import { useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { Box, Brain, Globe, Lock, Plug, Search, Send, ShieldCheck } from 'lucide-react'
 
 import { IconTile, Notice, Page, PageHeader, Panel, PreviewFootnote, SectionTitle, Segmented, useNotice } from '@/components/page'
 import { Input } from '@/components/ui/input'
+import { ApiError, listTools, patchToolPolicy } from '@/lib/api'
+import { useSession } from '@/lib/session'
 import { tools as sampleTools, type Policy, type Tool, type ToolGroup } from '@/lib/sample-data'
 import { cn } from '@/lib/utils'
 
@@ -57,9 +59,27 @@ function ToolRow({ tool, onChange }: { tool: Tool; onChange: (policy: Policy) =>
 }
 
 export default function ToolsPage() {
+  const { user } = useSession()
+  const live = Boolean(user)
   const { notice, setNotice, clear } = useNotice()
-  const [tools, setTools] = useState(sampleTools)
+  const [tools, setTools] = useState<Tool[]>(live ? [] : sampleTools)
   const [query, setQuery] = useState('')
+
+  useEffect(() => {
+    if (!user) return
+    let alive = true
+    listTools()
+      .then(list => {
+        if (alive) setTools(list as unknown as Tool[])
+      })
+      .catch((caught: unknown) => {
+        if (alive) setNotice(caught instanceof ApiError ? caught.message : 'Could not load tool policies.')
+      })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(user)])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -68,7 +88,18 @@ export default function ToolsPage() {
 
   const setPolicy = (id: string, policy: Policy) => {
     setTools(list => list.map(tool => (tool.id === id ? { ...tool, policy } : tool)))
-    setNotice('Policy changed for this session only; it is not saved in the preview.')
+    if (!live) {
+      setNotice('Policy changed for this session only; it is not saved in the preview.')
+      return
+    }
+    void patchToolPolicy(id, policy)
+      .then(saved => {
+        setTools(list => list.map(tool => (tool.id === id ? { ...tool, policy: saved.policy } : tool)))
+        setNotice('Policy saved.')
+      })
+      .catch((caught: unknown) => {
+        setNotice(caught instanceof ApiError ? caught.message : 'Could not save the policy.')
+      })
   }
 
   const counts = (policy: Policy) => tools.filter(tool => tool.policy === policy).length
@@ -151,7 +182,7 @@ export default function ToolsPage() {
         )}
       </div>
 
-      <PreviewFootnote />
+      {!live && <PreviewFootnote />}
     </Page>
   )
 }

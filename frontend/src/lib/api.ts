@@ -378,6 +378,117 @@ export const startChatGPTDevice = (name?: string) =>
 export const pollChatGPTDevice = (authorizationId: number) =>
   request<ChatGPTDevicePoll>(`/users/me/provider-connections/chatgpt/device/poll/${authorizationId}`, { method: 'POST' })
 
+/* Admin server settings (Settings → Server; administrator only) */
+
+export type AppSettings = {
+  ollama_allowlist: string[]
+  vllm_allowlist: string[]
+  version_repo: string
+  sandbox_enabled: boolean
+  sandbox_allow_root: boolean
+  updated_at: string | null
+}
+
+/** Changing `sandbox_allow_root` requires `current_password`; enabling it also requires `confirm_allow_root`. */
+export type AppSettingsPatch = {
+  ollama_allowlist?: string[]
+  vllm_allowlist?: string[]
+  version_repo?: string
+  sandbox_enabled?: boolean
+  sandbox_allow_root?: boolean
+  current_password?: string
+  confirm_allow_root?: boolean
+}
+
+export type SandboxStatus = {
+  enabled: boolean
+  allow_root: boolean
+  url_configured: boolean
+  secret_configured: boolean
+  reachable: boolean | null
+}
+
+export const getAppSettings = () => request<AppSettings>('/admin/settings')
+
+export const patchAppSettings = (patch: AppSettingsPatch) =>
+  request<AppSettings>('/admin/settings', { method: 'PATCH', body: JSON.stringify(patch) })
+
+export const getSandboxStatus = () => request<SandboxStatus>('/admin/sandbox/status')
+
+/* Connectors: integrations, channels, tool policies, autonomy */
+
+export type Connector = {
+  id: number
+  kind: string
+  name: string
+  enabled: boolean
+  has_secret: boolean
+  status: string
+  config: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export type ConnectorCreate = {
+  kind: string
+  name: string
+  enabled?: boolean
+  secret?: Record<string, string>
+  config?: Record<string, unknown>
+}
+
+export type ConnectorPatch = { name?: string; enabled?: boolean; secret?: Record<string, string> | null; config?: Record<string, unknown> }
+
+export type IntegrationCatalogEntry = { id: string; name: string; description: string; category: string; auth: string }
+
+export type ChannelCatalogEntry = { id: string; name: string; description: string }
+
+export const getIntegrationCatalog = () => request<IntegrationCatalogEntry[]>('/users/me/integrations/catalog')
+export const listIntegrations = () => request<Connector[]>('/users/me/integrations')
+export const createIntegration = (payload: ConnectorCreate) =>
+  request<Connector>('/users/me/integrations', { method: 'POST', body: JSON.stringify(payload) })
+export const patchIntegration = (id: number, patch: ConnectorPatch) =>
+  request<Connector>(`/users/me/integrations/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+export const deleteIntegration = (id: number) => request<null>(`/users/me/integrations/${id}`, { method: 'DELETE' })
+
+export const getChannelCatalog = () => request<ChannelCatalogEntry[]>('/users/me/channels/catalog')
+export const listChannels = () => request<Connector[]>('/users/me/channels')
+export const createChannel = (payload: ConnectorCreate) =>
+  request<Connector>('/users/me/channels', { method: 'POST', body: JSON.stringify(payload) })
+export const patchChannel = (id: number, patch: ConnectorPatch) =>
+  request<Connector>(`/users/me/channels/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+export const deleteChannel = (id: number) => request<null>(`/users/me/channels/${id}`, { method: 'DELETE' })
+
+export type ToolPolicy = 'allow' | 'ask' | 'deny'
+
+export type ToolWithPolicy = {
+  id: string
+  name: string
+  description: string
+  group: string
+  policy: ToolPolicy
+  source?: string
+  locked?: boolean
+}
+
+export const listTools = () => request<ToolWithPolicy[]>('/users/me/tools')
+
+export const patchToolPolicy = (toolId: string, policy: ToolPolicy) =>
+  request<ToolWithPolicy>(`/users/me/tools/${toolId}`, { method: 'PATCH', body: JSON.stringify({ policy }) })
+
+export type AutonomySettings = {
+  default_level: number
+  require_approval_sensitive: boolean
+  paused_all: boolean
+  monthly_token_budget: number | null
+  monthly_cost_limit_usd: number | null
+}
+
+export const getAutonomy = () => request<AutonomySettings>('/users/me/autonomy')
+
+export const patchAutonomy = (patch: Partial<AutonomySettings>) =>
+  request<AutonomySettings>('/users/me/autonomy', { method: 'PATCH', body: JSON.stringify(patch) })
+
 /* Version */
 
 export type VersionInfo = {
