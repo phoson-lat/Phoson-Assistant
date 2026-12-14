@@ -22,7 +22,7 @@ RUN apt-get update \
         zip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 10001 phos
+RUN useradd --create-home --uid 10001 phos && chmod 755 /home/phos
 
 WORKDIR /app
 

@@ -78,6 +78,9 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    # The root server drops privileges per command (setuid/setgid to phos and
+    # kills timed-out process groups); without these caps every execute 400s.
+    cap_add: [SETUID, SETGID, KILL]
     pids_limit: 128
     mem_limit: 1g
     cpus: 1.0

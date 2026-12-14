@@ -105,7 +105,7 @@ def execute(payload):
             # The child is a session leader; terminate its entire process group, including descendants.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
         try:
             proc.wait(timeout=1)
@@ -154,4 +154,13 @@ if __name__ == "__main__":
     if not SECRET:
         raise SystemExit("SANDBOX_INTERNAL_SECRET is required")
     HOME.mkdir(parents=True, exist_ok=True)
+    if os.geteuid() == 0:
+        # useradd creates the home as 0700 owned by phos. The root server
+        # (started without DAC_OVERRIDE/FOWNER caps) cannot chdir into it
+        # before dropping privileges, which fails every execute with EACCES.
+        # Let the owner itself relax the mode, which needs no extra caps.
+        try:
+            subprocess.run(["chmod", "755", str(HOME)], user=PHOS_UID, group=PHOS_GID, timeout=5, check=False)
+        except OSError:
+            pass
     ThreadingHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
