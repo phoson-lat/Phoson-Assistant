@@ -49,6 +49,31 @@ def pending_interactions(user: CurrentUser = Depends(current_user)):
         )
 
 
+@router.get("/recent", response_model=PendingInteractions)
+def recent_interactions(conversation_id: int, limit: int = 20, user: CurrentUser = Depends(current_user)):
+    """Settled interactions for a conversation, so the thread can render them in place after a reload."""
+    capped = max(1, min(limit, 50))
+    with SessionLocal() as session:
+        approvals = session.scalars(
+            select(Approval).where(
+                Approval.user_id == user.id,
+                Approval.conversation_id == conversation_id,
+                Approval.status.in_(("approved", "rejected")),
+            ).order_by(Approval.created_at, Approval.id).limit(capped)
+        ).all()
+        questions = session.scalars(
+            select(AgentQuestion).where(
+                AgentQuestion.user_id == user.id,
+                AgentQuestion.conversation_id == conversation_id,
+                AgentQuestion.status.in_(("answered", "cancelled")),
+            ).order_by(AgentQuestion.created_at, AgentQuestion.id).limit(capped)
+        ).all()
+        return PendingInteractions(
+            approvals=[ApprovalView.model_validate(row, from_attributes=True) for row in approvals],
+            questions=[QuestionView.model_validate(row, from_attributes=True) for row in questions],
+        )
+
+
 @approvals_router.post("/{approval_id}/decide", response_model=ApprovalView)
 def decide_approval(approval_id: int, payload: ApprovalDecide, user: CurrentUser = Depends(current_user)):
     now = datetime.now(timezone.utc)

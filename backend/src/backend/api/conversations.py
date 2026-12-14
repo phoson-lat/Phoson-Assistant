@@ -16,12 +16,16 @@ def _message_result(session, message) -> dict:
     attachments = session.scalars(
         select(MessageAttachment).where(MessageAttachment.message_id == message.id).order_by(MessageAttachment.id)
     ).all()
+    task_id = None
+    if message.role == "user":
+        task_id = session.scalar(select(Task.id).where(Task.message_id == message.id))
     return {
         "id": message.id,
         "conversation_id": message.conversation_id,
         "role": message.role,
         "content": message.content,
         "created_at": message.created_at,
+        "task_id": task_id,
         "attachments": [
             AttachmentView(id=row.id, filename=row.filename, mime_type=row.mime_type, size_bytes=row.size_bytes).model_dump()
             for row in attachments

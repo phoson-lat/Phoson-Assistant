@@ -33,3 +33,6 @@ class MessageResult(BaseModel):
     content: str
     created_at: datetime
     attachments: list[AttachmentView] = Field(default_factory=list)
+    # The worker task answering this (user) message, when there is one; lets the
+    # thread anchor settled interactions to the turn they belong to.
+    task_id: int | None = None
