@@ -2,6 +2,10 @@
 
 Self-hosted Phoson Assistant with a FastAPI backend, PostgreSQL, worker, and static web frontend. Nginx serves the web app and API through one local development port (`8080` by default).
 
+## Technical proposal
+
+See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for scope, verified baseline, security boundaries, and delivery stages.
+
 ## Requirements
 
 - Docker Engine and Docker Compose v2 (`docker compose` plugin).
