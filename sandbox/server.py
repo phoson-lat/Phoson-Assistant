@@ -127,6 +127,10 @@ def execute(payload):
     return {"returncode": proc.returncode, "stdout": bytes(captured[proc.stdout]).decode("utf-8", "replace"), "stderr": bytes(captured[proc.stderr]).decode("utf-8", "replace"), "timed_out": timed_out, "truncated": any(truncated.values())}
 
 
+def status_payload():
+    return {"allow_root": ALLOW_ROOT, "home": str(HOME)}
+
+
 def _confined_path(path):
     target = Path(str(path))
     resolved = (target if target.is_absolute() else HOME / target).resolve()
@@ -254,10 +258,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlsplit(self.path)
-        if parsed.path not in ("/v1/files/download", "/v1/files/list-all"):
+        if parsed.path not in ("/v1/status", "/v1/files/download", "/v1/files/list-all"):
             return self.respond(404, {"error": "not found"})
         if not self._authorized():
             return self.respond(401, {"error": "unauthorized"})
+        if parsed.path == "/v1/status":
+            return self.respond(200, status_payload())
         path = parse_qs(parsed.query).get("path", ["."])[0]
         try:
             if parsed.path == "/v1/files/list-all":

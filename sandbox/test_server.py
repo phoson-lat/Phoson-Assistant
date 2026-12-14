@@ -55,6 +55,14 @@ class ExecuteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "boolean"):
             server.execute({"argv": ["id"], "as_root": "yes"})
 
+    def test_status_payload_reports_allow_root(self):
+        original = server.ALLOW_ROOT
+        server.ALLOW_ROOT = True
+        try:
+            self.assertEqual(server.status_payload()["allow_root"], True)
+        finally:
+            server.ALLOW_ROOT = original
+
     def test_write_binary_download_and_list_roundtrip(self):
         written = server.write_binary({"path": "a/b.bin", "content_base64": base64.b64encode(b"\x00\x01data").decode()})
         self.assertEqual(written, {"path": "a/b.bin", "bytes": 6})

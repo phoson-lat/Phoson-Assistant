@@ -80,17 +80,27 @@ def sandbox_status(user: CurrentUser = Depends(current_user)):
         row = get_or_create_app_settings(session)
         enabled, allow_root = row.sandbox_enabled, row.sandbox_allow_root
     url = os.getenv("SANDBOX_URL", "").strip().rstrip("/")
+    secret = os.getenv("SANDBOX_SECRET", "")
     reachable = None
+    sandbox_allow_root = None
     if url:
         try:
-            httpx.get(url + "/", timeout=2.0, trust_env=False, follow_redirects=False)
+            probe = httpx.get(
+                url + "/v1/status", timeout=2.0, trust_env=False, follow_redirects=False,
+                headers={"Authorization": f"Bearer {secret}"} if secret else {},
+            )
             reachable = True
+            if probe.status_code == 200:
+                payload = probe.json()
+                if isinstance(payload, dict) and isinstance(payload.get("allow_root"), bool):
+                    sandbox_allow_root = payload["allow_root"]
         except httpx.HTTPError:
             reachable = False
     return {
         "enabled": enabled,
         "allow_root": allow_root,
+        "sandbox_allow_root": sandbox_allow_root,
         "url_configured": bool(url),
-        "secret_configured": bool(os.getenv("SANDBOX_SECRET", "")),
+        "secret_configured": bool(secret),
         "reachable": reachable,
     }
