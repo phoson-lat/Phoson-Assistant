@@ -32,7 +32,7 @@ class ProviderDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.patches = [
             patch.object(discovery, "_connection", lambda *_: row),
-            patch.object(discovery, "_safe_url", lambda url, provider: url),
+            patch.object(discovery, "_safe_url", lambda url, provider, **kwargs: url),
             patch.object(discovery, "_credentials", lambda r: (r.base_url, {"Authorization": "Bearer secret"} if r.provider != "ollama" else {})),
             patch.object(discovery.httpx, "AsyncClient", Client),
         ]

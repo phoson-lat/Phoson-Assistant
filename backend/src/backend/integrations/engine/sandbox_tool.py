@@ -52,6 +52,8 @@ def create_sandbox_tool(
             if not isinstance(as_root, bool):
                 raise ValueError("as_root must be a boolean")
             if as_root:
+                if values.get("SANDBOX_ALLOW_ROOT", "").strip().lower() not in {"1", "true", "yes", "on"}:
+                    raise ValueError("Root execution is not enabled by the administrator")
                 payload["as_root"] = True
         try:
             response = http.post(base_url + "/v1/execute", json=payload,

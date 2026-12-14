@@ -31,6 +31,10 @@ class EngineConfig:
     base_url: str | None = None
     account_id: str | None = None
     context: Mapping[str, str] = field(default_factory=dict, repr=False)
+    sandbox_enabled: bool = False
+    sandbox_allow_root: bool = False
+    sandbox_url: str | None = None
+    sandbox_secret: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -55,7 +59,15 @@ class EngineRuntime:
         # still forwarded by build_chat and causes an unexpected-keyword TypeError.
         api_key = None if config.provider == "ollama" else (config.api_key or "EMPTY" if config.provider == "vllm" else config.api_key)
         chat = build_chat(config.provider, api_key, config.base_url, **kwargs)
-        sandbox_tool = create_sandbox_tool()
+        sandbox_environ = {}
+        if config.sandbox_enabled and config.sandbox_url and config.sandbox_secret:
+            sandbox_environ = {
+                "SANDBOX_ENABLED": "true",
+                "SANDBOX_URL": config.sandbox_url,
+                "SANDBOX_SECRET": config.sandbox_secret,
+                "SANDBOX_ALLOW_ROOT": "true" if config.sandbox_allow_root else "false",
+            }
+        sandbox_tool = create_sandbox_tool(sandbox_environ)
         tools = [sandbox_tool] if sandbox_tool is not None else []
         return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools)
 

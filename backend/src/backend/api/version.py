@@ -52,7 +52,22 @@ def _get_current_version() -> str:
 
 
 def _github_repo() -> str:
-    """Compose passes an empty string when the variable is unset; fall back to the default repo."""
+    """Effective repo: admin UI setting (DB) wins, then env, then the default.
+
+    Compose passes an empty string when the variable is unset; fall back to
+    the default repo. Database failures (e.g. unit tests without Postgres)
+    degrade to the environment value.
+    """
+    try:
+        from backend.infrastructure.database.session import SessionLocal
+        from backend.models.app_settings import get_or_create_app_settings
+
+        with SessionLocal() as session:
+            repo = (get_or_create_app_settings(session).version_repo or "").strip()
+            if repo:
+                return repo
+    except Exception:
+        pass
     return os.getenv("PHOSON_VERSION_REPO") or "phoson-lat/Phoson-Assistant"
 
 

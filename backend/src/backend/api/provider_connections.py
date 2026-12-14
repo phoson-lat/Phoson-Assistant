@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
+from backend.models.app_settings import resolve_allowlists
 from backend.models.provider_connection import ProviderConnection
 from backend.schemas.auth import CurrentUser
 from backend.schemas.provider_connection import ProviderConnectionCreate, ProviderConnectionUpdate, ProviderConnectionView
@@ -55,7 +56,7 @@ def _vllm_allowlist():
     return {entry.strip().rstrip("/") for entry in os.getenv("PHOSON_VLLM_ALLOWLIST", "").split(",") if entry.strip()}
 
 
-def _safe_url(value: str, provider: str) -> str:
+def _safe_url(value: str, provider: str, *, ollama_allowlist=None, vllm_allowlist=None) -> str:
     if provider == "chatgpt":
         expected = PROVIDER_URLS[provider]
         if value and value.rstrip("/") != expected:
@@ -78,7 +79,7 @@ def _safe_url(value: str, provider: str) -> str:
                 if address.is_link_local or not (address.is_private or address.is_loopback):
                     raise ValueError()
             normalized = value.rstrip("/")
-            if normalized not in _vllm_allowlist():
+            if normalized not in (vllm_allowlist if vllm_allowlist is not None else _vllm_allowlist()):
                 raise ValueError()
             return normalized
         except (ValueError, TypeError):
@@ -109,7 +110,7 @@ def _safe_url(value: str, provider: str) -> str:
         normalized = value.rstrip("/")
         # The configured entry is the trust boundary; require exact normalized URL
         # equality rather than trusting a hostname merely because it is private.
-        allowlist = _ollama_allowlist()
+        allowlist = ollama_allowlist if ollama_allowlist is not None else _ollama_allowlist()
         if normalized not in allowlist:
             raise ValueError()
         return normalized
@@ -131,11 +132,12 @@ def list_connections(user: CurrentUser = Depends(current_user)):
 
 @router.post("", response_model=ProviderConnectionView, status_code=201)
 def create_connection(payload: ProviderConnectionCreate, user: CurrentUser = Depends(current_user)):
-    base_url = _safe_url(payload.base_url or "", payload.provider)
     encrypted = _encrypt_api_key(payload.api_key) if payload.api_key else None
     if payload.provider == "chatgpt":
         raise HTTPException(status_code=422, detail="ChatGPT connections must be created through device authorization")
     with SessionLocal.begin() as session:
+        ollama_allowlist, vllm_allowlist = resolve_allowlists(session)
+        base_url = _safe_url(payload.base_url or "", payload.provider, ollama_allowlist=ollama_allowlist, vllm_allowlist=vllm_allowlist)
         row = ProviderConnection(user_id=user.id, name=payload.name, provider=payload.provider, base_url=base_url, encrypted_api_key=encrypted)
         session.add(row)
         session.flush()
@@ -154,7 +156,8 @@ def update_connection(connection_id: int, payload: ProviderConnectionUpdate, use
                 raise HTTPException(status_code=422, detail="Name cannot be null")
             row.name = patch["name"]
         if "base_url" in patch:
-            row.base_url = _safe_url(patch["base_url"] or "", row.provider)
+            ollama_allowlist, vllm_allowlist = resolve_allowlists(session)
+            row.base_url = _safe_url(patch["base_url"] or "", row.provider, ollama_allowlist=ollama_allowlist, vllm_allowlist=vllm_allowlist)
         if "api_key" in patch:
             if row.provider == "chatgpt":
                 raise HTTPException(status_code=422, detail="ChatGPT credentials require device authorization")

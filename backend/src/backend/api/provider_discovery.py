@@ -16,6 +16,7 @@ from sqlalchemy import select
 from backend.api.auth import current_user
 from backend.api.provider_connections import _fernet, _safe_url
 from backend.infrastructure.database.session import SessionLocal
+from backend.models.app_settings import resolve_allowlists
 from backend.models.provider_connection import ProviderConnection
 from backend.schemas.auth import CurrentUser
 
@@ -41,8 +42,21 @@ def _connection(connection_id: int, user: CurrentUser) -> ProviderConnection:
         )
 
 
-def _credentials(row: ProviderConnection) -> tuple[str, dict[str, str]]:
-    base_url = _safe_url(row.base_url, row.provider)
+def _effective_allowlists():
+    try:
+        with SessionLocal() as session:
+            return resolve_allowlists(session)
+    except Exception:
+        # No database reachable (unit tests): fall back to the env allowlists.
+        from backend.api.provider_connections import _ollama_allowlist, _vllm_allowlist
+
+        return _ollama_allowlist(), _vllm_allowlist()
+
+
+def _credentials(row: ProviderConnection, ollama_allowlist=None, vllm_allowlist=None) -> tuple[str, dict[str, str]]:
+    if ollama_allowlist is None or vllm_allowlist is None:
+        ollama_allowlist, vllm_allowlist = _effective_allowlists()
+    base_url = _safe_url(row.base_url, row.provider, ollama_allowlist=ollama_allowlist, vllm_allowlist=vllm_allowlist)
     key = None
     if row.encrypted_api_key:
         try:

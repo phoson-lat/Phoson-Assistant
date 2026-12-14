@@ -14,6 +14,7 @@ from sqlalchemy import and_, exists, func, select, update
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.integrations.engine import EngineConfig, EngineRuntime
+from backend.models.app_settings import get_or_create_app_settings, parse_allowlist
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
 from backend.models.provider_connection import ProviderConnection
@@ -102,11 +103,20 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         except (AttributeError, TypeError):
             timezone = "UTC"
         context = {"display_name": display_name or "", "timezone": timezone or "UTC"}
+        settings = get_or_create_app_settings(session)
+        ollama_allowlist = parse_allowlist(settings.ollama_allowlist)
+        vllm_allowlist = parse_allowlist(settings.vllm_allowlist)
+        sandbox_kwargs = {
+            "sandbox_enabled": settings.sandbox_enabled,
+            "sandbox_allow_root": settings.sandbox_allow_root,
+            "sandbox_url": os.getenv("SANDBOX_URL") or None,
+            "sandbox_secret": os.getenv("SANDBOX_SECRET", ""),
+        }
     if provider == "chatgpt":
         from backend.integrations.chatgpt_credentials import get_chatgpt_tokens
         tokens = get_chatgpt_tokens(connection_id, user_id)
         return EngineConfig(model=model, api_key=tokens.access_token, provider=provider,
-                            base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context)
+                            base_url=_safe_url(base_url, provider, ollama_allowlist=ollama_allowlist, vllm_allowlist=vllm_allowlist), account_id=tokens.account_id, context=context, **sandbox_kwargs)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -119,7 +129,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     elif provider not in {"ollama", "vllm"}:
         raise RuntimeError("Selected provider connection has no API key")
     return EngineConfig(model=model, api_key=api_key, provider=provider,
-                        base_url=_safe_url(base_url, provider), context=context)
+                        base_url=_safe_url(base_url, provider, ollama_allowlist=ollama_allowlist, vllm_allowlist=vllm_allowlist), context=context, **sandbox_kwargs)
 
 
 def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | None:
