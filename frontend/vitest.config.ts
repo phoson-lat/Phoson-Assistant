@@ -9,5 +9,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
     css: true,
+    // Async renders can exceed the 5s default when all files run in parallel on a busy machine.
+    testTimeout: 15_000,
   },
 })

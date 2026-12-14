@@ -10,10 +10,10 @@ from pydantic import BaseModel
 
 router = APIRouter(prefix="/version", tags=["version"])
 
-# Cache para evitar llamadas repetidas a GitHub
+# Cache to avoid repeated GitHub calls
 _latest_version_cache: Optional[str] = None
 _cache_timestamp: float = 0.0
-CACHE_TTL_SECONDS = 3600  # 1 hora
+CACHE_TTL_SECONDS = 3600  # 1 hour
 
 
 class VersionInfo(BaseModel):
@@ -51,6 +51,11 @@ def _get_current_version() -> str:
     return "unknown"
 
 
+def _github_repo() -> str:
+    """Compose passes an empty string when the variable is unset; fall back to the default repo."""
+    return os.getenv("PHOSON_VERSION_REPO") or "phoson-lat/Phoson-Assistant"
+
+
 async def _fetch_latest_version() -> Optional[str]:
     """Fetch latest version from GitHub releases."""
     global _latest_version_cache, _cache_timestamp
@@ -62,7 +67,7 @@ async def _fetch_latest_version() -> Optional[str]:
         return _latest_version_cache
 
     # Configurable via env var
-    repo = os.getenv("PHOSON_VERSION_REPO", "phoson-lat/Phoson-Assistant")
+    repo = _github_repo()
     url = f"https://api.github.com/repos/{repo}/releases/latest"
 
     try:
@@ -128,7 +133,7 @@ async def get_version() -> VersionInfo:
     if latest and current != "unknown":
         update_available = _compare_versions(current, latest)
         if update_available:
-            repo = os.getenv("PHOSON_VERSION_REPO", "phoson-lat/Phoson-Assistant")
+            repo = _github_repo()
             release_url = f"https://github.com/{repo}/releases/tag/v{latest}"
             notes = f"Version {latest} is available"
 
