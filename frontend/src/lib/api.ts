@@ -262,6 +262,8 @@ export type ServerMessage = {
   content: string
   created_at: string
   attachments?: AttachmentView[]
+  /** Worker task answering this (user) message, when there is one. */
+  task_id?: number | null
 }
 
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed'
@@ -343,6 +345,10 @@ export const answerQuestion = (id: number, selections: Record<string, string[]>,
   request<QuestionView>(`/users/me/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ selections, other }) })
 
 export const cancelQuestion = (id: number) => request<QuestionView>(`/users/me/questions/${id}/cancel`, { method: 'POST' })
+
+/** Settled interactions for a conversation, rendered in place after a reload. */
+export const getRecentInteractions = (conversationId: number) =>
+  request<PendingInteractions>(`/users/me/interactions/recent?conversation_id=${conversationId}`)
 
 /* Sandbox files (admin browser over the agent's home) */
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, HelpCircle, Loader2, ShieldAlert, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, HelpCircle, Loader2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,12 +15,14 @@ import { cn } from '@/lib/utils'
 
 /*
  * Live cards for interactions the agent is waiting on (sudo approvals and
- * questions), polled while a reply runs. The card anatomy follows beUI's
- * ApprovalCard: a stated decision, detail rows, and a settled result that
- * replaces the form — questions advance one step at a time with progress.
+ * questions), rendered inside the thread where the run paused — the
+ * request/respond cycle of phoson-cli's confirmation service, with the
+ * anatomy of beUI's ToolApproval: tool name in mono, expandable parameter
+ * details, Allow once / Deny, and a settled result that stays in place.
+ * Settled cards loaded from history render through the same components.
  */
 
-const panelClass = 'rounded-[var(--radius)] border border-[var(--dashboard-accent-border)] bg-[var(--phoson-surface)] p-3'
+const panelClass = 'rounded-[var(--radius)] border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] p-3'
 
 function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now())
@@ -39,7 +41,13 @@ function formatRemaining(ms: number) {
 
 type ApprovalPhase = 'pending' | 'submitting' | 'approved' | 'rejected'
 
-function ApprovalNotice({
+function toolNameOf(approval: ApprovalView) {
+  if (approval.detail?.startsWith('bash')) return 'bash'
+  if (approval.detail?.startsWith('sandbox_exec')) return 'sandbox_exec'
+  return approval.kind
+}
+
+export function ApprovalNotice({
   approval,
   settled,
   onDecide,
@@ -49,8 +57,10 @@ function ApprovalNotice({
   onDecide: (decision: 'approved' | 'rejected') => Promise<void>
 }) {
   const [phase, setPhase] = useState<ApprovalPhase>(settled ?? 'pending')
+  const [detailsOpen, setDetailsOpen] = useState(true)
   const now = useNow(phase === 'pending')
   const remainingMs = new Date(approval.expires_at).getTime() - now
+  const tool = toolNameOf(approval)
 
   const decide = (decision: 'approved' | 'rejected') => {
     setPhase('submitting')
@@ -62,11 +72,12 @@ function ApprovalNotice({
   if (phase === 'approved' || phase === 'rejected') {
     return (
       <div role="status" aria-label="Approval decision" className={panelClass}>
-        <div className="flex items-center gap-2 text-xs font-medium" data-phase={phase}>
-          {phase === 'approved' ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-danger" />}
-          <span>{phase === 'approved' ? 'Approved' : 'Rejected'}</span>
+        <div className="flex items-center gap-2 text-xs" data-phase={phase}>
+          {phase === 'approved' ? <Check className="size-3.5 shrink-0 text-success" /> : <X className="size-3.5 shrink-0 text-danger" />}
+          <span className="font-medium">{phase === 'approved' ? 'Approved' : 'Denied'}</span>
+          <span className="font-mono text-[0.68rem] text-muted-foreground">{tool}</span>
           <span className="text-muted-foreground">
-            {phase === 'approved' ? 'The command will run as root.' : 'The agent was told the command was declined.'}
+            {phase === 'approved' ? 'Ran as root in the sandbox.' : 'The agent was told the command was declined.'}
           </span>
         </div>
       </div>
@@ -76,50 +87,48 @@ function ApprovalNotice({
   const submitting = phase === 'submitting'
   return (
     <div role="dialog" aria-label="Approval required" className={panelClass}>
-      <div className="flex items-start gap-2.5">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-warning/15">
-          <ShieldAlert className="size-4 text-warning" />
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Allow this tool to run as root?</p>
+          <p className="mt-0.5 font-mono text-[0.68rem] text-muted-foreground">{tool} · sudo</p>
+        </div>
+        <span data-slot="badge" className={cn('shrink-0 py-0.5', remainingMs < 15_000 ? 'text-danger' : 'text-warning')}>
+          {submitting ? 'Approving…' : `Pending · ${formatRemaining(remainingMs)}`}
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-medium">Run as root?</p>
-            <span data-slot="badge" className="py-0.5 text-[0.65rem] text-warning">
-              Pending · {formatRemaining(remainingMs)}
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">The agent is waiting for your decision before running this command as root in the sandbox.</p>
-        </div>
       </div>
-      <dl className="mt-3 space-y-0 rounded-lg border border-[var(--phoson-hairline)] px-3 py-1.5 text-xs">
-        <div className="flex items-start justify-between gap-4 py-1">
-          <dt className="shrink-0 text-muted-foreground">Command</dt>
-          <dd className="min-w-0 break-all text-right font-mono text-[0.72rem] text-foreground/90">{approval.summary}</dd>
+      <p className="mt-1 text-xs text-muted-foreground">The agent is waiting for your decision before it runs as root in the sandbox.</p>
+
+      <button
+        type="button"
+        aria-expanded={detailsOpen}
+        onClick={() => setDetailsOpen(value => !value)}
+        className="mt-2 inline-flex items-center gap-1 text-[0.68rem] text-muted-foreground hover:text-foreground"
+      >
+        <ChevronDown className={cn('size-3.5 transition-transform', detailsOpen && 'rotate-180')} />
+        {detailsOpen ? 'Hide details' : 'View details'}
+      </button>
+      {detailsOpen && (
+        <div className="mt-1.5 rounded-lg bg-[var(--phoson-surface-2)] px-3 py-2">
+          <div className="text-[0.68rem] tracking-wide text-muted-foreground uppercase">Command</div>
+          <pre className="mt-1 font-mono text-[0.72rem] break-all whitespace-pre-wrap text-foreground/90">{approval.summary}</pre>
+          {approval.detail && <p className="mt-1.5 text-[0.68rem] text-muted-foreground">{approval.detail}</p>}
         </div>
-        <div className="flex items-center justify-between gap-4 border-t border-[var(--phoson-hairline)] py-1">
-          <dt className="text-muted-foreground">Scope</dt>
-          <dd className="text-foreground/80">Sandbox · root execution</dd>
-        </div>
-        {approval.detail && (
-          <div className="flex items-center justify-between gap-4 border-t border-[var(--phoson-hairline)] py-1">
-            <dt className="text-muted-foreground">Requested by</dt>
-            <dd className="text-foreground/80">{approval.detail}</dd>
-          </div>
-        )}
-      </dl>
+      )}
+
       <div className="mt-3 flex items-center justify-end gap-2">
         <Button variant="ghost" size="sm" disabled={submitting} onClick={() => decide('rejected')}>
-          Reject
+          Deny
         </Button>
         <Button size="sm" disabled={submitting} onClick={() => decide('approved')}>
           {submitting && <Loader2 className="size-3.5 animate-spin" />}
-          Approve
+          Allow once
         </Button>
       </div>
     </div>
   )
 }
 
-function QuestionNotice({
+export function QuestionNotice({
   item,
   busy,
   selections,
@@ -151,9 +160,10 @@ function QuestionNotice({
   if (phase === 'answered' || phase === 'cancelled') {
     return (
       <div role="status" aria-label="Question answered" className={panelClass}>
-        <div className="flex items-center gap-2 text-xs font-medium" data-phase={phase}>
-          {phase === 'answered' ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-danger" />}
-          <span>{phase === 'answered' ? 'Answers sent to the agent.' : 'Question cancelled.'}</span>
+        <div className="flex items-center gap-2 text-xs" data-phase={phase}>
+          {phase === 'answered' ? <Check className="size-3.5 shrink-0 text-success" /> : <X className="size-3.5 shrink-0 text-danger" />}
+          <span className="font-medium">{phase === 'answered' ? 'Answers sent' : 'Question cancelled'}</span>
+          <span className="text-muted-foreground">{phase === 'answered' ? 'The agent received your answers.' : 'The agent was told you skipped.'}</span>
         </div>
       </div>
     )
@@ -305,7 +315,7 @@ export function PendingInteractions({ active }: { active: boolean }) {
   const pendingQuestionIds = new Set(questions.map(item => item.id))
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-2">
+    <div className="flex flex-col gap-2">
       {approvals.map(approval => (
         <ApprovalNotice key={approval.id} approval={approval} settled={null} onDecide={decision => decide(approval, decision)} />
       ))}

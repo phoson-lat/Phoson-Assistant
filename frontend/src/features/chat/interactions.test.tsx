@@ -39,7 +39,7 @@ describe('PendingInteractions', () => {
     )
     render(<PendingInteractions active />)
     expect(await screen.findByText('rm -rf /tmp/cache')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     await vi.waitFor(() => expect(calls).toContain('POST /api/users/me/approvals/5/decide'))
     await vi.waitFor(() => expect(screen.queryByText('rm -rf /tmp/cache')).not.toBeInTheDocument())
   })

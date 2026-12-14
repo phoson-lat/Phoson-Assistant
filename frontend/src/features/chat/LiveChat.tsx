@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AlertTriangle, Cpu, FolderOpen, Globe, Hammer, Loader2, Paperclip, RotateCw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessage, uploadAttachment, type AttachmentView, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, getRecentInteractions, postMessage, uploadAttachment, type ApprovalView, type AttachmentView, type QuestionView, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
-import { PendingInteractions } from './pending-interactions'
+import { ApprovalNotice, PendingInteractions, QuestionNotice } from './pending-interactions'
 import { SandboxFilesPanel } from './sandbox-files'
 import { useDeleteConversation } from './use-delete-conversation'
 import type { ReplyPart } from './reply-parts'
@@ -206,6 +206,22 @@ function Conversation({ id }: { id: number }) {
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentView[]>([])
   const [attachError, setAttachError] = useState('')
   const [showFiles, setShowFiles] = useState(false)
+  const [recentApprovals, setRecentApprovals] = useState<ApprovalView[]>([])
+  const [recentQuestions, setRecentQuestions] = useState<QuestionView[]>([])
+
+  useEffect(() => {
+    let alive = true
+    getRecentInteractions(id)
+      .then(data => {
+        if (!alive) return
+        setRecentApprovals(data.approvals)
+        setRecentQuestions(data.questions)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [id])
 
   const attachFiles = async (files: File[]) => {
     setAttachError('')
@@ -285,17 +301,38 @@ function Conversation({ id }: { id: number }) {
           )}
           {messages.map((message, i) => {
             const parts = message.role === 'assistant' ? partsFor(turnParts, messages, i) : undefined
+            const settledApprovals = message.task_id ? recentApprovals.filter(item => item.task_id === message.task_id) : []
+            const settledQuestions = message.task_id ? recentQuestions.filter(item => item.task_id === message.task_id) : []
             return (
-              <Message
-                key={message.id}
-                message={toChatMessage(message)}
-                onDecide={noop}
-                attachments={message.attachments}
-                body={parts && <ReplyParts parts={parts} />}
-              />
+              <Fragment key={message.id}>
+                <Message
+                  message={toChatMessage(message)}
+                  onDecide={noop}
+                  attachments={message.attachments}
+                  body={parts && <ReplyParts parts={parts} />}
+                />
+                {settledApprovals.map(approval => (
+                  <ApprovalNotice key={`recent-${approval.id}`} approval={approval} settled={approval.status === 'approved' ? 'approved' : 'rejected'} onDecide={async () => {}} />
+                ))}
+                {settledQuestions.map(question => (
+                  <QuestionNotice
+                    key={`recent-q-${question.id}`}
+                    item={question}
+                    busy={false}
+                    selections={{}}
+                    others={{}}
+                    onToggle={() => {}}
+                    onOther={() => {}}
+                    onSubmit={async () => {}}
+                    onCancel={async () => {}}
+                    settledStatus={question.status === 'cancelled' ? 'cancelled' : 'answered'}
+                  />
+                ))}
+              </Fragment>
             )
           })}
           {pending && <PendingReplyView reply={pending} />}
+          <PendingInteractions active={pending !== null} />
           {failure && <TurnError message={failure} />}
         </div>
       </div>
@@ -315,7 +352,6 @@ function Conversation({ id }: { id: number }) {
           <SandboxFilesPanel onClose={() => setShowFiles(false)} />
         </div>
       )}
-      <PendingInteractions active={pending !== null} />
       {attachError && (
         <p role="alert" className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 px-4 text-xs text-danger">
           <AlertTriangle className="size-3.5 shrink-0" />
