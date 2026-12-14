@@ -26,6 +26,7 @@ services:
     volumes:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
+      - attachments_dev_data:/app/data/attachments
     # The server also joins the internal network to reach the sandbox
     # (status/file proxying); the sandbox itself stays off `default` (no egress).
     networks:
@@ -51,6 +52,7 @@ services:
       SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
     volumes:
       - ./backend/src:/app/src
+      - attachments_dev_data:/app/data/attachments
     networks:
       - default
       - sandbox_internal
@@ -110,6 +112,7 @@ services:
 volumes:
   postgres_dev_data:
   avatar_dev_data:
+  attachments_dev_data:
   sandbox_home:
 
 networks:

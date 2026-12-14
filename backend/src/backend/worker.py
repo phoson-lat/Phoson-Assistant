@@ -6,6 +6,7 @@ import logging
 import inspect
 import json
 import signal
+import time
 import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any
@@ -188,12 +189,19 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | Non
             try:
                 tools = _SandboxTools(sandbox_url, sandbox_secret, settings.sandbox_allow_root, client)
                 for attachment in attachments:
-                    try:
-                        data = (attachments_dir() / attachment.storage_path).read_bytes()
-                        tools.write_binary(f"attachments/{attachment.id}/{attachment.filename}", data)
-                        copied.add(attachment.id)
-                    except Exception:
-                        logger.warning("Failed to copy attachment %s into the sandbox", attachment.id)
+                    for attempt in (1, 2):
+                        try:
+                            data = (attachments_dir() / attachment.storage_path).read_bytes()
+                            tools.write_binary(f"attachments/{attachment.id}/{attachment.filename}", data)
+                            copied.add(attachment.id)
+                            break
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to copy attachment %s into the sandbox (attempt %s): %s: %s",
+                                attachment.id, attempt, type(exc).__name__, str(exc)[:200],
+                            )
+                            if attempt == 1:
+                                time.sleep(1)
             finally:
                 client.close()
         by_message: dict[int, list] = {}
@@ -207,6 +215,8 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | Non
                 rel_path = f"attachments/{attachment.id}/{attachment.filename}"
                 if attachment.id in copied:
                     content += f"\n\n[Attached file: {attachment.filename} (copied to the sandbox at {rel_path}; use read_file/view_image/bash on it)]"
+                    if attachment.mime_type.startswith("image/"):
+                        content += " For images, call view_image on this path to actually see it — do not say you cannot see it before calling view_image."
                 else:
                     content += f"\n\n[Attached file: {attachment.filename} (not copied into the sandbox; its content is unavailable to file tools)]"
             history.append({"role": message.role, "content": content})

@@ -16,6 +16,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+    volumes:
+      - attachments_data:/app/data/attachments
     expose:
       - "8000"
     depends_on:
@@ -25,11 +27,13 @@ services:
 
   worker:
     build: ./backend
-    command: ["python", "-m", "app.worker"]
+    command: ["python", "-m", "backend.worker"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+    volumes:
+      - attachments_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -58,3 +62,4 @@ services:
 
 volumes:
   postgres_data:
+  attachments_data:
