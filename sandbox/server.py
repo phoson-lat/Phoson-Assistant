@@ -5,12 +5,11 @@ import os
 import signal
 import selectors
 import subprocess
-import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-HOME = Path(os.environ.get("SANDBOX_HOME", "/home/sandbox")).resolve()
+HOME = Path(os.environ.get("SANDBOX_HOME", "/home/phos")).resolve()
 SECRET = os.environ.get("SANDBOX_INTERNAL_SECRET", "")
 MAX_REQUEST = 64 * 1024
 MAX_OUTPUT = 256 * 1024

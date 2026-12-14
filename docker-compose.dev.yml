@@ -68,7 +68,7 @@ services:
     expose:
       - "8765"
     volumes:
-      - sandbox_home:/home/sandbox
+      - sandbox_home:/home/phos
     user: "10001:10001"
     read_only: true
     tmpfs:
