@@ -21,6 +21,8 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+      SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
+      SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
     volumes:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
