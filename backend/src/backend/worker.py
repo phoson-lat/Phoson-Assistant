@@ -32,6 +32,12 @@ from backend.models.task_event import TaskEvent
 from backend.models.user import User, UserPreferencesRecord
 
 logger = logging.getLogger(__name__)
+
+
+class _StopRequested(Exception):
+    """Raised at a token/tool boundary when the user stopped the task."""
+
+
 MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 300
 DEFAULT_RUN_TIMEOUT = 240
@@ -60,6 +66,15 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
             expired.status = "failed"
             expired.claim_token = None
             expired.lease_expires_at = None
+        # Queued tasks the user stopped are cancelled without ever running.
+        stopped_queued = session.scalars(select(Task).where(
+            Task.status == "queued", Task.stop_requested_at.is_not(None),
+        ).with_for_update(skip_locked=True)).all()
+        for stopped in stopped_queued:
+            _event(session, stopped.id, stopped.attempts, "task.cancelled", {"reason": "stop_requested"})
+            stopped.status = "cancelled"
+            stopped.claim_token = None
+            stopped.lease_expires_at = None
         # Correlated form: a task is eligible only if no earlier nonterminal task
         # in the same conversation exists. Retry-exhausted tasks are terminal.
         earlier = Task.__table__.alias("earlier_task")
@@ -70,6 +85,7 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
             earlier.c.attempts < MAX_ATTEMPTS,
         ))
         candidate = select(Task.id).where(
+            Task.stop_requested_at.is_(None),
             ((Task.status == "queued") | ((Task.status == "running") & (Task.lease_expires_at < func.now()))),
             Task.attempts < MAX_ATTEMPTS,
             ~earlier_pending,
@@ -229,6 +245,8 @@ def _delta(task_id: int, token: str, text: str) -> bool:
                                                    Task.claim_token == token).with_for_update())
         if task is None:
             return False
+        if task.stop_requested_at is not None:
+            raise _StopRequested()
         _event(session, task_id, task.attempts, "assistant.delta", {"content": text})
         return True
 
@@ -291,6 +309,8 @@ def _tool_event(task_id: int, token: str, event: dict) -> bool:
         ).with_for_update())
         if task is None:
             return False
+        if task.stop_requested_at is not None:
+            raise _StopRequested()
         _event(session, task_id, task.attempts, event["type"], _tool_event_data(event))
         return True
 
@@ -307,6 +327,30 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str) -> 
         task.status = "done"
         task.claim_token = None
         task.lease_expires_at = None
+        return True
+
+
+def _is_stop_requested(task_id: int) -> bool:
+    with SessionLocal() as session:
+        task = session.get(Task, task_id)
+        return task is not None and task.stop_requested_at is not None
+
+
+def _finish_cancelled(task_id: int, token: str, partial_text: str) -> bool:
+    """Terminal stop: keep any partial reply, never retry."""
+    with SessionLocal.begin() as session:
+        task = session.scalar(select(Task).where(
+            Task.id == task_id, Task.status == "running", Task.claim_token == token,
+        ).with_for_update())
+        if task is None:
+            return False
+        if partial_text:
+            session.add(Message(conversation_id=task.conversation_id, role="assistant", content=partial_text))
+        _event(session, task_id, task.attempts, "task.cancelled", {"reason": "stop_requested", "partial": bool(partial_text)})
+        task.status = "cancelled"
+        task.claim_token = None
+        task.lease_expires_at = None
+        logger.info("Task cancelled by user task_id=%s partial_chars=%s", task_id, len(partial_text))
         return True
 
 
@@ -331,6 +375,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
         return False
     task_id, token = claimed
     logger.info("Task claimed task_id=%s", task_id)
+    chunks: list[str] = []
     try:
         snapshot = await asyncio.to_thread(_history, task_id, token)
         if snapshot is None:
@@ -381,8 +426,13 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
     except asyncio.CancelledError:
         await asyncio.to_thread(_fail, task_id, token, RuntimeError("worker shutting down"))
         raise
+    except _StopRequested:
+        await asyncio.to_thread(_finish_cancelled, task_id, token, "".join(chunks))
     except Exception as exc:
-        await asyncio.to_thread(_fail, task_id, token, exc)
+        if await asyncio.to_thread(_is_stop_requested, task_id):
+            await asyncio.to_thread(_finish_cancelled, task_id, token, "".join(chunks))
+        else:
+            await asyncio.to_thread(_fail, task_id, token, exc)
     return True
 
 

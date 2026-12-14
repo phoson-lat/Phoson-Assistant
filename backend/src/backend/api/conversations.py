@@ -94,6 +94,23 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
         return _message_result(session, message)
 
 
+@router.post("/{conversation_id}/messages/{message_id}/task/stop")
+def stop_message_task(conversation_id: int, message_id: int, user: CurrentUser = Depends(current_user)):
+    """Persist a stop request; the worker honors it at the next token/tool boundary."""
+    from datetime import datetime, timezone
+
+    with SessionLocal.begin() as session:
+        task = session.scalar(select(Task).join(Conversation, Task.conversation_id == Conversation.id).where(
+            Conversation.id == conversation_id, Conversation.user_id == user.id, Task.message_id == message_id
+        ).with_for_update())
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status in ("queued", "running") and task.stop_requested_at is None:
+            task.stop_requested_at = datetime.now(timezone.utc)
+            session.flush()
+        return {"id": task.id, "status": task.status, "stop_requested": task.stop_requested_at is not None}
+
+
 @router.get("/{conversation_id}/messages/{message_id}/task")
 def get_message_task(conversation_id: int, message_id: int, user: CurrentUser = Depends(current_user)):
     with SessionLocal() as session:

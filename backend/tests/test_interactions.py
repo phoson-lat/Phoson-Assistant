@@ -1,5 +1,6 @@
 """Broker polling behaviour with a fake session factory (no database)."""
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -42,10 +43,11 @@ class BrokerTests(unittest.TestCase):
         result = {}
         thread = threading.Thread(target=lambda: result.update(value=call()), daemon=True)
         thread.start()
-        for _ in range(100):
+        for _ in range(200):
             if FakeSession.store:
                 break
-            self.assertEqual(result, {})
+            time.sleep(0.01)
+        self.assertTrue(FakeSession.store)
         return thread, result
 
     def test_sudo_approval_waits_for_decision(self):
@@ -74,6 +76,38 @@ class BrokerTests(unittest.TestCase):
             FakeSession.store[0].answer = {"selections": {"q1": ["a"]}, "other": {}}
             thread.join(timeout=5)
         self.assertEqual(result["value"], {"selections": {"q1": ["a"]}, "other": {}})
+
+
+class StopSignalTests(unittest.TestCase):
+    def setUp(self):
+        FakeSession.store = []
+
+    def test_check_stop_raises_when_task_stop_requested(self):
+        from datetime import datetime, timezone
+        import types
+
+        FakeSession.store = [types.SimpleNamespace(stop_requested_at=datetime.now(timezone.utc))]
+        broker = interactions.DbInteractionBroker(user_id=1, task_id=7, conversation_id=1)
+        with patch.object(interactions, "SessionLocal", FakeSession):
+            with self.assertRaisesRegex(RuntimeError, "stopped"):
+                broker.check_stop()
+
+    def test_sudo_wait_aborts_when_task_stopped(self):
+        broker = interactions.DbInteractionBroker(user_id=1, task_id=7, conversation_id=1)
+        with patch.object(interactions, "SessionLocal", FakeSession):
+            result = {}
+            thread = threading.Thread(target=lambda: result.update(value=broker.request_sudo_approval("id")), daemon=True)
+            thread.start()
+            for _ in range(200):
+                if FakeSession.store:
+                    break
+                time.sleep(0.01)
+            self.assertTrue(FakeSession.store)
+            from datetime import datetime, timezone
+
+            FakeSession.store[0].stop_requested_at = datetime.now(timezone.utc)
+            thread.join(timeout=5)
+        self.assertFalse(result["value"])
 
 
 class AnswerValidationTests(unittest.TestCase):

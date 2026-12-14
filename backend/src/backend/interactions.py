@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.interaction import AgentQuestion, Approval
+from backend.models.task import Task
 
 APPROVAL_TIMEOUT_SECONDS = 90
 QUESTION_TIMEOUT_SECONDS = 120
@@ -55,6 +56,13 @@ class DbInteractionBroker:
             row = session.get(AgentQuestion, question_id)
             return row.answer if row is not None else None
 
+    def check_stop(self) -> None:
+        """Raise if the user stopped this task (persisted flag, checked at tool boundaries)."""
+        with SessionLocal() as session:
+            task = session.get(Task, self.task_id)
+            if task is not None and getattr(task, "stop_requested_at", None) is not None:
+                raise RuntimeError("Execution stopped by the user")
+
     def _wait(self, model, row_id: int, timeout: float) -> str:
         deadline = time.monotonic() + timeout
         while True:
@@ -64,6 +72,9 @@ class DbInteractionBroker:
                     return "expired"
                 if row.status != "pending":
                     return row.status
+                task = session.get(Task, self.task_id)
+                if task is not None and getattr(task, "stop_requested_at", None) is not None:
+                    return "stopped"
             if time.monotonic() >= deadline:
                 with SessionLocal.begin() as session:
                     row = session.get(model, row_id)

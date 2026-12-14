@@ -173,6 +173,9 @@ class _SandboxTools:
         self.broker = broker
 
     def execute(self, argv, *, cwd=".", timeout=30.0, as_root=False):
+        checker = getattr(self.broker, "check_stop", None)
+        if callable(checker):
+            checker()
         if as_root and not self.allow_root:
             raise ValueError("Root execution is not enabled by the administrator")
         payload = {"argv": argv, "cwd": cwd, "timeout": _validate_timeout(timeout)}

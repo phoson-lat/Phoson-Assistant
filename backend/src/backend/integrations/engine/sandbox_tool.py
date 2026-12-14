@@ -60,6 +60,9 @@ def create_sandbox_tool(
                 if not broker.request_sudo_approval(summary=" ".join(command)[:2000], detail="sandbox_exec requested root execution"):
                     raise RuntimeError("Root execution was rejected by the user")
                 payload["as_root"] = True
+        checker = getattr(broker, "check_stop", None)
+        if callable(checker):
+            checker()
         try:
             response = http.post(base_url + "/v1/execute", json=payload,
                                  headers={"Authorization": f"Bearer {secret}"})
