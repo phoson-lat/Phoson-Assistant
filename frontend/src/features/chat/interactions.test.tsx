@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Message } from './chat-ui'
+import { Composer, Message } from './chat-ui'
 import { PendingInteractions } from './pending-interactions'
 
 const APPROVAL = {
@@ -84,6 +84,16 @@ describe('PendingInteractions', () => {
     fireEvent.change(screen.getByLabelText('Other answer for Auth'), { target: { value: 'maybe both' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send answers' }))
     await vi.waitFor(() => expect(bodies[0]).toEqual({ selections: { q1: ['a'] }, other: { q1: 'maybe both' } }))
+  })
+})
+
+describe('Composer attachments', () => {
+  it('attaches files dropped on the composer', () => {
+    const onAttachFiles = vi.fn()
+    render(<Composer onSend={() => {}} onAttachFiles={onAttachFiles} placeholder="Message your agent…" hint="hint" />)
+    const file = new File(['hello'], 'note.txt', { type: 'text/plain' })
+    fireEvent.drop(screen.getByPlaceholderText('Message your agent…'), { dataTransfer: { files: [file] } })
+    expect(onAttachFiles).toHaveBeenCalledWith([file])
   })
 })
 

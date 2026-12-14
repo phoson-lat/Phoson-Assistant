@@ -258,6 +258,7 @@ export function Composer({
   onAttachFiles?: (files: File[]) => void
 }) {
   const [value, setValue] = useState('')
+  const [dragging, setDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const submit = async () => {
     const text = value.trim()
@@ -269,7 +270,28 @@ export function Composer({
   }
   return (
     <div className="shrink-0 px-4 pb-4">
-      <div className="dashboard-panel relative mx-auto max-w-3xl overflow-hidden rounded-2xl border p-2">
+      <div
+        className="dashboard-panel relative mx-auto max-w-3xl overflow-hidden rounded-2xl border p-2"
+        onDragOver={event => {
+          if (!onAttachFiles) return
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false)
+        }}
+        onDrop={event => {
+          event.preventDefault()
+          setDragging(false)
+          const files = Array.from(event.dataTransfer.files)
+          if (files.length) onAttachFiles?.(files)
+        }}
+      >
+        {dragging && onAttachFiles && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-2 border-dashed border-violet bg-[var(--phoson-surface)]/90 text-xs font-medium">
+            Drop files to attach
+          </div>
+        )}
         <label htmlFor="composer" className="sr-only">
           Message
         </label>
@@ -281,6 +303,13 @@ export function Composer({
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               void submit()
+            }
+          }}
+          onPaste={event => {
+            const files = Array.from(event.clipboardData?.files ?? [])
+            if (files.length && onAttachFiles) {
+              event.preventDefault()
+              onAttachFiles(files)
             }
           }}
           placeholder={placeholder}
