@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { Field, SectionTitle, ToggleRow } from './controls'
+import { VersionIndicator } from '@/components/UpdateBanner'
 
 /* Sections without a server API yet: they work in the page but nothing is saved. */
 
@@ -145,22 +146,23 @@ export function DataSection({ onAction }: { onAction: (message: string) => void 
 }
 
 export function AboutSection() {
-  const rows = [
-    ['Version', '0.1.0 (preview)'],
-    ['Server', 'Connected'],
-    ['Deployment', 'Docker Compose · single port'],
-    ['Updates', 'Manual'],
-  ]
   return (
     <div className="space-y-5">
-      <SectionTitle title="About" />
-      <dl className="divide-y divide-[var(--phoson-hairline)] rounded-xl border border-[var(--phoson-hairline)] px-4 text-xs">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-4 py-2.5">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
+      <SectionTitle title="About" hint="Version information and update status." />
+      <VersionIndicator />
+      <dl className="divide-y divide-[var(--phoson-hairline)] rounded-xl border border-[var(--phoson-hairline)] px-4 text-xs mt-4">
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Server</dt>
+          <dd>Connected</dd>
+        </div>
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Deployment</dt>
+          <dd>Docker Compose · single port</dd>
+        </div>
+        <div className="flex justify-between gap-4 py-2.5">
+          <dt className="text-muted-foreground">Updates</dt>
+          <dd>Manual (check above)</dd>
+        </div>
       </dl>
     </div>
   )

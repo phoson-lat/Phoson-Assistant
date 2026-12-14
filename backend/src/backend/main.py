@@ -14,6 +14,7 @@ from backend.api.provider_connections import router as provider_connections_rout
 from backend.api.provider_discovery import router as provider_discovery_router
 from backend.api.chatgpt_device_authorization import router as chatgpt_device_authorization_router
 from backend.api.task_stream import router as task_stream_router
+from backend.api.version import router as version_router
 
 app = FastAPI(root_path="/api")
 app.include_router(onboarding_router)
@@ -28,6 +29,7 @@ app.include_router(chatgpt_device_authorization_router)
 app.include_router(avatar_router)
 app.include_router(conversations_router)
 app.include_router(task_stream_router)
+app.include_router(version_router)
 
 
 @app.exception_handler(RequestValidationError)
