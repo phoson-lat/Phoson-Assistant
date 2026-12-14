@@ -7,7 +7,7 @@ from typing import Mapping
 import httpx
 from phoson_agent import AgentTool
 
-SANDBOX_PROMPT = """An isolated sandbox_exec tool is available for running commands in a separate sandbox. Use it when code execution or filesystem work is useful. Pass command as an argv array (never a shell command string); the sandbox has a persistent home directory. It is isolated from this application, but commands can still modify sandbox files and consume resources. Inspect stdout, stderr, return code, timeout, and truncation status; do not claim success when a command fails."""
+SANDBOX_PROMPT = """An isolated sandbox_exec tool is available for running commands in a separate sandbox. Use it when code execution or filesystem work is useful. Pass command as an argv array (never a shell command string); the sandbox has a persistent home directory. It is isolated from this application, but commands can still modify sandbox files and consume resources. Inspect stdout, stderr, return code, timeout, and truncation status; do not claim success when a command fails. Root execution inside the sandbox is disabled unless the administrator enabled it: set as_root only when a command genuinely requires root, and expect the call to fail otherwise."""
 
 
 def create_sandbox_tool(
@@ -47,6 +47,12 @@ def create_sandbox_tool(
             if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 120:
                 raise ValueError("timeout must be between 0 and 120 seconds")
             payload["timeout"] = timeout
+        if "as_root" in args:
+            as_root = args["as_root"]
+            if not isinstance(as_root, bool):
+                raise ValueError("as_root must be a boolean")
+            if as_root:
+                payload["as_root"] = True
         try:
             response = http.post(base_url + "/v1/execute", json=payload,
                                  headers={"Authorization": f"Bearer {secret}"})
@@ -62,11 +68,12 @@ def create_sandbox_tool(
     handler.close = http.close if owned_client else (lambda: None)
     return AgentTool(
         name="sandbox_exec",
-        description="Run a command as an argv array in the isolated sandbox. Not a shell string. Optional cwd must be within the sandbox home; timeout is at most 120 seconds.",
+        description="Run a command as an argv array in the isolated sandbox. Not a shell string. Optional cwd must be within the sandbox home; timeout is at most 120 seconds. Optional as_root runs as root only when the sandbox administrator enabled it.",
         parameters={"type": "object", "properties": {
             "command": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 128, "description": "Executable and arguments, e.g. [\"python\", \"-c\", \"print(1)\"]"},
             "cwd": {"type": "string", "description": "Optional working directory relative to sandbox home."},
             "timeout": {"type": "number", "exclusiveMinimum": 0, "maximum": 120},
+            "as_root": {"type": "boolean", "description": "Run as root inside the sandbox; only honored when the administrator enabled SANDBOX_ALLOW_ROOT."},
         }, "required": ["command"], "additionalProperties": False},
         handler=handler,
         metadata={},

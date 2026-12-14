@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +40,29 @@ class ExecuteTests(unittest.TestCase):
         result = server.execute({"argv": ["/bin/sh", "-c", "(sleep 5) & echo started"], "timeout": 0.1})
         self.assertTrue(result["timed_out"])
         self.assertLess(len(result["stdout"]), server.MAX_OUTPUT)
+
+    def test_as_root_rejected_when_not_enabled(self):
+        original = server.ALLOW_ROOT
+        server.ALLOW_ROOT = False
+        try:
+            with self.assertRaisesRegex(ValueError, "not enabled"):
+                server.execute({"argv": ["id"], "as_root": True})
+        finally:
+            server.ALLOW_ROOT = original
+
+    def test_as_root_must_be_boolean(self):
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            server.execute({"argv": ["id"], "as_root": "yes"})
+
+    @unittest.skipIf(os.geteuid() == 0, "server already runs as root")
+    def test_as_root_requires_root_server(self):
+        original = server.ALLOW_ROOT
+        server.ALLOW_ROOT = True
+        try:
+            with self.assertRaisesRegex(ValueError, "requires the sandbox server to run as root"):
+                server.execute({"argv": ["id"], "as_root": True})
+        finally:
+            server.ALLOW_ROOT = original
 
 
 if __name__ == "__main__":

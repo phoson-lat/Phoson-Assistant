@@ -38,3 +38,21 @@ def test_requires_complete_config_and_rejects_invalid_command():
 def test_prompt_is_informative():
     assert "argv array" in SANDBOX_PROMPT
     assert "isolated" in SANDBOX_PROMPT
+
+
+def test_as_root_forwarded_only_when_requested():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"returncode": 0, "stdout": "", "stderr": "", "timed_out": False})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    tool = create_sandbox_tool({"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox:8765", "SANDBOX_SECRET": "secret"}, client=client)
+    tool.handler({"command": ["id"]})
+    assert requests[-1].read() == b'{"argv":["id"]}'
+    tool.handler({"command": ["id"], "as_root": True})
+    assert requests[-1].read() == b'{"argv":["id"],"as_root":true}'
+    with pytest.raises(ValueError):
+        tool.handler({"command": ["id"], "as_root": "yes"})
+    client.close()

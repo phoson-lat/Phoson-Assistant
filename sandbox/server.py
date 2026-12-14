@@ -1,7 +1,15 @@
-"""Small internal command runner. Not a security boundary against kernel/container escapes."""
+"""Small internal command runner. Not a security boundary against kernel/container escapes.
+
+The server process runs as root so it can drop privileges per command: commands
+execute as the unprivileged ``phos`` user (uid 10001) unless the payload asks for
+``as_root`` *and* the administrator opted in via ``SANDBOX_ALLOW_ROOT=true``.
+Root execution stays inside the container hardening (cap_drop ALL, read-only
+rootfs, internal network); it is not a host privilege boundary.
+"""
 import hmac
 import json
 import os
+import pwd
 import signal
 import selectors
 import subprocess
@@ -11,6 +19,24 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("SANDBOX_HOME", "/home/phos")).resolve()
 SECRET = os.environ.get("SANDBOX_INTERNAL_SECRET", "")
+
+
+def _env_flag(name):
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+ALLOW_ROOT = _env_flag("SANDBOX_ALLOW_ROOT")
+
+
+def _phos_ids():
+    try:
+        entry = pwd.getpwnam("phos")
+        return entry.pw_uid, entry.pw_gid
+    except KeyError:
+        return 10001, 10001
+
+
+PHOS_UID, PHOS_GID = _phos_ids()
 MAX_REQUEST = 64 * 1024
 MAX_OUTPUT = 256 * 1024
 
@@ -29,7 +55,19 @@ def execute(payload):
     timeout = payload.get("timeout", 30)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 120:
         raise ValueError("timeout must be between 0 and 120 seconds")
-    proc = subprocess.Popen(argv, cwd=cwd, env={"HOME": str(HOME), "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    as_root = payload.get("as_root", False)
+    if not isinstance(as_root, bool):
+        raise ValueError("as_root must be a boolean")
+    if as_root and not ALLOW_ROOT:
+        raise ValueError("root execution is not enabled (SANDBOX_ALLOW_ROOT is false)")
+    euid = os.geteuid()
+    if as_root and euid != 0:
+        raise ValueError("as_root requires the sandbox server to run as root")
+    # A root server drops to phos per command; a non-root server (local dev/tests)
+    # simply runs as the invoking user. Root commands may leave root-owned files
+    # in HOME, which later unprivileged commands may not be able to overwrite.
+    owner = {"user": PHOS_UID, "group": PHOS_GID, "extra_groups": []} if euid == 0 and not as_root else {}
+    proc = subprocess.Popen(argv, cwd=cwd, env={"HOME": str(HOME), "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **owner)
     # Drain both pipes concurrently, but retain only the configured response limit.
     captured = {proc.stdout: bytearray(), proc.stderr: bytearray()}
     truncated = {proc.stdout: False, proc.stderr: False}

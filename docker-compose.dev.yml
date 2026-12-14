@@ -65,11 +65,12 @@ services:
     build: ./sandbox
     environment:
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
+      # Opt-in: allow per-command root execution inside the sandbox (default off).
+      SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
     expose:
       - "8765"
     volumes:
       - sandbox_home:/home/phos
-    user: "10001:10001"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
