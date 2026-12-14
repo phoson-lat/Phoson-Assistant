@@ -8,7 +8,7 @@ docker compose -f docker-compose.dev.yml up --build
 
 Open <http://localhost:8080/> for the Vite frontend and <http://localhost:8080/api/health> for the FastAPI health check. Source changes are mounted into the containers for development reload. Rebuild the images after changing dependencies.
 
-PostgreSQL runs in a separate container with its own persistent development volume. `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` can be configured in the environment. Defaults are for local development only. The agent worker is optional and uses the `agent` Compose profile.
+PostgreSQL runs in a separate container with its own persistent development volume. `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` can be configured in the environment. Defaults are for local development only. The agent worker runs by default in the development stack; without it, messages stay queued.
 
 ## Initial setup
 
@@ -29,7 +29,7 @@ Apply migrations, create a provider connection using the authenticated API, and 
 
 ```sh
 docker compose -f docker-compose.dev.yml exec server alembic upgrade head
-docker compose -f docker-compose.dev.yml --profile agent up -d --build worker
+docker compose -f docker-compose.dev.yml up -d --build worker
 ```
 
 Authenticated clients can create a conversation with `POST /api/conversations`, send a message using `POST /api/conversations/{id}/messages`, and poll `GET /api/conversations/{id}/messages` for the response. A message and its task are committed together. Use `GET /api/conversations/{id}/messages/{message_id}/task` to inspect task status. Only one response can be pending per conversation; failures are retried up to three times. Processing is at-least-once: retries may incur duplicate model calls. The worker runs without agent tools, and its container is not a security sandbox. The in-memory EventManager is not involved in this persistent path.

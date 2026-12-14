@@ -31,7 +31,6 @@ services:
         condition: service_healthy
 
   worker:
-    profiles: ["agent"]
     build:
       context: ./backend
       dockerfile: Dockerfile.dev
