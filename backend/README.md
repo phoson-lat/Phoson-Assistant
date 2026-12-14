@@ -1,0 +1,57 @@
+# Backend development
+
+The development stack is started from the repository root:
+
+```sh
+docker compose -f docker-compose.dev.yml up --build
+```
+
+Open <http://localhost:8080/> for the Vite frontend and <http://localhost:8080/api/health> for the FastAPI health check. Source changes are mounted into the containers for development reload. Rebuild the images after changing dependencies.
+
+PostgreSQL runs in a separate container with its own persistent development volume. `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` can be configured in the environment. Defaults are for local development only. The agent worker is optional and uses the `agent` Compose profile.
+
+## Initial setup
+
+Apply migrations explicitly and issue a setup code from a trusted terminal:
+
+```sh
+docker compose -f docker-compose.dev.yml exec server alembic upgrade head
+docker compose -f docker-compose.dev.yml exec server python -m backend.cli
+```
+
+The code expires after one hour by default. It is sensitive: do not share it or save it in logs. Use it with `POST /api/setup/complete`; `GET /api/setup/status` reports whether setup is complete. API documentation is available at <http://localhost:8080/api/docs>.
+
+## Agent worker
+
+Configure `PHOSON_CREDENTIAL_KEY` in an ignored local `.env` file before starting server and worker. Generate it once with `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` in an environment with cryptography installed. Keep it secret, back it up securely, and use the same value for both processes: losing it makes stored provider credentials unrecoverable. Never commit the key or provider credentials.
+
+Apply migrations, create a provider connection using the authenticated API, and select its model with `PUT /api/users/me/agent/model` before sending a message. For Ollama, set `PHOSON_OLLAMA_ALLOWLIST` to an exact, administrator-trusted base URL reachable from both containers (comma-separated if needed). This is a trusted configuration, not a DNS-rebinding defense; enforce network egress restrictions. Hosted provider URLs are fixed.
+
+```sh
+docker compose -f docker-compose.dev.yml exec server alembic upgrade head
+docker compose -f docker-compose.dev.yml --profile agent up -d --build worker
+```
+
+Authenticated clients can create a conversation with `POST /api/conversations`, send a message using `POST /api/conversations/{id}/messages`, and poll `GET /api/conversations/{id}/messages` for the response. A message and its task are committed together. Use `GET /api/conversations/{id}/messages/{message_id}/task` to inspect task status. Only one response can be pending per conversation; failures are retried up to three times. Processing is at-least-once: retries may incur duplicate model calls. The worker runs without agent tools, and its container is not a security sandbox. The in-memory EventManager is not involved in this persistent path.
+
+## Provider connections
+
+Authenticated clients can query `GET /api/providers/catalog`, manage `GET/POST /api/users/me/provider-connections` and `PATCH/DELETE /api/users/me/provider-connections/{id}`, test a connection with `POST .../{id}/test`, and discover models with `GET .../{id}/models`. Supported providers are OpenAI, Anthropic, OpenRouter, and Ollama. API keys are write-only and encrypted in the database; omitting `api_key` on PATCH preserves it. The test and model-list endpoints query the upstream service and can fail independently. Deleting the selected connection clears the model selection. A provider test is not a guarantee that a selected model can be used.
+
+## ChatGPT device authorization
+
+ChatGPT uses the Codex subscription device authorization flow, not an OpenAI API key. With credential encryption configured, call `POST /api/users/me/provider-connections/chatgpt/device/start` with an optional `name`, show the returned `user_code` and `verification_uri`, and poll `POST /api/users/me/provider-connections/chatgpt/device/poll/{authorization_id}` at the returned interval. Poll returns `pending`, `complete` with `provider_connection_id`, or `expired`; 429 means polling too quickly. Tokens remain encrypted on the server and are refreshed by the worker. ChatGPT model discovery uses the signed-in subscription's Codex model catalogue; connection testing remains unimplemented. Provider compatibility and authorization have only been tested with mocked upstream responses; validate upstream availability and terms before deployment.
+
+## Streaming and reconnection
+
+Authenticated clients can stream a task with `GET /api/tasks/{task_id}/events` using `Authorization: Bearer <token>`. The response uses Server-Sent Events. Events are persisted and ordered by their per-task `id`; reconnect with `Last-Event-ID` set to the last fully processed ID to replay subsequent events. In browsers, use `fetch` streaming rather than native `EventSource` so the bearer header can be sent without putting credentials in a URL.
+
+Events include `attempt.started`, `assistant.delta` (`content`), `tool.started` (`tool`, `call_id`), `tool.completed` (`tool`, `call_id`, `success`), `attempt.failed`, `assistant.completed` (`content`), and `task.failed`. Tool arguments and results are intentionally not sent in lifecycle events. Each event's JSON data includes `attempt`. Clear the partial output on a new `attempt.started`: retries are separate model calls. The stream ends after all stored events for a completed or failed task are delivered. Only the owning user can access the stream. Streaming currently stores every delta in PostgreSQL and has no retention policy; avoid production use until buffering, retention, and capacity limits are designed. No reasoning or tool events are exposed.
+
+## Authentication
+
+After setup, `POST /api/auth/login` accepts email and password and returns a bearer token valid for 12 hours. Send it in the `Authorization: Bearer <token>` header to `GET /api/auth/me`; `POST /api/auth/logout` revokes that session. Tokens are sensitive credentials. Only their digests are stored in the database.
+
+Profile photo upload, rate limiting, and frontend integration are not implemented. Authentication is not production-ready without abuse protection and TLS.
+
+Stop the stack with `docker compose -f docker-compose.dev.yml down`. This is a local development scaffold without TLS or complete authentication and must not be exposed to the internet or used in production. Production design must preserve the single public port 443 with TLS requirement.

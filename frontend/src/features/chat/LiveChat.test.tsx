@@ -1,0 +1,306 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { renderAt } from '@/test/render'
+import { openSseResponse, sse, sseResponse } from '@/test/sse'
+import ChatPage from './ChatPage'
+
+type Reply = Response | { status: number; body: unknown } | (() => Response)
+
+/** Answers by "METHOD path", in order for repeated requests. Unlisted requests fail the test. */
+function mockServer(overrides: Record<string, Reply | Reply[]>) {
+  // The agent has a model unless a test says otherwise.
+  const routes: Record<string, Reply | Reply[]> = {
+    'GET /api/users/me/agent/model': { status: 200, body: { provider_connection_id: 1, provider_connection_name: 'My OpenAI', provider: 'openai', model: 'gpt-4.1-mini' } },
+    ...overrides,
+  }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`
+    const entry = routes[key]
+    const reply = Array.isArray(entry) ? (entry.length > 1 ? entry.shift() : entry[0]) : entry
+    if (!reply) throw new Error(`Unexpected request: ${key}`)
+    if (reply instanceof Response) return reply
+    if (typeof reply === 'function') return reply()
+    return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+const at = '2026-11-29T15:00:00Z'
+const userMessage = (id: number, content: string) => ({ id, conversation_id: 7, role: 'user', content, created_at: at })
+const agentMessage = (id: number, content: string) => ({ id, conversation_id: 7, role: 'assistant', content, created_at: at })
+const ok = (body: unknown) => ({ status: 200, body })
+
+const renderChat = (path: string) => renderAt(path, '/chat/:threadId?', <ChatPage />)
+
+const stored = () => JSON.parse(localStorage.getItem('phoson.conversations.1') ?? '[]') as { id: number; title: string }[]
+
+function rememberConversation(title = 'Plan my week') {
+  localStorage.setItem('phoson.conversations.1', JSON.stringify([{ id: 7, title, createdAt: at, updatedAt: at }]))
+}
+
+function typeAndSend(text: string) {
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+}
+
+describe('LiveChat', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('starts a conversation and streams the agent reply into it', async () => {
+    const fetchMock = mockServer({
+      'POST /api/conversations': { status: 201, body: { id: 7, title: 'Plan my week', created_at: at } },
+      'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Plan my week') },
+      'GET /api/conversations/7/messages': [ok([userMessage(11, 'Plan my week')]), ok([userMessage(11, 'Plan my week'), agentMessage(12, 'Here is **your** plan.')])],
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/tasks/5/events': () =>
+        sseResponse(
+          sse(1, 'attempt.started', { attempt: 1 }),
+          sse(2, 'assistant.delta', { attempt: 1, content: 'Here is ' }),
+          sse(3, 'assistant.delta', { attempt: 1, content: '**your** plan.' }),
+          sse(4, 'assistant.completed', { attempt: 1, content: 'Here is **your** plan.' }),
+        ),
+    })
+    renderChat('/chat')
+    typeAndSend('Plan my week')
+
+    expect(await screen.findByRole('heading', { name: 'Plan my week' })).toBeInTheDocument()
+    expect(await screen.findByText('your')).toBeInTheDocument()
+    expect(screen.getByText('your').tagName).toBe('STRONG')
+    expect(stored()).toEqual([expect.objectContaining({ id: 7, title: 'Plan my week' })])
+    const create = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/conversations')
+    expect(JSON.parse(create![1]!.body as string)).toEqual({ title: 'Plan my week' })
+    // The reply is final: the composer is free again.
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Thanks' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it('shows partial text while streaming and blocks sending until the reply finishes', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    mockServer({
+      'GET /api/conversations/7/messages': [ok([agentMessage(10, 'Hi!')]), ok([agentMessage(10, 'Hi!'), userMessage(11, 'Tell me a joke'), agentMessage(12, 'Why did the cat sit on the laptop?')])],
+      'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Tell me a joke') },
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/tasks/5/events': stream.response,
+    })
+    renderChat('/chat/7')
+    await screen.findByText('Hi!')
+    typeAndSend('Tell me a joke')
+    expect(await screen.findByText('Tell me a joke')).toBeInTheDocument()
+
+    await act(async () => stream.push(sse(1, 'attempt.started', { attempt: 1 })))
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Thinking/)
+    await act(async () => stream.push(sse(2, 'assistant.delta', { attempt: 1, content: 'Why did the cat' })))
+    expect(await screen.findByText(/Why did the cat/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Writing…')
+
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Another one' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    expect(screen.getByText(/wait for the reply to finish/i)).toBeInTheDocument()
+
+    await act(async () => {
+      stream.push(sse(3, 'assistant.completed', { attempt: 1, content: 'Why did the cat sit on the laptop?' }))
+      stream.close()
+    })
+    expect(await screen.findByText('Why did the cat sit on the laptop?')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled())
+  })
+
+  it('clears the partial text when an attempt fails and the task retries', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+      'GET /api/tasks/5/events': stream.response,
+    })
+    renderChat('/chat/7')
+    await act(async () => {
+      stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+      stream.push(sse(2, 'assistant.delta', { attempt: 1, content: 'Half an ans' }))
+    })
+    expect(await screen.findByText('Half an ans')).toBeInTheDocument()
+    await act(async () => stream.push(sse(3, 'attempt.failed', { attempt: 1 })))
+    expect(await screen.findByRole('status')).toHaveTextContent('Attempt 1 failed. Retrying…')
+    expect(screen.queryByText('Half an ans')).not.toBeInTheDocument()
+    await act(async () => stream.push(sse(4, 'attempt.started', { attempt: 2 })))
+    expect(await screen.findByRole('status')).toHaveTextContent(/Thinking \(attempt 2 of 3\)/)
+  })
+
+  it('resumes a reply in progress when the conversation is opened', async () => {
+    rememberConversation()
+    mockServer({
+      'GET /api/conversations/7/messages': [ok([userMessage(11, 'Hello')]), ok([userMessage(11, 'Hello'), agentMessage(12, 'Hello there')])],
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+      // Replayed from the first stored event.
+      'GET /api/tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 1 }), sse(2, 'assistant.delta', { attempt: 1, content: 'Hello there' }), sse(3, 'assistant.completed', { attempt: 1, content: 'Hello there' })),
+    })
+    renderChat('/chat/7')
+    // Wait for the final message, not the streamed partial text it replaces.
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+    expect(screen.getByText('Hello there')).toBeInTheDocument()
+  })
+
+  it('explains a reply that failed for good', async () => {
+    rememberConversation()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 2 }),
+      'GET /api/tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 3 }), sse(2, 'task.failed', { attempt: 3 })),
+    })
+    renderChat('/chat/7')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not answer after 3 attempts/i)
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Try again' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it('keeps the message in the box when another reply is still pending', async () => {
+    rememberConversation()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([agentMessage(10, 'Hi!')]),
+      'POST /api/conversations/7/messages': { status: 409, body: { detail: 'Conversation already has a pending response' } },
+    })
+    renderChat('/chat/7')
+    await screen.findByText('Hi!')
+    typeAndSend('Are you there?')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still answering your previous message/i)
+    expect(screen.queryByText('Are you there?', { selector: '.chat-bubble-user' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).toHaveValue('Are you there?')
+  })
+
+  it('says when no worker has picked the reply up', async () => {
+    rememberConversation()
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/tasks/5/events': openSseResponse().response,
+    })
+    renderChat('/chat/7')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the agent/), { timeout: 3000 })
+    await act(async () => vi.advanceTimersByTime(21_000))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/check that the agent worker is running/i), { timeout: 3000 })
+  })
+
+  it('forgets conversations the server does not know', async () => {
+    rememberConversation()
+    mockServer({ 'GET /api/conversations/7/messages': { status: 404, body: { detail: 'Conversation not found' } } })
+    renderChat('/chat/7')
+    expect(await screen.findByText('Conversation not found')).toBeInTheDocument()
+    expect(stored()).toEqual([])
+  })
+
+  it('asks for a model before chatting when the agent has none', async () => {
+    mockServer({ 'GET /api/users/me/agent/model': { status: 404, body: { detail: 'Agent model is not configured' } } })
+    renderChat('/chat')
+    expect(await screen.findByText(/your agent has no model yet/i)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hello' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    expect(screen.getByText('Choose a model for your agent first.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Choose a model' })).toBeInTheDocument()
+  })
+
+  describe('tool calls', () => {
+    const lsArgs = '{"command":["ls","-la"]}'
+    const lsResult = JSON.stringify({ stdout: Array.from({ length: 9 }, (_, i) => `file-${i}`).join('\n'), stderr: '', returncode: 0 })
+
+    it('streams composing, running and finished calls in order with the text', async () => {
+      rememberConversation()
+      const stream = openSseResponse()
+      mockServer({
+        'GET /api/conversations/7/messages': [ok([userMessage(11, 'List my files')]), ok([userMessage(11, 'List my files'), agentMessage(12, 'Here are your files.')])],
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': stream.response,
+      })
+      renderChat('/chat/7')
+      await act(async () => {
+        stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+        stream.push(sse(2, 'tool.composing', { index: 0, tool: '', attempt: 1 }))
+      })
+      expect(await screen.findByText('preparing a tool call')).toBeInTheDocument()
+
+      await act(async () => stream.push(sse(3, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: lsArgs, args_truncated: false, attempt: 1 })))
+      expect(await screen.findByText('running command')).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent(/^Working/)
+      expect(screen.getByText('· ls -la')).toBeInTheDocument()
+      expect(screen.getByLabelText('Running')).toBeInTheDocument()
+      expect(screen.queryByText('preparing a tool call')).not.toBeInTheDocument()
+
+      await act(async () => {
+        stream.push(sse(4, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c1', index: 0, success: true, duration_ms: 412, result: lsResult, attempt: 1 }))
+        stream.push(sse(5, 'assistant.delta', { attempt: 1, content: 'Here are your files.' }))
+      })
+      expect(await screen.findByText('· 412ms')).toBeInTheDocument()
+      expect(screen.getByLabelText('Done')).toBeInTheDocument()
+      // Text is arriving: no visible indicator, only the announcement.
+      expect(screen.getByRole('status')).toHaveClass('sr-only')
+
+      await act(async () => {
+        stream.push(sse(6, 'assistant.completed', { attempt: 1, content: 'Here are your files.' }))
+        stream.close()
+      })
+      // The call stays with the finished reply, and expands to its output.
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: /running command/ }))
+      expect(screen.getByText(/file-0/)).toBeInTheDocument()
+      expect(screen.queryByText(/file-8/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '… +3 more lines' }))
+      expect(screen.getByText(/file-8/)).toBeInTheDocument()
+      expect(screen.getByText('exit 0')).toBeInTheDocument()
+    })
+
+    it('heads finished calls with a summary while keeping each call and its failure visible', async () => {
+      rememberConversation()
+      mockServer({
+        'GET /api/conversations/7/messages': [ok([userMessage(11, 'Check the sandbox')]), ok([userMessage(11, 'Check the sandbox'), agentMessage(12, 'Checked.')])],
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': () =>
+          sseResponse(
+            sse(1, 'attempt.started', { attempt: 1 }),
+            sse(2, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["nproc"]}', attempt: 1 }),
+            sse(3, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c1', success: true, duration_ms: 300, result: '{"stdout":"10","stderr":"","returncode":0}', attempt: 1 }),
+            sse(4, 'tool.started', { tool: 'sandbox_exec', call_id: 'c2', index: 1, args: '{"command":["free","-h"]}', attempt: 1 }),
+            sse(5, 'tool.completed', { tool: 'sandbox_exec', call_id: 'c2', success: false, duration_ms: 900, error: 'Sandbox request failed: free not found', attempt: 1 }),
+            sse(6, 'assistant.delta', { attempt: 1, content: 'Checked.' }),
+            sse(7, 'assistant.completed', { attempt: 1, content: 'Checked.' }),
+          ),
+      })
+      renderChat('/chat/7')
+      const summary = await screen.findByRole('button', { name: /2 tools used/ })
+      expect(summary).toHaveTextContent('sandbox_exec ×2')
+      expect(summary).toHaveTextContent('✗ 1 error')
+      expect(summary).toHaveTextContent('1.2s')
+      // Each call's detail shows without a click; the summary folds them.
+      expect(summary).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Sandbox request failed: free not found')).toBeInTheDocument()
+      expect(screen.getByText('· free -h')).toBeInTheDocument()
+      fireEvent.click(summary)
+      expect(screen.queryByText('· free -h')).not.toBeInTheDocument()
+    })
+
+    it('clears tool activity when an attempt fails and a new one starts', async () => {
+      rememberConversation()
+      const stream = openSseResponse()
+      mockServer({
+        'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
+        'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+        'GET /api/tasks/5/events': stream.response,
+      })
+      renderChat('/chat/7')
+      await act(async () => {
+        stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+        stream.push(sse(2, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["ls"]}', attempt: 1 }))
+      })
+      expect(await screen.findByText('running command')).toBeInTheDocument()
+      await act(async () => stream.push(sse(3, 'attempt.failed', { attempt: 1 })))
+      await waitFor(() => expect(screen.queryByText('running command')).not.toBeInTheDocument())
+    })
+  })
+})

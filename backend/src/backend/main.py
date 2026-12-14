@@ -1,0 +1,42 @@
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+
+from backend.api.onboarding import router as onboarding_router
+from backend.api.auth import router as auth_router
+from backend.api.avatar import router as avatar_router
+from backend.api.conversations import router as conversations_router
+from backend.api.users import router as users_router
+from backend.api.preferences import router as preferences_router
+from backend.api.agent_model import router as agent_model_router
+from backend.api.provider_connections import router as provider_connections_router, catalog_router
+from backend.api.provider_discovery import router as provider_discovery_router
+from backend.api.chatgpt_device_authorization import router as chatgpt_device_authorization_router
+from backend.api.task_stream import router as task_stream_router
+
+app = FastAPI(root_path="/api")
+app.include_router(onboarding_router)
+app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(preferences_router)
+app.include_router(agent_model_router)
+app.include_router(provider_connections_router)
+app.include_router(catalog_router)
+app.include_router(provider_discovery_router)
+app.include_router(chatgpt_device_authorization_router)
+app.include_router(avatar_router)
+app.include_router(conversations_router)
+app.include_router(task_stream_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    # Validation errors can contain raw passwords and setup codes, even with SecretStr.
+    errors = [{k: v for k, v in error.items() if k not in {"input", "ctx"}} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}

@@ -1,0 +1,203 @@
+import { useMemo, useState } from 'react'
+import { AlertTriangle, Check, ChevronRight, Loader2, Settings2 } from 'lucide-react'
+
+import { shimmerTextStyle } from '@/components/thinking-indicator'
+import { cn } from '@/lib/utils'
+import { TextBlock } from './chat-ui'
+import { segmentParts, type ReplyPart, type ToolCall } from './reply-parts'
+import { errorHeadline, formatDurationMs, outputLines, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+
+const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
+
+/*
+ * Tool calls in the thread, ported from Phoson-Desktop's message.tsx: a quiet row per
+ * call that expands to its output, consecutive calls folded into one summary line once
+ * they are done, and a "preparing" row while the model is still writing a call.
+ */
+
+const PANEL = 'mt-1 max-h-72 overflow-auto rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-[0.72rem] text-muted-foreground'
+
+/** Command output like the CLI: first lines, then "+N more lines". */
+function OutputLines({ text, tone }: { text: string; tone?: 'error' }) {
+  const [all, setAll] = useState(false)
+  const output = useMemo(() => outputLines(text), [text])
+  if (output.all.length === 0) return null
+  return (
+    <>
+      <pre className={cn('whitespace-pre-wrap break-words', tone === 'error' && 'text-danger')}>{(all ? output.all : output.preview).join('\n')}</pre>
+      {output.hidden > 0 && (
+        <button type="button" onClick={() => setAll(value => !value)} className="mt-1 font-mono text-[0.7rem] text-muted-foreground hover:text-foreground">
+          {all ? 'Show less' : `… +${output.hidden} more ${output.hidden === 1 ? 'line' : 'lines'}`}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** What a finished call produced: parsed command output when possible, else the raw text. */
+function ToolOutput({ tool }: { tool: ToolCall }) {
+  const command = parseCommandResult(tool.result, tool.resultTruncated)
+  if (tool.error && !tool.result) {
+    return (
+      <div className={PANEL}>
+        <OutputLines text={tool.error} tone="error" />
+      </div>
+    )
+  }
+  if (command) {
+    const empty = !command.stdout.trim() && !command.stderr.trim()
+    return (
+      <div className={PANEL}>
+        {command.stdout.trim() && <OutputLines text={command.stdout} />}
+        {command.stderr.trim() && (
+          <div className={cn(command.stdout.trim() && 'mt-2 border-t border-[var(--dashboard-border)] pt-2')}>
+            <OutputLines text={command.stderr} tone="error" />
+          </div>
+        )}
+        {empty && <p className="italic">No output.</p>}
+        {(command.returncode !== undefined || command.timedOut || command.truncated) && (
+          <p className="mt-2 text-[0.68rem]">
+            {[command.returncode !== undefined && `exit ${command.returncode}`, command.timedOut && 'timed out', command.truncated && 'output truncated'].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        {tool.error && <p className="mt-2 text-danger">{tool.error}</p>}
+      </div>
+    )
+  }
+  if (!tool.result) return null
+  return (
+    <div className={PANEL}>
+      <OutputLines text={tool.result} />
+      {tool.resultTruncated && <p className="mt-1 text-[0.68rem] italic">Output shortened by the server.</p>}
+      {tool.error && <p className="mt-2 text-danger">{tool.error}</p>}
+    </div>
+  )
+}
+
+/** One call: verb · detail · duration and a status icon; expands to its arguments and output. */
+export function ToolRow({ tool }: { tool: ToolCall }) {
+  const [open, setOpen] = useState(false)
+  const { verb, icon: ToolIcon } = toolPresentation(tool.tool, tool.label)
+  const detail = toolDetail(tool.tool, tool.args, tool.argsTruncated)
+  const running = tool.status === 'running'
+  const failed = tool.status === 'failed'
+  const StatusIcon = running ? Loader2 : failed ? AlertTriangle : Check
+  // The row already shows a complete command; other arguments (or a clipped command) show when expanded.
+  const showArgs = Boolean(tool.args) && !(isCommandTool(tool.tool) && detail && !detail.endsWith('…') && !tool.argsTruncated)
+  const canOpen = !running && Boolean(tool.result || tool.error || showArgs)
+
+  return (
+    <div className="my-1">
+      <button
+        type="button"
+        onClick={() => canOpen && setOpen(value => !value)}
+        aria-expanded={canOpen ? open : undefined}
+        title={tool.tool}
+        className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs', canOpen ? 'dashboard-hover' : 'cursor-default')}
+      >
+        <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90', !canOpen && 'opacity-0')} />
+        <ToolIcon className="size-3 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 shrink-0 truncate" style={running ? shimmerTextStyle : undefined}>
+          {verb}
+        </span>
+        {detail && (
+          <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground" title={detail}>
+            · {detail}
+          </span>
+        )}
+        {!running && tool.durationMs ? <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(tool.durationMs)}</span> : null}
+        <StatusIcon
+          aria-label={running ? 'Running' : failed ? 'Failed' : 'Done'}
+          className={cn('ml-auto size-3 shrink-0', running && 'animate-spin text-violet', tool.status === 'completed' && 'text-success', failed && 'text-danger')}
+        />
+      </button>
+      {/* A failure reads without expanding: its first line under the row, like the CLI. */}
+      {failed && tool.error && !open && (
+        <p className="truncate pr-2 pl-[2.6rem] font-mono text-[0.7rem] text-danger" title={tool.error}>
+          {errorHeadline(tool.error)}
+        </p>
+      )}
+      {open && (
+        <div className="pl-[1.6rem]">
+          {showArgs && (
+            <pre className={cn(PANEL, 'whitespace-pre-wrap break-all')}>
+              {tool.args}
+              {tool.argsTruncated && '…'}
+            </pre>
+          )}
+          <ToolOutput tool={tool} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The model is still writing a tool call: shown until the call starts. */
+export function ComposingRow({ tool }: { tool: ToolCall }) {
+  const { verb, icon: Icon } = toolPresentation(tool.tool)
+  return (
+    <div className="my-1 flex items-center gap-2 px-2 py-1 text-xs" aria-live="polite" aria-busy title={tool.tool || undefined}>
+      <Loader2 className="size-3 shrink-0 animate-spin text-violet" />
+      <Icon className="size-3 shrink-0 text-muted-foreground" />
+      <span style={shimmerTextStyle}>{verb}</span>
+      <span className="phoson-dots flex text-violet" aria-hidden>
+        <span>.</span>
+        <span>.</span>
+        <span>.</span>
+      </span>
+    </div>
+  )
+}
+
+/**
+ * A run of consecutive calls. While any runs (or with a single call) each row shows;
+ * once closed (text follows, or the reply ended) a summary header tops the rows.
+ * Unlike Phoson-Desktop the rows stay visible by default so each call's detail
+ * reads without a click; the header folds them.
+ */
+export function ToolGroup({ tools, closed }: { tools: ToolCall[]; closed: boolean }) {
+  const [open, setOpen] = useState(true)
+  const summary = useMemo(() => toolGroupSummary(tools), [tools])
+  const settled = tools.every(tool => tool.status === 'completed' || tool.status === 'failed')
+  const rows = tools.map((tool, i) => (tool.status === 'composing' ? <ComposingRow key={`composing-${tool.index}-${i}`} tool={tool} /> : <ToolRow key={tool.callId || i} tool={tool} />))
+  if (!(closed && settled && tools.length > 1)) return <>{rows}</>
+  return (
+    <div className="my-1">
+      <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs dashboard-hover">
+        <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <Settings2 className="size-3 shrink-0 text-muted-foreground" />
+        <span className="shrink-0">
+          {summary.count} {summary.count === 1 ? 'tool' : 'tools'} used
+        </span>
+        <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
+        {summary.errors > 0 && (
+          <span className="shrink-0 font-mono text-[0.7rem] text-danger">
+            · ✗ {summary.errors} {summary.errors === 1 ? 'error' : 'errors'}
+          </span>
+        )}
+        {summary.totalMs > 0 && <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(summary.totalMs)}</span>}
+        {summary.errors > 0 ? <AlertTriangle className="ml-auto size-3 shrink-0 text-danger" /> : <Check className="ml-auto size-3 shrink-0 text-success" />}
+      </button>
+      {open && <div className="ml-3 border-l border-[var(--dashboard-border)] pl-1">{rows}</div>}
+    </div>
+  )
+}
+
+/** A reply's parts in order: tool runs and text blocks, like Desktop's agent turn. */
+export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; streaming?: boolean }) {
+  const segments = segmentParts(parts)
+  const last = parts.length - 1
+  return (
+    <>
+      {segments.map((segment, i) =>
+        segment.kind === 'tools' ? (
+          // Closed once text follows or the reply finished.
+          <ToolGroup key={`tools-${segment.index}`} tools={segment.tools} closed={i < segments.length - 1 || !streaming} />
+        ) : (
+          // Only the block still arriving renders in streaming mode.
+          <TextBlock key={`text-${segment.index}`} text={segment.text} streaming={streaming && segment.index === last} />
+        ),
+      )}
+    </>
+  )
+}

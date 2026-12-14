@@ -1,0 +1,105 @@
+name: phoson-assistant-dev
+
+services:
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "127.0.0.1:${PORT:-8080}:80"
+    volumes:
+      - ./docker/nginx.dev.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - server
+      - web
+
+  server:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
+      PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
+    volumes:
+      - ./backend/src:/app/src
+      - avatar_dev_data:/app/data/avatars
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    profiles: ["agent"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    command: ["python", "-m", "backend.worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
+      PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-false}
+      SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
+      SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
+    volumes:
+      - ./backend/src:/app/src
+    networks:
+      - default
+      - sandbox_internal
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+  sandbox:
+    profiles: ["sandbox-experimental"]
+    build: ./sandbox
+    environment:
+      SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
+    expose:
+      - "8765"
+    volumes:
+      - sandbox_home:/home/sandbox
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    networks:
+      - sandbox_internal
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-phoson}
+      POSTGRES_USER: ${POSTGRES_USER:-phoson}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_dev_data:
+  avatar_dev_data:
+  sandbox_home:
+
+networks:
+  sandbox_internal:
+    internal: true

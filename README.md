@@ -1,23 +1,25 @@
 # Phoson Assistant
 
-Esqueleto inicial self-hosted con Docker Compose. Incluye un servidor FastAPI mínimo, un proceso worker inactivo, PostgreSQL con volumen persistente y una web estática servida en contenedor separado. Nginx actúa como proxy de entrada y publica un solo puerto (`8080` por defecto): `/` sirve la web y `/api/` reenvía al backend.
+Self-hosted Phoson Assistant with a FastAPI backend, PostgreSQL, worker, and static web frontend. Nginx serves the web app and API through one local development port (`8080` by default).
 
-## Requisitos
+## Technical proposal
 
-- Docker Engine y Docker Compose v2 (plugin `docker compose`).
+See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for scope, verified baseline, security boundaries, and delivery stages.
 
-## Arranque
+## Requirements
+
+- Docker Engine and Docker Compose v2 (`docker compose` plugin).
+
+## Start
 
 ```sh
 docker compose up --build
 ```
 
-Abrir <http://localhost:8080/>. Comprobar la API en <http://localhost:8080/api/health> (debe responder `{"status":"ok"}`).
+Open <http://localhost:8080/>. The API health check is at <http://localhost:8080/api/health>.
 
-Se puede cambiar el puerto publicado con `PORT`, y configurar `POSTGRES_DB`, `POSTGRES_USER` y `POSTGRES_PASSWORD` mediante el entorno o un archivo `.env`. Los valores por defecto son únicamente para desarrollo local. **No expongas esta versión a internet ni la uses en producción:** todavía no tiene HTTPS, autenticación ni onboarding seguro. El objetivo de producción es un único puerto 443 con TLS y renovación mediante TLS-ALPN-01, aún sin implementar ni validar. Los datos de PostgreSQL se almacenan en el volumen Compose `postgres_data`.
+Configure `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` through the environment or `.env`. For custom vLLM provider connections, set `PHOSON_VLLM_ALLOWLIST` to a comma-separated list of exact, trusted base URLs, for example `http://vllm:8000/v1`. The server and worker receive this setting. As with Ollama, custom endpoints are rejected unless they exactly match a configured safe allowlist entry; private/loopback endpoints are supported, public and link-local IP targets are rejected. vLLM API keys are optional.
 
-## Alcance actual
+This Compose configuration is a local development scaffold, not production-ready. Do not expose it to the internet. Production deployments must publish only a single HTTPS port (443) with TLS. PostgreSQL data is stored in the `postgres_data` volume.
 
-Esto es infraestructura de arranque, no una implementación de agentes: el worker solo permanece vivo y no consume trabajos; no hay esquema ni conexión de aplicación a PostgreSQL, migraciones, cola, autenticación ni lógica de producto. La web es una página estática sin framework. El prefijo `/api/` del proxy se elimina al reenviar, por lo que `/api/health` llega al servidor como `/health`.
-
-Para detener: `docker compose down`. Para borrar también los datos locales: `docker compose down -v`.
+Stop with `docker compose down`; remove local data with `docker compose down -v`.

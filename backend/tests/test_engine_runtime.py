@@ -1,0 +1,103 @@
+import inspect
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from backend.agents.system_prompt import SYSTEM_PROMPT
+from backend.integrations.engine import EngineConfig, EngineRuntime
+from backend.integrations.engine.sandbox_tool import SANDBOX_PROMPT
+
+
+class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_installed_api_and_config(self):
+        from phoson_agent import AgentEngine
+        from phoson_llm import build_chat
+        self.assertEqual(tuple(inspect.signature(build_chat).parameters)[:3], ("provider", "api_key", "base_url"))
+        self.assertIn("tools", inspect.signature(AgentEngine).parameters)
+        with self.assertRaises(ValueError):
+            EngineConfig.from_env({})
+
+    async def test_stream_maps_token_events_and_falls_back_to_final(self):
+        from phoson_agent import AgentDoneEvent, AgentTokenEvent
+        async def events(items):
+            for item in items:
+                yield item
+        done = AgentDoneEvent(result=SimpleNamespace(final_content="answer"))
+        engine = SimpleNamespace(stream=Mock(return_value=events([AgentTokenEvent(content="hi"), done])))
+        runtime = EngineRuntime(engine, None, "m")
+        self.assertEqual([part async for part in runtime.stream([{"role": "user", "content": "x"}])], ["hi"])
+        self.assertEqual(engine.stream.call_args.args[1].system, SYSTEM_PROMPT)
+        engine.stream.return_value = events([done])
+        self.assertEqual([part async for part in runtime.stream([])], ["answer"])
+
+    async def test_stream_events_exposes_tool_lifecycle_with_details(self):
+        from phoson_agent import AgentDoneEvent, AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent
+        async def events():
+            yield AgentToolComposingEvent(index=0, tool_name="", args_chunk="{")
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk='"com')
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk='mand"')
+            yield AgentToolStartEvent(index=0, tool_name="sandbox_exec", tool_call_id="c1", args={"command": ["ls"]})
+            yield AgentToolDoneEvent(index=0, tool_name="sandbox_exec", tool_call_id="c1", result="ok", duration_ms=12)
+            yield AgentToolComposingEvent(index=0, tool_name="sandbox_exec", args_chunk="{")
+            yield AgentDoneEvent(result=SimpleNamespace(final_content="done"))
+        engine = SimpleNamespace(stream=Mock(return_value=events()))
+        runtime = EngineRuntime(engine, None, "m")
+        result = [event async for event in runtime.stream_events([])]
+        self.assertEqual(result, [
+            {"type": "tool.composing", "index": 0, "tool": ""},
+            {"type": "tool.composing", "index": 0, "tool": "sandbox_exec"},
+            {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "label": None,
+             "args": {"command": ["ls"]}},
+            {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "label": None,
+             "success": True, "duration_ms": 12, "result": "ok", "error": None},
+            # Indexes restart each model turn, so a new composition is forwarded again.
+            {"type": "tool.composing", "index": 0, "tool": "sandbox_exec"},
+            "done",
+        ])
+
+    async def test_opt_in_tool_is_wired_and_prompted_and_closed(self):
+        chat, engine = object(), object()
+        tool = SimpleNamespace(name="sandbox_exec", handler=SimpleNamespace(close=Mock()))
+        with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
+            "backend.integrations.engine.create_sandbox_tool", return_value=tool
+        ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
+            runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
+            factory.assert_called_once_with(chat=chat, tools=[tool])
+            self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=bool(runtime._tools)))
+            await runtime.aclose()
+            tool.handler.close.assert_called_once_with()
+
+    async def test_ollama_config_does_not_pass_api_key(self):
+        chat = object()
+        with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
+            "backend.integrations.engine.AgentEngine", return_value=object()
+        ):
+            EngineRuntime.from_config(EngineConfig("llama3", "", "ollama", "http://ollama:11434"))
+        build.assert_called_once_with("ollama", None, "http://ollama:11434")
+
+    async def test_chatgpt_config_passes_account_id_to_client_constructor(self):
+        chat = object()
+        with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
+            "backend.integrations.engine.AgentEngine", return_value=object()
+        ):
+            EngineRuntime.from_config(EngineConfig("gpt-test", "oauth-access", "chatgpt", "https://chatgpt.com/backend-api/codex", "acct-42"))
+        build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42")
+
+    async def test_run_and_close(self):
+        chat = SimpleNamespace(aclose=AsyncMock())
+        engine = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(final_content="answer")))
+        with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
+            "backend.integrations.engine.AgentEngine", return_value=engine
+        ) as factory:
+            runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
+            result = await runtime.run([{"role": "user", "content": "hello"}])
+            self.assertEqual(result, "answer")
+            await runtime.aclose()
+            await runtime.aclose()
+            build.assert_called_once_with("openai", "k", "url")
+            factory.assert_called_once_with(chat=chat, tools=[])
+            self.assertEqual(engine.run.await_args.args[0][0].content, "hello")
+            self.assertEqual(engine.run.await_args.args[1].system, SYSTEM_PROMPT)
+            chat.aclose.assert_awaited_once()
+            with self.assertRaises(RuntimeError):
+                await runtime.run([])

@@ -1,0 +1,350 @@
+/*
+ * Design tokens ported from Phoson-Desktop (src/styles/globals.css).
+ * Keep values in sync with Desktop; Desktop-only rules (macOS title bar,
+ * file panel, chat bubbles) are intentionally omitted.
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* ── Light mode (default) ─────────────────────────────────────────── */
+:root {
+  --background: #ffffff;
+  --foreground: #0d0d0d;
+
+  --card: #f5f5f5;
+  --card-foreground: #0d0d0d;
+
+  --popover: #ffffff;
+  --popover-foreground: #0d0d0d;
+
+  --primary: #5b2eff;
+  --primary-foreground: #ffffff;
+
+  --secondary: #f0f0f0;
+  --secondary-foreground: #1a1a1a;
+
+  --muted: #f0f0f0;
+  --muted-foreground: #737373;
+
+  --accent: #5b2eff;
+  --accent-foreground: #ffffff;
+
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: #ffffff;
+
+  /* Semantic states: one place for warning/success/error colors.
+     Contrast verified against `--background` and `--phoson-surface` in light mode. */
+  --warning: #b45309;
+  --warning-foreground: #ffffff;
+  --success: #047857;
+  --success-foreground: #ffffff;
+  --danger: #b91c1c;
+  --danger-foreground: #ffffff;
+
+  --border: #e5e5e5;
+  --input: #ebebeb;
+  --ring: #5b2eff;
+  --radius: 0.75rem;
+
+  /* Brand tokens */
+  --violet: #5b2eff;
+  --violet-deep: #2b0a57;
+  --violet-soft: #6d3ff7;
+  --surface: #f5f5f5;
+  --surface-raised: #ebebeb;
+  --glow: rgba(91, 46, 255, 0.12);
+  --grid-line: rgba(0, 0, 0, 0.045);
+  --dashboard-shell: linear-gradient(180deg, #fafafa 0%, #f5f5f5 100%);
+  --dashboard-radial-primary: rgba(91, 46, 255, 0.06);
+  --dashboard-radial-secondary: rgba(91, 46, 255, 0.03);
+  --dashboard-panel: rgba(255, 255, 255, 0.80);
+  --dashboard-panel-strong: rgba(255, 255, 255, 0.95);
+  --dashboard-panel-soft: rgba(0, 0, 0, 0.03);
+  --dashboard-hover: rgba(0, 0, 0, 0.05);
+  --dashboard-active: rgba(91, 46, 255, 0.08);
+  --dashboard-border: rgba(0, 0, 0, 0.09);
+  --dashboard-shadow: 0 8px 32px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --dashboard-shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.05);
+  --dashboard-accent-border: rgba(91, 46, 255, 0.15);
+  --dashboard-accent-glow: 0 0 24px rgba(91, 46, 255, 0.06), 0 8px 32px rgba(91, 46, 255, 0.08);
+}
+
+/* ── Dark mode ────────────────────────────────────────────────────── */
+.dark {
+  --background: #0a0a0a;
+  --foreground: #f2f2f2;
+
+  --card: #141414;
+  --card-foreground: #f2f2f2;
+
+  --popover: #141414;
+  --popover-foreground: #f2f2f2;
+
+  --primary: #5b2eff;
+  --primary-foreground: #ffffff;
+
+  --secondary: #1f1f1f;
+  --secondary-foreground: #a3a3a3;
+
+  --muted: #1a1a1a;
+  --muted-foreground: #737373;
+
+  --accent: #5b2eff;
+  --accent-foreground: #ffffff;
+
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: #ffffff;
+
+  /* Semantic states (dark): 400 shades keep real contrast. */
+  --warning: #fbbf24;
+  --warning-foreground: #1a1a1a;
+  --success: #34d399;
+  --success-foreground: #1a1a1a;
+  --danger: #f87171;
+  --danger-foreground: #1a1a1a;
+
+  --border: #262626;
+  --input: #262626;
+  --ring: #5b2eff;
+
+  /* Brand tokens */
+  --violet: #5b2eff;
+  --violet-deep: #2b0a57;
+  --violet-soft: #a78bfa;
+  --surface: #141414;
+  --surface-raised: #1f1f1f;
+  --glow: rgba(91, 46, 255, 0.20);
+  --grid-line: rgba(255, 255, 255, 0.04);
+  --dashboard-shell: linear-gradient(180deg, #0a0a0a 0%, #0a0a0a 100%);
+  --dashboard-radial-primary: rgba(91, 46, 255, 0.08);
+  --dashboard-radial-secondary: rgba(91, 46, 255, 0.04);
+  --dashboard-panel: rgba(20, 20, 20, 0.80);
+  --dashboard-panel-strong: rgba(20, 20, 20, 0.95);
+  --dashboard-panel-soft: rgba(255, 255, 255, 0.04);
+  --dashboard-hover: rgba(255, 255, 255, 0.06);
+  --dashboard-active: rgba(91, 46, 255, 0.10);
+  --dashboard-border: rgba(255, 255, 255, 0.09);
+  --dashboard-shadow: 0 8px 32px rgba(0, 0, 0, 0.40), 0 2px 8px rgba(0, 0, 0, 0.25);
+  --dashboard-shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.50), 0 4px 16px rgba(0, 0, 0, 0.30);
+  --dashboard-accent-border: rgba(91, 46, 255, 0.20);
+  --dashboard-accent-glow: 0 0 32px rgba(91, 46, 255, 0.10), 0 8px 40px rgba(91, 46, 255, 0.12);
+}
+
+/* ── Theme inline map ─────────────────────────────────────────────── */
+@theme inline {
+  --font-sans: var(--font-dm-sans), 'DM Sans', sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --animate-orbit: orbit calc(var(--duration)*1s) linear infinite;
+  @keyframes orbit {
+  0% {
+    transform: rotate(calc(var(--angle) * 1deg)) translateY(calc(var(--radius) * 1px)) rotate(calc(var(--angle) * -1deg));
+    }
+  100% {
+    transform: rotate(calc(var(--angle) * 1deg + 360deg)) translateY(calc(var(--radius) * 1px)) rotate(calc((var(--angle) * -1deg) - 360deg));
+    }
+  }
+}
+
+/* ── Base ─────────────────────────────────────────────────────────── */
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans transition-colors duration-300;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    letter-spacing: -0.02em;
+  }
+}
+
+/* ── Utilities ────────────────────────────────────────────────────── */
+@layer utilities {
+  .text-violet { color: var(--violet); }
+  .text-violet-soft { color: var(--violet-soft); }
+  .bg-violet { background-color: var(--violet); }
+  .bg-surface { background-color: var(--surface); }
+  .bg-surface-raised { background-color: var(--surface-raised); }
+  .border-violet { border-color: var(--violet); }
+
+  .glow-violet {
+    box-shadow: 0 0 40px var(--glow), 0 0 80px rgba(91, 46, 255, 0.08);
+  }
+
+  .grid-bg {
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 60px 60px;
+  }
+
+  .hex-clip {
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+  }
+
+  .dashboard-shell-overlay {
+    background:
+      radial-gradient(circle at 18% 12%, var(--dashboard-radial-primary), transparent 28%),
+      radial-gradient(circle at 84% 20%, var(--dashboard-radial-secondary), transparent 24%),
+      var(--dashboard-shell);
+  }
+
+  .dashboard-panel {
+    background: var(--dashboard-panel);
+    border-color: var(--dashboard-border);
+    box-shadow: var(--dashboard-shadow);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+  }
+
+  .dashboard-panel-strong {
+    background: var(--dashboard-panel-strong);
+    border-color: var(--dashboard-border);
+    box-shadow: var(--dashboard-shadow);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+  }
+
+  .dashboard-panel-soft {
+    background: var(--dashboard-panel-soft);
+  }
+
+  .dashboard-border-soft {
+    border-color: var(--dashboard-border);
+  }
+
+  .dashboard-hover:hover {
+    background: var(--dashboard-hover);
+  }
+
+  .dashboard-active {
+    background: var(--dashboard-active);
+  }
+
+  .dashboard-accent-border {
+    border-color: var(--dashboard-accent-border);
+  }
+
+  .dashboard-glow {
+    box-shadow: var(--dashboard-accent-glow);
+  }
+
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--background); }
+::-webkit-scrollbar-thumb { background: var(--violet-deep); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--violet); }
+
+/* Animations */
+@keyframes marquee {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.animate-marquee { animation: marquee 35s linear infinite; }
+
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.5; }
+  50%       { opacity: 1; }
+}
+.animate-pulse-glow { animation: pulseGlow 3s ease-in-out infinite; }
+
+@keyframes rotateSlow {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.animate-rotate-slow { animation: rotateSlow 20s linear infinite; }
+
+/* Phoson mark — loading spinner */
+@keyframes logo-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes logo-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50%      { opacity: 1;    transform: scale(1.08); }
+}
+@keyframes logo-spark {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 1; }
+}
+@keyframes logo-star-breathe {
+  0%, 100% { opacity: 0.75; transform: scale(0.92); }
+  50%      { opacity: 1;    transform: scale(1.08); }
+}
+
+.phoson-logo-mark {
+  overflow: visible;
+}
+.phoson-logo-mark .logo-ring,
+.phoson-logo-mark .logo-hex,
+.phoson-logo-mark .logo-glow,
+.phoson-logo-mark .logo-sparks,
+.phoson-logo-mark .logo-star {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.phoson-logo-mark .logo-ring {
+  animation: logo-spin 8s linear infinite;
+  stroke: #5b2eff;
+  stroke-dasharray: 90 287;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+.phoson-logo-mark .logo-hex {
+  animation: logo-spin 12s linear infinite reverse;
+}
+.phoson-logo-mark .logo-glow {
+  animation: logo-pulse 2.4s ease-in-out infinite;
+}
+.phoson-logo-mark .logo-sparks {
+  animation: logo-spark 1.6s ease-in-out infinite;
+}
+.phoson-logo-mark .logo-star {
+  animation: logo-star-breathe 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phoson-logo-mark .logo-ring,
+  .phoson-logo-mark .logo-hex,
+  .phoson-logo-mark .logo-glow,
+  .phoson-logo-mark .logo-sparks,
+  .phoson-logo-mark .logo-star {
+    animation: none;
+  }
+}
+
