@@ -188,10 +188,19 @@ export function ServerSection() {
           <span>
             Secret configured: <span className="text-foreground">{status?.secret_configured ? 'yes' : 'no'}</span>
           </span>
+          <span>
+            Sandbox root kill-switch: <span className="text-foreground">{status?.sandbox_allow_root == null ? 'Unknown' : status.sandbox_allow_root ? 'On' : 'Off'}</span>
+          </span>
           <Button variant="ghost" size="sm" onClick={() => void refreshStatus()}>
             Refresh status
           </Button>
         </div>
+        {status && typeof status.sandbox_allow_root === 'boolean' && status.sandbox_allow_root !== loaded.sandbox_allow_root && (
+          <p className="flex items-center gap-1.5 text-[0.68rem] text-warning" role="status">
+            <AlertTriangle className="size-3.5" />
+            This setting and the sandbox service kill-switch disagree — root commands will be rejected by the sandbox until SANDBOX_ALLOW_ROOT on the sandbox service matches this toggle.
+          </p>
+        )}
       </div>
 
       {error && (

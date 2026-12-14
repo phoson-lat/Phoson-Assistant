@@ -480,6 +480,8 @@ export type AppSettingsPatch = {
 export type SandboxStatus = {
   enabled: boolean
   allow_root: boolean
+  /** The sandbox service's own kill-switch (SANDBOX_ALLOW_ROOT there); null when unknown. */
+  sandbox_allow_root: boolean | null
   url_configured: boolean
   secret_configured: boolean
   reachable: boolean | null
