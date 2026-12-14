@@ -3,12 +3,30 @@ from sqlalchemy import delete, select
 
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
+from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.task import Task
 from backend.schemas.auth import CurrentUser
-from backend.schemas.conversation import ConversationCreate, ConversationResult, MessageCreate, MessageResult
+from backend.schemas.conversation import AttachmentView, ConversationCreate, ConversationResult, MessageCreate, MessageResult
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def _message_result(session, message) -> dict:
+    attachments = session.scalars(
+        select(MessageAttachment).where(MessageAttachment.message_id == message.id).order_by(MessageAttachment.id)
+    ).all()
+    return {
+        "id": message.id,
+        "conversation_id": message.conversation_id,
+        "role": message.role,
+        "content": message.content,
+        "created_at": message.created_at,
+        "attachments": [
+            AttachmentView(id=row.id, filename=row.filename, mime_type=row.mime_type, size_bytes=row.size_bytes).model_dump()
+            for row in attachments
+        ],
+    }
 
 
 @router.post("", status_code=201, response_model=ConversationResult)
@@ -53,11 +71,23 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
         message = Message(conversation_id=conversation.id, role="user", content=payload.content)
         session.add(message)
         session.flush()
+        if payload.attachment_ids:
+            unique_ids = list(dict.fromkeys(payload.attachment_ids))
+            rows = session.scalars(select(MessageAttachment).where(
+                MessageAttachment.id.in_(unique_ids),
+                MessageAttachment.conversation_id == conversation.id,
+                MessageAttachment.user_id == user.id,
+                MessageAttachment.message_id.is_(None),
+            ).with_for_update()).all()
+            if len(rows) != len(unique_ids):
+                raise HTTPException(status_code=422, detail="Attachments not found for this conversation")
+            for row in rows:
+                row.message_id = message.id
         session.add(Task(conversation_id=conversation.id, message_id=message.id,
                          status="queued", attempts=0, payload={}))
         session.flush()
         session.refresh(message)
-        return message
+        return _message_result(session, message)
 
 
 @router.get("/{conversation_id}/messages/{message_id}/task")
@@ -79,5 +109,6 @@ def list_messages(conversation_id: int, user: CurrentUser = Depends(current_user
         ))
         if owned is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        return list(session.scalars(select(Message).where(Message.conversation_id == conversation_id)
-                                    .order_by(Message.created_at, Message.id)))
+        messages = session.scalars(select(Message).where(Message.conversation_id == conversation_id)
+                                   .order_by(Message.created_at, Message.id)).all()
+        return [_message_result(session, message) for message in messages]

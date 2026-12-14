@@ -12,20 +12,26 @@ Deliberate deviations from phoson-cli, documented for the model/user:
 - ``bash`` has no background mode and a 120s cap (the sandbox limit);
   phoson-cli's interactive confirmation service has no headless equivalent
   here, so ToolPolicy (``deny``) plus sandbox containment gate execution.
-- ``view_image``, memory tools, ``agent``/``agents`` subagents and ``skill``
-  are not included yet: they need multimodal result plumbing, sandbox-backed
-  memory storage, and the delegated-task domain respectively.
+- ``view_image`` downloads the sandbox file and returns it as a multimodal
+  result; memory tools, ``agent``/``agents`` subagents and ``skill`` are not
+  included yet: they need sandbox-backed memory storage and the
+  delegated-task domain respectively.
+- Root execution (``as_root``) additionally requires per-command user
+  approval through the interaction broker when one is wired.
 - Tool policies: ``deny`` removes the corresponding tools. ``ask`` is not
   yet enforceable (no approval channel in the execution path) and currently
   behaves like ``allow`` for sandbox-contained tools.
 """
 from __future__ import annotations
 
+import base64
 import json
 from typing import Mapping
 
 import httpx
 from phoson_agent import AgentTool
+from phoson_agent.models import ImageToolResult
+from phoson_llm.schemas import ImageBlock
 
 _MAX_TIMEOUT = 120.0
 _FILE_SCRIPT = r"""
@@ -159,11 +165,12 @@ def _validate_bool(args, name):
 class _SandboxTools:
     """Handlers for the sandbox-routed CLI tools sharing one HTTP client."""
 
-    def __init__(self, base_url, secret, allow_root, client):
+    def __init__(self, base_url, secret, allow_root, client, broker=None):
         self.base_url = base_url.rstrip("/")
         self.secret = secret
         self.allow_root = allow_root
         self.http = client
+        self.broker = broker
 
     def execute(self, argv, *, cwd=".", timeout=30.0, as_root=False):
         if as_root and not self.allow_root:
@@ -183,6 +190,36 @@ class _SandboxTools:
         if not isinstance(result, dict):
             raise RuntimeError("Sandbox returned an invalid response")
         return result
+
+    def _gate_root(self, summary: str, detail: str = "") -> None:
+        """Ask the user (via the broker) before any root execution."""
+        if self.broker is None:
+            raise RuntimeError("Root execution requires user approval, which is unavailable in this execution")
+        if not self.broker.request_sudo_approval(summary=summary, detail=detail):
+            raise RuntimeError("Root execution was rejected by the user")
+
+    def write_binary(self, path: str, data: bytes) -> dict:
+        try:
+            response = self.http.post(
+                self.base_url + "/v1/files/write-binary",
+                json={"path": path, "content_base64": base64.b64encode(data).decode("ascii")},
+                headers={"Authorization": f"Bearer {self.secret}"},
+            )
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RuntimeError(f"Sandbox file write failed: {exc}") from exc
+
+    def download(self, path: str) -> tuple[bytes, str]:
+        try:
+            response = self.http.get(
+                self.base_url + "/v1/files/download", params={"path": path},
+                headers={"Authorization": f"Bearer {self.secret}"},
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Sandbox download failed: {exc}") from exc
+        return response.content, response.headers.get("content-type", "application/octet-stream")
 
     def file_op(self, op, payload):
         result = self.execute(["python3", "-c", _FILE_SCRIPT, op, json.dumps(payload)], timeout=60.0)
@@ -204,7 +241,10 @@ class _SandboxTools:
         if _validate_bool(args, "background"):
             return "Background execution is not supported in the Assistant sandbox. Re-run in the foreground with a timeout of at most 120 seconds."
         timeout = _validate_timeout(args.get("timeout"), 30.0)
-        result = self.execute(["/bin/bash", "-c", command], timeout=timeout, as_root=_validate_bool(args, "as_root"))
+        as_root = _validate_bool(args, "as_root")
+        if as_root and self.allow_root:
+            self._gate_root(summary=command, detail="bash requested root execution in the sandbox")
+        result = self.execute(["/bin/bash", "-c", command], timeout=timeout, as_root=as_root)
         output = f"{result.get('stdout') or ''}{result.get('stderr') or ''}"
         if result.get("timed_out"):
             output += f"\n[timed out after {timeout:g}s]"
@@ -283,6 +323,74 @@ class _SandboxTools:
         return "\n".join(lines) if lines else "No files matched."
 
 
+    def view_image(self, args, context=None):
+        path = args.get("path")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path is required")
+        suffix = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        mime_types = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+        if suffix not in mime_types:
+            raise ValueError("view_image only supports png, jpg, gif and webp images")
+        data, _ = self.download(path)
+        if len(data) > 12 * 1024 * 1024:
+            raise RuntimeError("Image exceeds the 12 MB limit")
+        mime = mime_types[suffix]
+        return ImageToolResult(
+            text=f"Image {path} ({mime}, {len(data)} bytes). Image content follows.",
+            image=ImageBlock(source=f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", media_type=mime),
+        )
+
+
+def _normalize_questions(raw) -> list[dict]:
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 4:
+        raise ValueError("questions must be an array of 1 to 4 questions")
+    normalized = []
+    seen_ids = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError("each question must be an object")
+        question_id = entry.get("id")
+        question_text = entry.get("question")
+        options = entry.get("options")
+        if not isinstance(question_id, str) or not question_id or question_id in seen_ids:
+            raise ValueError("each question needs a unique string id")
+        if not isinstance(question_text, str) or not question_text.strip():
+            raise ValueError(f"question {question_id} needs question text")
+        if not isinstance(options, list) or not 1 <= len(options) <= 6:
+            raise ValueError(f"question {question_id} needs 1 to 6 options")
+        seen_ids.add(question_id)
+        normalized_options = []
+        for option in options:
+            if not isinstance(option, dict) or not isinstance(option.get("id"), str) or not option.get("id") or not isinstance(option.get("label"), str) or not option.get("label"):
+                raise ValueError(f"question {question_id} has an invalid option")
+            normalized_options.append({
+                "id": option["id"], "label": option["label"],
+                "description": str(option.get("description") or "")[:300],
+            })
+        normalized.append({
+            "id": question_id,
+            "header": str(entry.get("header") or question_id)[:100],
+            "question": question_text.strip()[:2000],
+            "options": normalized_options,
+            "multi_select": entry.get("multi_select") is True,
+            "allow_other": entry.get("allow_other") is not False,
+        })
+    return normalized
+
+
+def _format_answers(questions, answer) -> str:
+    selections = answer.get("selections") or {}
+    other = answer.get("other") or {}
+    lines = []
+    for question in questions:
+        labels = {option["id"]: option["label"] for option in question["options"]}
+        chosen = [labels.get(option_id, option_id) for option_id in selections.get(question["id"]) or []]
+        free = (other.get(question["id"]) or "").strip()
+        values = chosen + ([f"Other: {free}"] if free else [])
+        lines.append(f"- {question['header']}: {'; '.join(values) if values else '(no answer)'}")
+    return "User answers:\n" + "\n".join(lines)
+
+
 def _tool(name, description, parameters, handler, client):
     # Bound methods cannot carry attributes; wrap so the runtime can close
     # the shared HTTP client through any tool handler (idempotent).
@@ -300,6 +408,7 @@ def build_cli_tools(
     sandbox_allow_root: bool = False,
     policies: Mapping[str, str] | None = None,
     client: httpx.Client | None = None,
+    broker=None,
 ) -> tuple[list[AgentTool], bool]:
     """Build CLI-compatible tools honored by the user's ToolPolicy settings.
 
@@ -311,7 +420,7 @@ def build_cli_tools(
     sandbox_active = bool(sandbox_url and sandbox_secret)
     http = client or (httpx.Client(timeout=httpx.Timeout(125.0, connect=5.0), follow_redirects=False, trust_env=False) if sandbox_active else None)
     if sandbox_active:
-        sandbox = _SandboxTools(sandbox_url, sandbox_secret, sandbox_allow_root, http)
+        sandbox = _SandboxTools(sandbox_url, sandbox_secret, sandbox_allow_root, http, broker=broker)
         if policies.get("shell") != "deny":
             tools.append(_tool(
                 "bash",
@@ -364,6 +473,8 @@ def build_cli_tools(
                           "pattern": {"type": "string"},
                           "path": {"type": "string"},
                       }, "required": ["pattern"], "additionalProperties": False}, sandbox.glob, http),
+                _tool("view_image", "View an image file in the sandbox (png, jpg, gif, webp) — you will actually see its contents. Use for screenshots, diagrams, photos the user attached, or images you generated." + where,
+                      {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}, sandbox.view_image, http),
             ])
     if policies.get("search") != "deny":
         from phoson_cli.tools import web_search
@@ -373,4 +484,32 @@ def build_cli_tools(
         from phoson_cli.tools import web_fetch
 
         tools.append(web_fetch)
+    if broker is not None:
+        def questions(args, context=None, _broker=broker):
+            normalized = _normalize_questions(args.get("questions"))
+            title = str(args.get("title") or "")[:200]
+            answer = _broker.ask_questions(normalized, title=title)
+            if answer is None:
+                return "The user did not answer the questions (cancelled or timed out). Continue with reasonable assumptions and say so."
+            return _format_answers(normalized, answer)
+
+        tools.append(AgentTool(
+            name="questions",
+            description="Ask the user 1-4 multiple-choice questions and wait for their answers in the chat (AskUserQuestion style). Use only when a decision genuinely blocks progress and you cannot reasonably decide alone.",
+            parameters={"type": "object", "properties": {
+                "title": {"type": "string"},
+                "questions": {"type": "array", "items": {"type": "object", "properties": {
+                    "id": {"type": "string"},
+                    "header": {"type": "string"},
+                    "question": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "object", "properties": {
+                        "id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"},
+                    }, "required": ["id", "label"]}},
+                    "multi_select": {"type": "boolean"},
+                    "allow_other": {"type": "boolean"},
+                }, "required": ["id", "question", "options"]}},
+            }, "required": ["questions"], "additionalProperties": False},
+            handler=questions,
+            metadata={},
+        ))
     return tools, sandbox_active

@@ -15,7 +15,10 @@ from sqlalchemy import and_, exists, func, select, update
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.integrations.engine import EngineConfig, EngineRuntime
+from backend.api.attachments import attachments_dir
+from backend.interactions import DbInteractionBroker
 from backend.models.app_settings import get_or_create_app_settings, parse_allowlist
+from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
 from backend.models.provider_connection import ProviderConnection
@@ -121,6 +124,11 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
             row.tool_id: row.policy
             for row in session.scalars(select(ToolPolicy).where(ToolPolicy.user_id == user_id)).all()
         }
+        task_row = session.get(Task, task_id)
+        broker = DbInteractionBroker(
+            user_id=user_id, task_id=task_id,
+            conversation_id=task_row.conversation_id if task_row is not None else 0,
+        )
         settings = get_or_create_app_settings(session)
         ollama_allowlist = parse_allowlist(settings.ollama_allowlist)
         vllm_allowlist = parse_allowlist(settings.vllm_allowlist)
@@ -130,6 +138,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
             "sandbox_url": os.getenv("SANDBOX_URL") or None,
             "sandbox_secret": os.getenv("SANDBOX_SECRET", ""),
             "tool_policies": tool_policies,
+            "interaction_broker": broker,
         }
     if provider == "chatgpt":
         from backend.integrations.chatgpt_credentials import get_chatgpt_tokens
@@ -163,7 +172,45 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | Non
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
-        return task.conversation_id, [{"role": message.role, "content": message.content} for message in messages]
+        attachments = session.scalars(select(MessageAttachment).where(
+            MessageAttachment.message_id.in_([message.id for message in messages])
+        ).order_by(MessageAttachment.id)).all() if messages else []
+        settings = get_or_create_app_settings(session)
+        sandbox_url = os.getenv("SANDBOX_URL", "").strip().rstrip("/")
+        sandbox_secret = os.getenv("SANDBOX_SECRET", "")
+        copied: set[int] = set()
+        if attachments and settings.sandbox_enabled and sandbox_url and sandbox_secret:
+            import httpx
+
+            from backend.integrations.engine.cli_tools import _SandboxTools
+
+            client = httpx.Client(timeout=httpx.Timeout(125.0, connect=5.0), follow_redirects=False, trust_env=False)
+            try:
+                tools = _SandboxTools(sandbox_url, sandbox_secret, settings.sandbox_allow_root, client)
+                for attachment in attachments:
+                    try:
+                        data = (attachments_dir() / attachment.storage_path).read_bytes()
+                        tools.write_binary(f"attachments/{attachment.id}/{attachment.filename}", data)
+                        copied.add(attachment.id)
+                    except Exception:
+                        logger.warning("Failed to copy attachment %s into the sandbox", attachment.id)
+            finally:
+                client.close()
+        by_message: dict[int, list] = {}
+        for attachment in attachments:
+            if attachment.message_id is not None:
+                by_message.setdefault(attachment.message_id, []).append(attachment)
+        history = []
+        for message in messages:
+            content = message.content
+            for attachment in by_message.get(message.id, []):
+                rel_path = f"attachments/{attachment.id}/{attachment.filename}"
+                if attachment.id in copied:
+                    content += f"\n\n[Attached file: {attachment.filename} (copied to the sandbox at {rel_path}; use read_file/view_image/bash on it)]"
+                else:
+                    content += f"\n\n[Attached file: {attachment.filename} (not copied into the sandbox; its content is unavailable to file tools)]"
+            history.append({"role": message.role, "content": content})
+        return task.conversation_id, history
 
 
 def _delta(task_id: int, token: str, text: str) -> bool:
@@ -211,6 +258,10 @@ def _tool_event_data(event: dict) -> dict:
     if kind == "tool.started":
         if "args" in event:
             data["args"], data["args_truncated"] = _preview(event["args"], TOOL_ARGS_PREVIEW_CHARS)
+        if data["tool"] == "view_image" and isinstance(event.get("args"), dict):
+            viewed = event["args"].get("path")
+            if isinstance(viewed, str) and viewed:
+                data["path"] = viewed[:500]
         return data
     data["success"] = bool(event.get("success"))
     duration = event.get("duration_ms")

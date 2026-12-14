@@ -47,8 +47,12 @@ def test_as_root_forwarded_only_when_requested():
         requests.append(request)
         return httpx.Response(200, json={"returncode": 0, "stdout": "", "stderr": "", "timed_out": False})
 
+    class Broker:
+        def request_sudo_approval(self, summary, detail=""):
+            return True
+
     client = httpx.Client(transport=httpx.MockTransport(respond))
-    tool = create_sandbox_tool({"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox:8765", "SANDBOX_SECRET": "secret", "SANDBOX_ALLOW_ROOT": "true"}, client=client)
+    tool = create_sandbox_tool({"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox:8765", "SANDBOX_SECRET": "secret", "SANDBOX_ALLOW_ROOT": "true"}, client=client, broker=Broker())
     tool.handler({"command": ["id"]})
     assert requests[-1].read() == b'{"argv":["id"]}'
     tool.handler({"command": ["id"], "as_root": True})

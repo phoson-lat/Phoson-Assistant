@@ -88,3 +88,61 @@ def test_as_root_requires_admin_opt_in():
     handlers, _ = _build([], sandbox_allow_root=False)
     with pytest.raises(ValueError, match="not enabled"):
         handlers["bash"]({"command": "id", "as_root": True})
+
+
+class _FakeBroker:
+    def __init__(self, approved=True, answer=None):
+        self.approved = approved
+        self.answer = answer
+        self.sudo_summaries = []
+
+    def request_sudo_approval(self, summary, detail=""):
+        self.sudo_summaries.append(summary)
+        return self.approved
+
+    def ask_questions(self, questions, title=""):
+        return self.answer
+
+
+def test_bash_as_root_needs_broker_approval():
+    requests = []
+    broker = _FakeBroker(approved=True)
+    handlers, _ = _build(requests, sandbox_allow_root=True, broker=broker)
+    assert handlers["bash"]({"command": "id", "as_root": True}) == "ok\n"
+    assert broker.sudo_summaries == ["id"]
+    assert requests[-1]["as_root"] is True
+
+    requests.clear()
+    rejecting = _FakeBroker(approved=False)
+    handlers, _ = _build(requests, sandbox_allow_root=True, broker=rejecting)
+    with pytest.raises(RuntimeError, match="rejected"):
+        handlers["bash"]({"command": "id", "as_root": True})
+    assert requests == []
+
+
+def test_view_image_returns_multimodal_result():
+    png = b"\x89PNG\r\n\x1a\nfake-png-bytes"
+
+    def respond(request):
+        assert request.url.path.endswith("/v1/files/download")
+        return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    tools, active = build_cli_tools(sandbox_url="http://sandbox:8765", sandbox_secret="s", client=client)
+    handlers = {tool.name: tool.handler for tool in tools}
+    result = handlers["view_image"]({"path": "shot.png"})
+    assert active is True
+    assert result.text.startswith("Image shot.png")
+    assert result.image.source.startswith("data:image/png;base64,")
+    assert result.image.media_type == "image/png"
+
+
+def test_questions_tool_formats_answers():
+    broker = _FakeBroker(answer={"selections": {"q1": ["a"]}, "other": {"q1": "maybe both"}})
+    tools, _ = build_cli_tools(broker=broker)
+    handlers = {tool.name: tool.handler for tool in tools}
+    text = handlers["questions"]({"questions": [{
+        "id": "q1", "header": "Auth", "question": "Which method?",
+        "options": [{"id": "a", "label": "Token"}, {"id": "b", "label": "OAuth"}],
+    }]})
+    assert text == "User answers:\n- Auth: Token; Other: maybe both"

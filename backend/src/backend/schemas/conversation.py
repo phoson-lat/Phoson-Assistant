@@ -10,6 +10,14 @@ class ConversationCreate(BaseModel):
 class MessageCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=100000)
+    attachment_ids: list[int] = Field(default_factory=list, max_length=10)
+
+
+class AttachmentView(BaseModel):
+    id: int
+    filename: str
+    mime_type: str
+    size_bytes: int
 
 
 class ConversationResult(BaseModel):
@@ -24,3 +32,4 @@ class MessageResult(BaseModel):
     role: str
     content: str
     created_at: datetime
+    attachments: list[AttachmentView] = Field(default_factory=list)

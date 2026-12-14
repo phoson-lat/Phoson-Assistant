@@ -16,7 +16,10 @@ from backend.api.chatgpt_device_authorization import router as chatgpt_device_au
 from backend.api.task_stream import router as task_stream_router
 from backend.api.version import router as version_router
 from backend.api.admin_settings import router as admin_settings_router
+from backend.api.attachments import router as attachments_router
 from backend.api.connectors import router as connectors_router
+from backend.api.interactions import approvals_router, questions_router, router as interactions_router
+from backend.api.sandbox_files import router as sandbox_files_router
 
 app = FastAPI(root_path="/api")
 app.include_router(onboarding_router)
@@ -34,6 +37,11 @@ app.include_router(task_stream_router)
 app.include_router(version_router)
 app.include_router(admin_settings_router)
 app.include_router(connectors_router)
+app.include_router(interactions_router)
+app.include_router(approvals_router)
+app.include_router(questions_router)
+app.include_router(attachments_router)
+app.include_router(sandbox_files_router)
 
 
 @app.exception_handler(RequestValidationError)

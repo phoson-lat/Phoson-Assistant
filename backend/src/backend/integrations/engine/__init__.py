@@ -36,6 +36,7 @@ class EngineConfig:
     sandbox_url: str | None = None
     sandbox_secret: str = field(default="", repr=False)
     tool_policies: Mapping[str, str] = field(default_factory=dict)
+    interaction_broker: Any = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -69,6 +70,7 @@ class EngineRuntime:
             sandbox_secret=config.sandbox_secret if sandbox_configured else "",
             sandbox_allow_root=config.sandbox_allow_root,
             policies=config.tool_policies,
+            broker=config.interaction_broker,
         )
         if sandbox_configured and config.tool_policies.get("shell") != "deny":
             sandbox_tool = create_sandbox_tool({
@@ -76,7 +78,7 @@ class EngineRuntime:
                 "SANDBOX_URL": config.sandbox_url,
                 "SANDBOX_SECRET": config.sandbox_secret,
                 "SANDBOX_ALLOW_ROOT": "true" if config.sandbox_allow_root else "false",
-            })
+            }, broker=config.interaction_broker)
             if sandbox_tool is not None:
                 tools.append(sandbox_tool)
         return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools, sandbox_active=sandbox_active)

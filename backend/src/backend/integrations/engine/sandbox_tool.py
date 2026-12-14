@@ -14,6 +14,7 @@ def create_sandbox_tool(
     environ: Mapping[str, str] | None = None,
     *,
     client: httpx.Client | None = None,
+    broker=None,
 ) -> AgentTool | None:
     """Create sandbox_exec only when explicitly enabled and fully configured.
 
@@ -54,6 +55,10 @@ def create_sandbox_tool(
             if as_root:
                 if values.get("SANDBOX_ALLOW_ROOT", "").strip().lower() not in {"1", "true", "yes", "on"}:
                     raise ValueError("Root execution is not enabled by the administrator")
+                if broker is None:
+                    raise RuntimeError("Root execution requires user approval, which is unavailable in this execution")
+                if not broker.request_sudo_approval(summary=" ".join(command)[:2000], detail="sandbox_exec requested root execution"):
+                    raise RuntimeError("Root execution was rejected by the user")
                 payload["as_root"] = True
         try:
             response = http.post(base_url + "/v1/execute", json=payload,
