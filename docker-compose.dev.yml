@@ -26,6 +26,11 @@ services:
     volumes:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
+    # The server also joins the internal network to reach the sandbox
+    # (status/file proxying); the sandbox itself stays off `default` (no egress).
+    networks:
+      - default
+      - sandbox_internal
     depends_on:
       db:
         condition: service_healthy
