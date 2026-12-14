@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError, getMessageTask, listMessages, postMessage, type AttachmentView, type ServerMessage } from '@/lib/api'
+import { ApiError, getMessageTask, listMessages, postMessage, stopTask, type AttachmentView, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
@@ -86,6 +86,8 @@ export function useLiveConversation(conversationId: number) {
    * tool events were applied, and the finished reply would lose them.
    */
   const replyRef = useRef<PendingReply | null>(null)
+  /** User message whose reply is being followed; the stop endpoint targets its task. */
+  const pendingMessageIdRef = useRef<number | null>(null)
   // Mirrors `pending` for event handlers that must not wait for a re-render.
   const busy = useRef(false)
 
@@ -99,9 +101,26 @@ export function useLiveConversation(conversationId: number) {
   /** Streams the task answering the latest user message into `pending`, then into the history. */
   const follow = useCallback(
     async (taskId: number, userMessageId: number, signal: AbortSignal) => {
+      pendingMessageIdRef.current = userMessageId
       setReply(current => ({ phase: 'waiting', attempt: 0, since: current?.since ?? Date.now(), parts: [] }))
       try {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
+        if (outcome.status === 'cancelled') {
+          // Stopped by the user: keep whatever was already streamed/persisted.
+          const parts = replyRef.current?.parts ?? []
+          const content = replyText(parts)
+          if (hasTools(parts)) setTurnParts(map => ({ ...map, [userMessageId]: parts }))
+          if (content) {
+            setMessages(list => [...list, { id: -Date.now(), conversation_id: conversationId, role: 'assistant', content, created_at: new Date().toISOString() }])
+          }
+          setReply(null)
+          pendingMessageIdRef.current = null
+          touch(conversationId)
+          listMessages(conversationId, signal)
+            .then(setMessages)
+            .catch(() => {})
+          return
+        }
         if (outcome.status === 'failed') {
           setReply(null)
           setFailure(failureMessage(outcome.reason))
@@ -208,5 +227,16 @@ export function useLiveConversation(conversationId: number) {
     [conversationId, follow, setReply, touch],
   )
 
-  return { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, reload: () => setReloadKey(key => key + 1) }
+  /** Asks the worker to stop the pending reply; it lands at the next token/tool boundary. */
+  const stop = useCallback(async () => {
+    const messageId = pendingMessageIdRef.current
+    if (messageId === null) return
+    try {
+      await stopTask(conversationId, messageId)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not stop the reply.')
+    }
+  }, [conversationId])
+
+  return { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, stop, reload: () => setReloadKey(key => key + 1) }
 }

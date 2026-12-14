@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, FolderOpen, Globe, Hammer, Loader2, Paperclip, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, FolderOpen, Globe, Hammer, Loader2, Paperclip, RotateCw, Square, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
@@ -123,7 +123,7 @@ function statusText(reply: PendingReply, slow: boolean) {
  * The reply being generated, like Phoson-Desktop's streaming turn: "Thinking" until
  * text arrives, then the text itself rendered as Markdown as it streams.
  */
-function PendingReplyView({ reply }: { reply: PendingReply }) {
+function PendingReplyView({ reply, onStop }: { reply: PendingReply; onStop?: () => void }) {
   const slow = useElapsedOver(reply.since, SLOW_START_MS, reply.phase === 'waiting')
   const status = statusText(reply, slow)
   const last = reply.parts.at(-1)
@@ -147,6 +147,14 @@ function PendingReplyView({ reply }: { reply: PendingReply }) {
       ) : (
         <div role="status">
           {working ? <ThinkingIndicator label="Working" icon={Hammer} /> : <ThinkingIndicator label={status.replace(/…/g, '')} />}
+        </div>
+      )}
+      {onStop && (
+        <div className="py-1">
+          <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground hover:text-foreground" onClick={onStop} aria-label="Stop generating">
+            <Square className="size-3.5" />
+            Stop
+          </Button>
         </div>
       )}
     </div>
@@ -199,7 +207,7 @@ const formatBytes = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 10
 
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
-  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
+  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, stop, reload } = useLiveConversation(id)
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -331,7 +339,7 @@ function Conversation({ id }: { id: number }) {
               </Fragment>
             )
           })}
-          {pending && <PendingReplyView reply={pending} />}
+          {pending && <PendingReplyView reply={pending} onStop={() => void stop()} />}
           <PendingInteractions active={pending !== null} />
           {failure && <TurnError message={failure} />}
         </div>

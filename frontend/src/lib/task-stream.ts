@@ -13,6 +13,7 @@ export type TaskEvent =
   | { type: 'assistant.completed'; attempt: number; content: string }
   | { type: 'attempt.failed'; attempt: number }
   | { type: 'task.failed'; attempt: number; reason?: string }
+  | { type: 'task.cancelled'; attempt: number; reason?: string }
   /** The model is still generating a tool call; `index` identifies it within the model turn. */
   | { type: 'tool.composing'; attempt: number; tool: string; index: number }
   | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean; path?: string }
@@ -30,9 +31,15 @@ export type TaskEvent =
       error?: string
     }
 
-export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string }
+export type TaskOutcome =
+  | { status: 'completed'; content: string }
+  | { status: 'failed'; reason?: string }
+  | { status: 'cancelled'; reason?: string }
 
-const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'tool.composing', 'tool.started', 'tool.completed'])
+const KNOWN = new Set([
+  'attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'task.cancelled',
+  'tool.composing', 'tool.started', 'tool.completed',
+])
 
 /** Waits before reconnecting; consecutive failures without new events back off up to the last delay. */
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000]
@@ -63,7 +70,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     const content = typeof payload.content === 'string' ? payload.content : ''
     const reason = typeof payload.reason === 'string' ? payload.reason : undefined
     if (type === 'assistant.delta' || type === 'assistant.completed') return { type, attempt, content }
-    if (type === 'task.failed') return { type, attempt, reason }
+    if (type === 'task.failed' || type === 'task.cancelled') return { type, attempt, reason }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null
       return { type, attempt, tool: payload.tool, index: payload.index }
@@ -121,6 +128,7 @@ export async function followTask(taskId: number, onEvent: (event: TaskEvent) => 
         onEvent(event)
         if (event.type === 'assistant.completed') outcome = { status: 'completed', content: event.content }
         if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason }
+        if (event.type === 'task.cancelled') outcome = { status: 'cancelled', reason: event.reason }
       })
       for (;;) {
         const { value, done } = await reader.read()

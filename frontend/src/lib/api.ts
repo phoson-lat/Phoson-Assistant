@@ -361,6 +361,10 @@ export async function getSandboxFileBlob(path: string): Promise<Blob> {
   return (await send(`/admin/sandbox/files/download?path=${encodeURIComponent(path)}`, { headers: { Accept: '*/*' } })).blob()
 }
 
+/** Asks the worker to stop this reply at the next token/tool boundary (persisted, survives restarts). */
+export const stopTask = (conversationId: number, messageId: number) =>
+  request<{ id: number; status: string; stop_requested: boolean }>(`/conversations/${conversationId}/messages/${messageId}/task/stop`, { method: 'POST' })
+
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
 export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>
   request<TaskInfo>(`/conversations/${conversationId}/messages/${messageId}/task`, { signal })
