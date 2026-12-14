@@ -13,7 +13,10 @@ Compose profile; the default stack does not enable it.
 archive tools (`zip`, `unzip`, `xz-utils`), `sqlite3`, `procps`, `less`, and
 media tooling (`ffmpeg`/`ffprobe`, ImageMagick) for image and video work.
 Packages are installed at build time; adding compilers or runtimes (Node, Go,
-gcc) is a conscious image-size decision, not a runtime `apt install`.
+gcc) is a conscious image-size decision, not a runtime `apt install`. The
+CLI-compatible file tools ride the same authenticated execute channel, so
+write payloads are capped there (1.1 MB argv / 2.2 MB request); outputs stay
+bounded at 256 KB per stream.
 
 ## Users and root execution
 

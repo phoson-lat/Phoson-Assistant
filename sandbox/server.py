@@ -37,7 +37,11 @@ def _phos_ids():
 
 
 PHOS_UID, PHOS_GID = _phos_ids()
-MAX_REQUEST = 64 * 1024
+# Payloads carry whole files for write_file (inside argv), so the caps are
+# ~1-2 MB rather than the small command-only sizes; the endpoint is internal
+# and bearer-authenticated, and output stays bounded at 256 KB per stream.
+MAX_REQUEST = 2_200_000
+MAX_ARGV_BYTES = 1_100_000
 MAX_OUTPUT = 256 * 1024
 
 
@@ -47,7 +51,7 @@ def execute(payload):
     argv = payload["argv"]
     if not argv or len(argv) > 128 or any(not isinstance(x, str) or "\0" in x for x in argv):
         raise ValueError("argv must be a non-empty array of strings")
-    if sum(len(x.encode()) for x in argv) > 32 * 1024:
+    if sum(len(x.encode()) for x in argv) > MAX_ARGV_BYTES:
         raise ValueError("argv is too large")
     cwd = (HOME / str(payload.get("cwd", "."))).resolve()
     if cwd != HOME and HOME not in cwd.parents:

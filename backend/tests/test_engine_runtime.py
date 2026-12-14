@@ -58,28 +58,32 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_opt_in_tool_is_wired_and_prompted_and_closed(self):
         chat, engine = object(), object()
         tool = SimpleNamespace(name="sandbox_exec", handler=SimpleNamespace(close=Mock()))
+        config = EngineConfig("m", "k", "openai", "url", sandbox_enabled=True, sandbox_url="http://sandbox:8765", sandbox_secret="s")
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
             "backend.integrations.engine.create_sandbox_tool", return_value=tool
-        ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
-            runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
+        ), patch("backend.integrations.engine.cli_tools.build_cli_tools", return_value=([], True)), patch(
+            "backend.integrations.engine.AgentEngine", return_value=engine
+        ) as factory:
+            runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(chat=chat, tools=[tool])
-            self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=bool(runtime._tools)))
+            self.assertTrue(runtime._sandbox_active)
+            self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=runtime._sandbox_active, tool_names=["sandbox_exec"]))
             await runtime.aclose()
             tool.handler.close.assert_called_once_with()
 
     async def test_ollama_config_does_not_pass_api_key(self):
         chat = object()
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
-            "backend.integrations.engine.AgentEngine", return_value=object()
-        ):
+            "backend.integrations.engine.cli_tools.build_cli_tools", return_value=([], False)
+        ), patch("backend.integrations.engine.AgentEngine", return_value=object()):
             EngineRuntime.from_config(EngineConfig("llama3", "", "ollama", "http://ollama:11434"))
         build.assert_called_once_with("ollama", None, "http://ollama:11434")
 
     async def test_chatgpt_config_passes_account_id_to_client_constructor(self):
         chat = object()
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
-            "backend.integrations.engine.AgentEngine", return_value=object()
-        ):
+            "backend.integrations.engine.cli_tools.build_cli_tools", return_value=([], False)
+        ), patch("backend.integrations.engine.AgentEngine", return_value=object()):
             EngineRuntime.from_config(EngineConfig("gpt-test", "oauth-access", "chatgpt", "https://chatgpt.com/backend-api/codex", "acct-42"))
         build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42")
 
@@ -87,8 +91,8 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         chat = SimpleNamespace(aclose=AsyncMock())
         engine = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(final_content="answer")))
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
-            "backend.integrations.engine.AgentEngine", return_value=engine
-        ) as factory:
+            "backend.integrations.engine.cli_tools.build_cli_tools", return_value=([], False)
+        ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
             result = await runtime.run([{"role": "user", "content": "hello"}])
             self.assertEqual(result, "answer")

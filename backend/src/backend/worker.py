@@ -7,8 +7,9 @@ import inspect
 import json
 import signal
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, exists, func, select, update
 
@@ -21,6 +22,7 @@ from backend.models.provider_connection import ProviderConnection
 from backend.api.provider_connections import _safe_url
 from cryptography.fernet import Fernet, InvalidToken
 import os
+from backend.models.connector import ToolPolicy, UserAutonomySettings
 from backend.models.task import Task
 from backend.models.task_event import TaskEvent
 from backend.models.user import User, UserPreferencesRecord
@@ -98,11 +100,27 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         user = session.get(User, user_id)
         display_name = user.display_name if user else ""
         pref_record = session.get(UserPreferencesRecord, user_id)
+        prefs = pref_record.preferences if pref_record and isinstance(pref_record.preferences, dict) else {}
+        timezone = str(prefs.get("timezone") or "UTC")
+        language = str(prefs.get("language") or "en")
         try:
-            timezone = (pref_record.preferences or {}).get("timezone", "UTC") if pref_record else "UTC"
-        except (AttributeError, TypeError):
+            now = datetime.now(ZoneInfo(timezone))
+        except (ZoneInfoNotFoundError, ValueError):
             timezone = "UTC"
-        context = {"display_name": display_name or "", "timezone": timezone or "UTC"}
+            now = datetime.now(dt_timezone.utc)
+        context = {
+            "display_name": display_name or "",
+            "language": language,
+            "timezone": timezone,
+            "current_datetime": now.strftime("%A, %d %B %Y, %H:%M %Z"),
+        }
+        autonomy = session.get(UserAutonomySettings, user_id)
+        if autonomy is not None and autonomy.paused_all:
+            raise RuntimeError("Agents are paused by the user (Autonomy & safety settings)")
+        tool_policies = {
+            row.tool_id: row.policy
+            for row in session.scalars(select(ToolPolicy).where(ToolPolicy.user_id == user_id)).all()
+        }
         settings = get_or_create_app_settings(session)
         ollama_allowlist = parse_allowlist(settings.ollama_allowlist)
         vllm_allowlist = parse_allowlist(settings.vllm_allowlist)
@@ -111,6 +129,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
             "sandbox_allow_root": settings.sandbox_allow_root,
             "sandbox_url": os.getenv("SANDBOX_URL") or None,
             "sandbox_secret": os.getenv("SANDBOX_SECRET", ""),
+            "tool_policies": tool_policies,
         }
     if provider == "chatgpt":
         from backend.integrations.chatgpt_credentials import get_chatgpt_tokens
@@ -239,7 +258,7 @@ def _fail(task_id: int, token: str, error: BaseException) -> None:
             logger.info("Task claim is stale; ignoring failure task_id=%s", task_id)
             return
         task.status = "failed" if task.attempts >= MAX_ATTEMPTS else "queued"
-        _event(session, task_id, task.attempts, "task.failed" if task.status == "failed" else "attempt.failed", {})
+        _event(session, task_id, task.attempts, "task.failed" if task.status == "failed" else "attempt.failed", {"reason": str(error)[:200]})
         task.claim_token = None
         task.lease_expires_at = None
         logger.warning("Task execution failed task_id=%s attempt=%s error_type=%s", task_id, task.attempts, type(error).__name__)
