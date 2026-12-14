@@ -22,6 +22,8 @@ export type ToolCall = {
   resultTruncated?: boolean
   error?: string
   durationMs?: number
+  /** Sandbox path for view_image calls, so the thread can show what the agent saw. */
+  path?: string
 }
 
 export type ReplyPart = { kind: 'text'; text: string } | { kind: 'tool'; tool: ToolCall }
@@ -75,6 +77,7 @@ export function applyPartEvent(parts: ReplyPart[], event: TaskEvent): ReplyPart[
         label: event.label,
         args: event.args,
         argsTruncated: event.argsTruncated,
+        path: event.path,
       }
       const existing = findLast(parts, tool => tool.callId === event.callId)
       if (existing !== -1) return replaceAt(parts, existing, started)

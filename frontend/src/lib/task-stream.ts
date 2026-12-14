@@ -15,7 +15,7 @@ export type TaskEvent =
   | { type: 'task.failed'; attempt: number; reason?: string }
   /** The model is still generating a tool call; `index` identifies it within the model turn. */
   | { type: 'tool.composing'; attempt: number; tool: string; index: number }
-  | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean }
+  | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean; path?: string }
   | {
       type: 'tool.completed'
       attempt: number
@@ -78,7 +78,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
         label: optional(payload.label, 'string'),
       }
       if (type === 'tool.started') {
-        return { type, ...common, args: optional(payload.args, 'string'), argsTruncated: payload.args_truncated === true }
+        return { type, ...common, args: optional(payload.args, 'string'), argsTruncated: payload.args_truncated === true, path: optional(payload.path, 'string') }
       }
       if (typeof payload.success !== 'boolean') return null
       return {

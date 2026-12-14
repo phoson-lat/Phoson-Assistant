@@ -253,12 +253,15 @@ export async function uploadAvatar(file: File) {
 
 export type Conversation = { id: number; title: string | null; created_at: string }
 
+export type AttachmentView = { id: number; filename: string; mime_type: string; size_bytes: number }
+
 export type ServerMessage = {
   id: number
   conversation_id: number
   role: 'user' | 'assistant' | string
   content: string
   created_at: string
+  attachments?: AttachmentView[]
 }
 
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed'
@@ -275,8 +278,82 @@ export const listMessages = (conversationId: number, signal?: AbortSignal) =>
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
 
 /** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
-export const postMessage = (conversationId: number, content: string) =>
-  request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+export const postMessage = (conversationId: number, content: string, attachmentIds: number[] = []) =>
+  request<ServerMessage>(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(attachmentIds.length ? { content, attachment_ids: attachmentIds } : { content }),
+  })
+
+/** Uploads a file to a conversation (max 10 MB); link it by sending its id with the next message. */
+export async function uploadAttachment(conversationId: number, file: File): Promise<AttachmentView> {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await send(`/conversations/${conversationId}/attachments`, { method: 'POST', body: form })
+  return (await response.json()) as AttachmentView
+}
+
+/** An uploaded file's bytes, fetched with the bearer token (not a plain <img src>). */
+export async function getAttachmentBlob(id: number): Promise<Blob> {
+  return (await send(`/users/me/attachments/${id}`, { headers: { Accept: '*/*' } })).blob()
+}
+
+/* Pending interactions (sudo approvals and agent questions) */
+
+export type ApprovalView = {
+  id: number
+  kind: string
+  summary: string
+  detail: string | null
+  status: string
+  task_id: number | null
+  conversation_id: number | null
+  created_at: string
+  expires_at: string
+}
+
+export type QuestionOption = { id: string; label: string; description?: string }
+
+export type QuestionDef = {
+  id: string
+  header: string
+  question: string
+  options: QuestionOption[]
+  multi_select?: boolean
+  allow_other?: boolean
+}
+
+export type QuestionView = {
+  id: number
+  payload: { title?: string; questions: QuestionDef[] }
+  status: string
+  task_id: number | null
+  conversation_id: number | null
+  created_at: string
+  expires_at: string
+}
+
+export type PendingInteractions = { approvals: ApprovalView[]; questions: QuestionView[] }
+
+export const getPendingInteractions = () => request<PendingInteractions>('/users/me/interactions/pending')
+
+export const decideApproval = (id: number, decision: 'approved' | 'rejected') =>
+  request<ApprovalView>(`/users/me/approvals/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) })
+
+export const answerQuestion = (id: number, selections: Record<string, string[]>, other: Record<string, string>) =>
+  request<QuestionView>(`/users/me/questions/${id}/answer`, { method: 'POST', body: JSON.stringify({ selections, other }) })
+
+export const cancelQuestion = (id: number) => request<QuestionView>(`/users/me/questions/${id}/cancel`, { method: 'POST' })
+
+/* Sandbox files (admin browser over the agent's home) */
+
+export type SandboxEntry = { path: string; is_dir: boolean; size_bytes: number | null }
+
+export const listSandboxFiles = (path: string) => request<{ entries: SandboxEntry[] }>(`/admin/sandbox/files?path=${encodeURIComponent(path)}`)
+
+/** A sandbox file's bytes, fetched with the bearer token. */
+export async function getSandboxFileBlob(path: string): Promise<Blob> {
+  return (await send(`/admin/sandbox/files/download?path=${encodeURIComponent(path)}`, { headers: { Accept: '*/*' } })).blob()
+}
 
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
 export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>

@@ -2,10 +2,23 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Loader2, Settings2 } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
+import { getSandboxFileBlob } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
 import { segmentParts, type ReplyPart, type ToolCall } from './reply-parts'
 import { errorHeadline, formatDurationMs, outputLines, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { useBlobUrl } from './use-blob-url'
+
+/** What the agent saw in view_image, rendered inline from the sandbox. */
+function ViewedImage({ path }: { path: string }) {
+  const url = useBlobUrl(() => getSandboxFileBlob(path), [path])
+  if (!url) return null
+  return (
+    <div className="py-1 pl-[2.6rem]">
+      <img src={url} alt={path} className="max-h-56 max-w-full rounded-lg border border-[var(--dashboard-border)] object-contain" />
+    </div>
+  )
+}
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -111,6 +124,8 @@ export function ToolRow({ tool }: { tool: ToolCall }) {
           className={cn('ml-auto size-3 shrink-0', running && 'animate-spin text-violet', tool.status === 'completed' && 'text-success', failed && 'text-danger')}
         />
       </button>
+      {/* The image the agent viewed, shown inline like Desktop's image tiles. */}
+      {tool.tool === 'view_image' && tool.path && <ViewedImage path={tool.path} />}
       {/* A failure reads without expanding: its first line under the row, like the CLI. */}
       {failed && tool.error && !open && (
         <p className="truncate pr-2 pl-[2.6rem] font-mono text-[0.7rem] text-danger" title={tool.error}>

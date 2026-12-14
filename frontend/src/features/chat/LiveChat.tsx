@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Globe, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, FolderOpen, Globe, Hammer, Loader2, Paperclip, RotateCw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, postMessage, uploadAttachment, type AttachmentView, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
+import { PendingInteractions } from './pending-interactions'
+import { SandboxFilesPanel } from './sandbox-files'
 import { useDeleteConversation } from './use-delete-conversation'
 import type { ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
@@ -193,12 +195,35 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
   )
 }
 
+const formatBytes = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`)
+
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
+  const [pendingAttachments, setPendingAttachments] = useState<AttachmentView[]>([])
+  const [attachError, setAttachError] = useState('')
+  const [showFiles, setShowFiles] = useState(false)
+
+  const attachFiles = async (files: File[]) => {
+    setAttachError('')
+    for (const file of files) {
+      try {
+        const uploaded = await uploadAttachment(id, file)
+        setPendingAttachments(list => [...list, uploaded])
+      } catch (caught) {
+        setAttachError(caught instanceof ApiError ? caught.message : `Could not upload ${file.name}.`)
+      }
+    }
+  }
+
+  const sendWithAttachments = async (text: string) => {
+    const ok = await send(text, pendingAttachments)
+    if (ok) setPendingAttachments([])
+    return ok
+  }
 
   // Your own message always brings the thread to its end; the reply then follows while you stay there.
   const lastRole = messages.at(-1)?.role
@@ -227,6 +252,18 @@ function Conversation({ id }: { id: number }) {
           </h1>
           <p className="truncate text-xs text-muted-foreground">Web conversation</p>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label="Sandbox files"
+          aria-expanded={showFiles}
+          title="Sandbox files"
+          onClick={() => setShowFiles(value => !value)}
+        >
+          <FolderOpen className="size-3.5" />
+        </Button>
         <DeleteConversationButton id={id} title={title} busy={pending !== null} />
       </div>
 
@@ -248,7 +285,15 @@ function Conversation({ id }: { id: number }) {
           )}
           {messages.map((message, i) => {
             const parts = message.role === 'assistant' ? partsFor(turnParts, messages, i) : undefined
-            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} />
+            return (
+              <Message
+                key={message.id}
+                message={toChatMessage(message)}
+                onDecide={noop}
+                attachments={message.attachments}
+                body={parts && <ReplyParts parts={parts} />}
+              />
+            )
           })}
           {pending && <PendingReplyView reply={pending} />}
           {failure && <TurnError message={failure} />}
@@ -265,8 +310,40 @@ function Conversation({ id }: { id: number }) {
         </div>
       )}
       {noModel && !pending && <NoModelNotice />}
+      {showFiles && (
+        <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+          <SandboxFilesPanel onClose={() => setShowFiles(false)} />
+        </div>
+      )}
+      <PendingInteractions active={pending !== null} />
+      {attachError && (
+        <p role="alert" className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 px-4 text-xs text-danger">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          {attachError}
+        </p>
+      )}
+      {pendingAttachments.length > 0 && (
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap gap-1.5 px-4 pb-2" aria-label="Attached files">
+          {pendingAttachments.map(attachment => (
+            <span key={attachment.id} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] px-2.5 py-1 text-xs">
+              <Paperclip className="size-3.5 text-muted-foreground" />
+              <span className="max-w-40 truncate">{attachment.filename}</span>
+              <span className="text-muted-foreground">{formatBytes(attachment.size_bytes)}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${attachment.filename}`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => setPendingAttachments(list => list.filter(item => item.id !== attachment.id))}
+              >
+                <X className="size-3.5" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <Composer
-        onSend={send}
+        onSend={sendWithAttachments}
+        onAttachFiles={files => void attachFiles(files)}
         badge={<ModelPicker />}
         placeholder="Message your agent…"
         hint={HINT}
@@ -284,6 +361,7 @@ function NewConversation() {
   const { add, remove } = useConversations()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const noModel = useAgentModelMissing(null)
 
   async function start(text: string) {
@@ -296,7 +374,9 @@ function NewConversation() {
       const conversation = await createConversation(title)
       conversationId = conversation.id
       add({ id: conversation.id, title, createdAt: conversation.created_at, updatedAt: new Date().toISOString() })
-      await postMessage(conversation.id, text)
+      const attachmentIds: number[] = []
+      for (const file of pendingFiles) attachmentIds.push((await uploadAttachment(conversation.id, file)).id)
+      await postMessage(conversation.id, text, attachmentIds)
       // The conversation view picks up the queued reply and streams it.
       navigate(`/chat/${conversation.id}`)
       return true
@@ -322,7 +402,34 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      {pendingFiles.length > 0 && (
+        <div className="mx-auto flex w-full max-w-3xl flex-wrap gap-1.5 px-4 pb-2" aria-label="Attached files">
+          {pendingFiles.map((file, index) => (
+            <span key={`${file.name}-${index}`} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] px-2.5 py-1 text-xs">
+              <Paperclip className="size-3.5 text-muted-foreground" />
+              <span className="max-w-40 truncate">{file.name}</span>
+              <span className="text-muted-foreground">{formatBytes(file.size)}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${file.name}`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => setPendingFiles(list => list.filter((_, i) => i !== index))}
+              >
+                <X className="size-3.5" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <Composer
+        onSend={start}
+        onAttachFiles={files => setPendingFiles(list => [...list, ...files])}
+        badge={<ModelPicker />}
+        placeholder="Ask your agent anything…"
+        hint={HINT}
+        busy={busy || noModel}
+        busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined}
+      />
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, getMessageTask, listMessages, postMessage, type AttachmentView, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
@@ -163,18 +163,21 @@ export function useLiveConversation(conversationId: number) {
 
   /** Sends a message. Resolves once the server accepted it (true) or refused it (false); the reply streams on. */
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachments: AttachmentView[] = []): Promise<boolean> => {
       const signal = controller.current?.signal
       if (busy.current || !signal) return false
       setFailure(null)
       setNotice(null)
-      const optimistic: ServerMessage = { id: -Date.now(), conversation_id: conversationId, role: 'user', content: text, created_at: new Date().toISOString() }
+      const optimistic: ServerMessage = {
+        id: -Date.now(), conversation_id: conversationId, role: 'user', content: text,
+        created_at: new Date().toISOString(), attachments: attachments.length ? attachments : undefined,
+      }
       setMessages(list => [...list, optimistic])
       setReply({ phase: 'sending', attempt: 0, since: Date.now(), parts: [] })
 
       let saved: ServerMessage
       try {
-        saved = await postMessage(conversationId, text)
+        saved = await postMessage(conversationId, text, attachments.map(attachment => attachment.id))
       } catch (error) {
         setMessages(list => list.filter(message => message.id !== optimistic.id))
         setReply(null)

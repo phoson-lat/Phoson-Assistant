@@ -1,13 +1,15 @@
-import { useState, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Download, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
 
 import { Markdown } from '@/components/markdown'
 import { PhosonLogo } from '@/components/phoson-logo'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { getAttachmentBlob, type AttachmentView } from '@/lib/api'
 import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
 import { useThrottledValue } from '@/lib/use-throttled-value'
 import { cn } from '@/lib/utils'
+import { useBlobUrl } from './use-blob-url'
 
 /* Chat building blocks shared by the live chat and the sample-data preview. */
 
@@ -149,23 +151,61 @@ function ApprovalCard({ approval, decision, onDecide }: { approval: ApprovalRequ
   )
 }
 
+const formatBytes = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`)
+
+/** One uploaded file on a user turn: image preview in place, anything else a download chip. */
+export function AttachmentChip({ attachment }: { attachment: AttachmentView }) {
+  const url = useBlobUrl(() => getAttachmentBlob(attachment.id), [attachment.id])
+  if (attachment.mime_type.startsWith('image/')) {
+    return url ? (
+      <a href={url} target="_blank" rel="noreferrer" title={attachment.filename} className="block max-w-full">
+        <img src={url} alt={attachment.filename} className="max-h-52 max-w-full rounded-lg border border-[var(--dashboard-border)] object-contain" />
+      </a>
+    ) : (
+      <span className="text-xs text-muted-foreground">Loading {attachment.filename}…</span>
+    )
+  }
+  return (
+    <span className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] px-2.5 py-1.5 text-xs">
+      <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 truncate">{attachment.filename}</span>
+      <span className="shrink-0 text-muted-foreground">{formatBytes(attachment.size_bytes)}</span>
+      {url && (
+        <a href={url} download={attachment.filename} aria-label={`Download ${attachment.filename}`} className="shrink-0 text-violet-soft hover:underline">
+          <Download className="size-3.5" />
+        </a>
+      )}
+    </span>
+  )
+}
+
 /** One turn of the thread, laid out like Phoson-Desktop's MessageRow. */
 export function Message({
   message,
   decision,
   onDecide,
   body,
+  attachments,
 }: {
   message: ChatMessage
   decision?: Decision
   onDecide: (id: string, decision: Decision) => void
   /** Replaces the agent's tools and text, e.g. with ordered reply parts. */
   body?: ReactNode
+  /** Files the user attached to this (user) turn. */
+  attachments?: AttachmentView[]
 }) {
   if (message.role === 'user') {
     return (
       <div className="group/msg flex flex-col items-end gap-1">
         <div className="chat-bubble-user max-w-[85%] whitespace-pre-wrap sm:max-w-[76%]">{message.text}</div>
+        {attachments && attachments.length > 0 && (
+          <div className="flex max-w-[85%] flex-col items-end gap-1.5 sm:max-w-[76%]">
+            {attachments.map(attachment => (
+              <AttachmentChip key={attachment.id} attachment={attachment} />
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-1.5">
           <div className={ACTIONS_ROW}>
             <CopyAction text={message.text} label="Copy your message" />
@@ -204,6 +244,7 @@ export function Composer({
   badge,
   busy = false,
   busyHint,
+  onAttachFiles,
 }: {
   /** Return false to keep the text in the box (for example when sending failed). */
   onSend: (text: string) => boolean | void | Promise<boolean | void>
@@ -213,8 +254,11 @@ export function Composer({
   /** While true, typing works but sending waits (one reply at a time). */
   busy?: boolean
   busyHint?: string
+  /** Enables the attach button; the parent owns uploading and send-time linking. */
+  onAttachFiles?: (files: File[]) => void
 }) {
   const [value, setValue] = useState('')
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const submit = async () => {
     const text = value.trim()
     if (!text || busy) return
@@ -244,7 +288,28 @@ export function Composer({
         />
         <div className="flex items-center justify-between gap-2 px-1 pt-1">
           <div className="flex min-w-0 items-center gap-1">
-            <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="Attach file (coming soon)" title="Attach file (coming soon)" disabled>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="sr-only"
+              aria-hidden
+              tabIndex={-1}
+              onChange={event => {
+                const files = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                if (files.length) onAttachFiles?.(files)
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0 text-muted-foreground"
+              aria-label={onAttachFiles ? 'Attach file' : 'Attach file (coming soon)'}
+              title={onAttachFiles ? 'Attach file' : 'Attach file (coming soon)'}
+              disabled={!onAttachFiles}
+              onClick={() => fileInputRef.current?.click()}
+            >
               <Paperclip className="size-4" />
             </Button>
             {badge}
