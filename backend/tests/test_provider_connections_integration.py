@@ -37,9 +37,9 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
                                    connect_args={"options": f"-csearch_path={cls.schema}"})
         # Import every model before create_all so all foreign-key tables register.
         from backend.models.conversation import Conversation, Message
-        from backend.models.task import Task
-        from backend.models.task_event import TaskEvent
-        cls.models = (Conversation, Message, Task, TaskEvent)
+        from backend.models.worker_task import WorkerTask
+        from backend.models.worker_task_event import WorkerTaskEvent
+        cls.models = (Conversation, Message, WorkerTask, WorkerTaskEvent)
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         from backend.api import agent_model, auth, provider_connections
@@ -139,7 +139,7 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
         self.assertEqual(selected.status_code, 200, selected.text)
         self.assertEqual(selected.json()["provider_connection_id"], created["id"])
         from backend.models.conversation import Conversation, Message
-        from backend.models.task import Task
+        from backend.models.worker_task import WorkerTask
         from backend import worker
         with self.sessions.begin() as session:
             conversation = Conversation(user_id=self.owner_id, title="worker config")
@@ -148,7 +148,7 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
             message = Message(conversation_id=conversation.id, role="user", content="hello")
             session.add(message)
             session.flush()
-            task = Task(conversation_id=conversation.id, message_id=message.id, status="running", attempts=1,
+            task = WorkerTask(conversation_id=conversation.id, message_id=message.id, status="running", attempts=1,
                         claim_token="provider-worker-test")
             session.add(task)
             session.flush()

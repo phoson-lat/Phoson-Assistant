@@ -32,9 +32,9 @@ class ChatGPTDeviceAuthorizationTests(unittest.TestCase):
             url, connect_args={"options": f"-csearch_path={cls.schema}"})
         from backend.models.agent_model import UserAgentModel
         from backend.models.conversation import Conversation, Message
-        from backend.models.task import Task
-        from backend.models.task_event import TaskEvent
-        cls.models = (UserAgentModel, Conversation, Message, Task, TaskEvent)
+        from backend.models.worker_task import WorkerTask
+        from backend.models.worker_task_event import WorkerTaskEvent
+        cls.models = (UserAgentModel, Conversation, Message, WorkerTask, WorkerTaskEvent)
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         from backend.api import auth, chatgpt_device_authorization as device

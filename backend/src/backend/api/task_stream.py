@@ -1,4 +1,4 @@
-"""Authenticated, replayable Server-Sent Events for durable task event logs."""
+"""Authenticated, replayable Server-Sent Events for durable worker task event logs."""
 import asyncio
 import json
 import re
@@ -11,8 +11,8 @@ from sqlalchemy import select, func
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.conversation import Conversation
-from backend.models.task import Task
-from backend.models.task_event import TaskEvent
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
 
 router = APIRouter(tags=["task events"])
@@ -34,13 +34,13 @@ def parse_cursor(value: str | None) -> int:
 
 def _read_page(task_id: int, cursor: int, user_id: int):
     with SessionLocal() as session:
-        task = session.scalar(select(Task).join(Conversation).where(
-            Task.id == task_id, Conversation.user_id == user_id))
+        task = session.scalar(select(WorkerTask).join(Conversation).where(
+            WorkerTask.id == task_id, Conversation.user_id == user_id))
         if task is None:
             return None, []
-        rows = session.scalars(select(TaskEvent).where(
-            TaskEvent.task_id == task_id, TaskEvent.sequence > cursor
-        ).order_by(TaskEvent.sequence).limit(100)).all()
+        rows = session.scalars(select(WorkerTaskEvent).where(
+            WorkerTaskEvent.worker_task_id == task_id, WorkerTaskEvent.sequence > cursor
+        ).order_by(WorkerTaskEvent.sequence).limit(100)).all()
         return task.status, [(row.sequence, row.type, row.attempt, row.data) for row in rows]
 
 
@@ -63,13 +63,13 @@ def _events(task_id: int, cursor: int, user_id: int) -> AsyncIterator[str]:
     return generate()
 
 
-@router.get("/tasks/{task_id}/events")
+@router.get("/worker-tasks/{task_id}/events")
 def task_events(task_id: int, last_event_id: str | None = Header(None, alias="Last-Event-ID"),
                 user: CurrentUser = Depends(current_user)):
     cursor = parse_cursor(last_event_id)
     with SessionLocal() as session:
-        exists = session.scalar(select(func.count()).select_from(Task).join(Conversation).where(
-            Task.id == task_id, Conversation.user_id == user.id))
+        exists = session.scalar(select(func.count()).select_from(WorkerTask).join(Conversation).where(
+            WorkerTask.id == task_id, Conversation.user_id == user.id))
     if not exists:
         raise HTTPException(status_code=404, detail="Task not found")
     return StreamingResponse(_events(task_id, cursor, user.id), media_type="text/event-stream",

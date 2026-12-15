@@ -44,9 +44,19 @@ ChatGPT uses the Codex subscription device authorization flow, not an OpenAI API
 
 ## Streaming and reconnection
 
-Authenticated clients can stream a task with `GET /api/tasks/{task_id}/events` using `Authorization: Bearer <token>`. The response uses Server-Sent Events. Events are persisted and ordered by their per-task `id`; reconnect with `Last-Event-ID` set to the last fully processed ID to replay subsequent events. In browsers, use `fetch` streaming rather than native `EventSource` so the bearer header can be sent without putting credentials in a URL.
+Authenticated clients can stream a worker task with `GET /api/worker-tasks/{task_id}/events` using `Authorization: Bearer <token>`. The response uses Server-Sent Events. Events are persisted and ordered by their per-task `id`; reconnect with `Last-Event-ID` set to the last fully processed ID to replay subsequent events. In browsers, use `fetch` streaming rather than native `EventSource` so the bearer header can be sent without putting credentials in a URL. Internal worker jobs use the `WorkerTask` model (`worker_tasks`) and are distinct from the user-facing delegated tasks below.
 
 Events include `attempt.started`, `assistant.delta` (`content`), `tool.composing` (`tool`), `tool.started` (`tool`, `call_id`), `tool.completed` (`tool`, `call_id`, `success`), `attempt.failed`, `assistant.completed` (`content`), and `task.failed`. Tool events carry bounded previews of arguments, results, and errors; full tool data is not stored. Each event's JSON data includes `attempt`. Clear the partial output on a new `attempt.started`: retries are separate model calls. The stream ends after all stored events for a completed or failed task are delivered. Only the owning user can access the stream. Streaming currently stores every delta in PostgreSQL and has no retention policy; avoid production use until buffering, retention, and capacity limits are designed. Model reasoning is not exposed.
+
+## Delegated tasks
+
+User-facing tasks have their own durable record (`DelegatedTask`, table `delegated_tasks`), linked one-to-one to a `Conversation` used as the task conversation, and an assigned subagent stored as a name and instructions. Creating a task is atomic with its conversation and, for manual tasks, its first user message and worker job. Authenticated owners can manage them with:
+
+- `GET /api/tasks`, `POST /api/tasks`, `GET /api/tasks/{id}`, `PATCH /api/tasks/{id}` (`enabled` false/true to pause/resume), `DELETE /api/tasks/{id}` (409 while pending)
+- `GET/POST /api/tasks/{id}/messages` for the task conversation; unlike ordinary chats, follow-up messages queue after the current turn
+- `GET /api/worker-tasks/{worker_task_id}/events` for the latest worker job's stream
+
+Task status is derived from the conversation's worker jobs and trigger: `queued`, `running`, `completed`, `failed`, `paused`, `scheduled` (cron), or `listening` (webhook). Pausing stops scheduled runs and makes webhook triggers return 410; resuming a schedule recomputes `next_run_at` from now. Paused tasks also reject new follow-up messages. The worker loop also acts as the scheduler: each tick it enqueues one run for due `schedule` tasks using `schedule_cron` and `schedule_timezone` (croniter, user timezone by default) and advances `next_run_at`. Webhook tasks return a one-time capability URL (`/api/webhooks/tasks/{token}`); only its SHA-256 digest is stored. Triggers accept a bounded JSON body, include the payload in the user message marked as untrusted data, and require no bearer header. Webhooks, schedules, and task creation have no rate limiting or retention yet; keep the deployment private until those controls exist. The worker must be running for scheduled and webhook runs to execute.
 
 ## Authentication
 

@@ -21,6 +21,7 @@ dependencies = [
     "python-multipart>=0.0.20",
     "cryptography>=44.0.0",
     "httpx>=0.28.0",
+    "croniter>=7.0.0",
 ]
 
 [project.scripts]

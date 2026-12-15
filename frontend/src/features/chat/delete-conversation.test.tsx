@@ -95,13 +95,13 @@ describe('deleting conversations', () => {
     mockServer({
       'GET /api/conversations/7/messages': { status: 200, body: [{ id: 11, conversation_id: 7, role: 'user', content: 'Hello', created_at: at }] },
       'GET /api/conversations/7/messages/11/task': { status: 200, body: { id: 5, status: 'queued', attempts: 0 } },
-      'GET /api/tasks/5/events': { status: 200, body: null },
+      'GET /api/worker-tasks/5/events': { status: 200, body: null },
     })
     // Keep the reply pending with a stream that never ends.
     const fetchMock = vi.mocked(fetch)
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (input, init) =>
-      String(input) === '/api/tasks/5/events' ? new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }) : original(input, init),
+      String(input) === '/api/worker-tasks/5/events' ? new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }) : original(input, init),
     )
     renderApp('/chat/7', <App />)
     const header = (await screen.findByRole('heading', { name: 'Plan my week', level: 1 })).closest('div')!.parentElement!

@@ -282,12 +282,77 @@ export const postMessage = (conversationId: number, content: string) =>
 export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>
   request<TaskInfo>(`/conversations/${conversationId}/messages/${messageId}/task`, { signal })
 
-/** Opens the task's Server-Sent Events stream; `lastEventId` resumes after that event. */
+/** Opens the worker task's Server-Sent Events stream; `lastEventId` resumes after that event. */
 export const openTaskEvents = (taskId: number, lastEventId: string | undefined, signal: AbortSignal) =>
-  send(`/tasks/${taskId}/events`, {
+  send(`/worker-tasks/${taskId}/events`, {
     signal,
     headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
   })
+
+/* Delegated tasks */
+
+export type TaskTriggerKind = 'manual' | 'schedule' | 'webhook'
+export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'scheduled' | 'listening' | 'paused'
+
+export type TaskExecution = {
+  id: number
+  status: TaskStatus
+  attempts: number
+  created_at: string
+  finished_at: string | null
+  prompt_preview: string
+}
+
+export type DelegatedTask = {
+  id: number
+  title: string
+  instructions: string
+  subagent_name: string
+  trigger_kind: TaskTriggerKind
+  schedule_cron: string | null
+  schedule_timezone: string | null
+  next_run_at: string | null
+  last_run_at: string | null
+  enabled: boolean
+  status: DelegatedTaskStatus
+  conversation_id: number
+  webhook_configured: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type DelegatedTaskDetail = DelegatedTask & { executions: TaskExecution[] }
+
+export type DelegatedTaskCreateResult = DelegatedTask & {
+  webhook_token: string | null
+  webhook_path: string | null
+}
+
+export type DelegatedTaskCreate = {
+  title: string
+  instructions: string
+  subagent_name?: string
+  trigger_kind: TaskTriggerKind
+  schedule_cron?: string | null
+  schedule_timezone?: string | null
+}
+
+export const listTasks = (signal?: AbortSignal) => request<DelegatedTask[]>('/tasks', { signal })
+
+export const getTask = (taskId: number, signal?: AbortSignal) =>
+  request<DelegatedTaskDetail>(`/tasks/${taskId}`, { signal })
+
+export const createTask = (payload: DelegatedTaskCreate) =>
+  request<DelegatedTaskCreateResult>('/tasks', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateTask = (taskId: number, payload: { enabled: boolean }) =>
+  request<DelegatedTask>(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) })
+
+/** Queues a follow-up message in the task conversation after the current turn. */
+export const postTaskMessage = (taskId: number, content: string) =>
+  request<ServerMessage>(`/tasks/${taskId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+
+export const deleteTask = (taskId: number) => request<null>(`/tasks/${taskId}`, { method: 'DELETE' })
 
 /* Model providers */
 

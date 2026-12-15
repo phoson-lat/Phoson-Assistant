@@ -2,7 +2,7 @@ import { ApiError, openTaskEvents } from '@/lib/api'
 import { createSseParser } from '@/lib/sse'
 
 /*
- * Follows an agent task through GET /api/tasks/{id}/events. Events are stored by
+ * Follows a worker task through GET /api/worker-tasks/{id}/events. Events are stored by
  * the server, so a dropped connection resumes from the last processed event with
  * Last-Event-ID and nothing is lost or repeated.
  */

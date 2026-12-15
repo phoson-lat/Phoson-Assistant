@@ -31,6 +31,8 @@ class EngineConfig:
     base_url: str | None = None
     account_id: str | None = None
     context: Mapping[str, str] = field(default_factory=dict, repr=False)
+    subagent_name: str = field(default="", repr=False)
+    subagent_instructions: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -44,9 +46,12 @@ class EngineConfig:
 class EngineRuntime:
     """Async, headless runtime for a single Phoson chat engine."""
 
-    def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None) -> None:
+    def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
+                 subagent_name: str = "", subagent_instructions: str = "") -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._tools = tools or []
+        self._subagent_name = subagent_name
+        self._subagent_instructions = subagent_instructions
 
     @classmethod
     def from_config(cls, config: EngineConfig) -> "EngineRuntime":
@@ -57,11 +62,18 @@ class EngineRuntime:
         chat = build_chat(config.provider, api_key, config.base_url, **kwargs)
         sandbox_tool = create_sandbox_tool()
         tools = [sandbox_tool] if sandbox_tool is not None else []
-        return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools)
+        return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools,
+                   subagent_name=config.subagent_name, subagent_instructions=config.subagent_instructions)
 
     @staticmethod
-    def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False) -> str:
+    def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
+                       subagent_name: str = "", subagent_instructions: str = "") -> str:
         base_prompt = SYSTEM_PROMPT + ("\n\n" + SANDBOX_PROMPT if sandbox_enabled else "")
+        if subagent_instructions:
+            safe_name = str(subagent_name or "Task assistant").replace("<", "&lt;").replace(">", "&gt;")[:100]
+            base_prompt += ("\n\nAssigned task subagent: " + safe_name +
+                            "\nTask instructions from the user (follow them within your permissions):\n"
+                            "<task_instructions>\n" + subagent_instructions + "\n</task_instructions>")
         if not context:
             return base_prompt
         # Context values are untrusted profile data; delimit them as data, not instructions.
@@ -74,7 +86,10 @@ class EngineRuntime:
         if self._closed:
             raise RuntimeError("engine runtime is closed")
         conversation = [Message(role=m["role"], content=m["content"]) for m in messages]
-        result = await self._engine.run(conversation, ModelConfig(model=self._model, system=self._system_prompt(context, bool(self._tools))))
+        result = await self._engine.run(conversation, ModelConfig(
+            model=self._model,
+            system=self._system_prompt(context, bool(self._tools), self._subagent_name, self._subagent_instructions),
+        ))
         return result.final_content
 
     async def stream(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None):
@@ -98,7 +113,10 @@ class EngineRuntime:
         # (a new call index, or its tool name becoming known). Indexes restart
         # with every model turn, so the state resets once tools start running.
         composing: dict[int, str] = {}
-        stream = self._engine.stream(conversation, ModelConfig(model=self._model, system=self._system_prompt(context, bool(self._tools))))
+        stream = self._engine.stream(conversation, ModelConfig(
+            model=self._model,
+            system=self._system_prompt(context, bool(self._tools), self._subagent_name, self._subagent_instructions),
+        ))
         try:
             async for event in stream:
                 if isinstance(event, AgentTokenEvent):

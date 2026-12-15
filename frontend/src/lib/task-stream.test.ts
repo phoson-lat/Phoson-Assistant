@@ -33,7 +33,7 @@ describe('followTask', () => {
     expect(deltas.join('')).toBe('Hello')
     expect(headerOf(fetchMock.mock.calls[0][1], 'Last-Event-ID')).toBeUndefined()
     expect(headerOf(fetchMock.mock.calls[2][1], 'Last-Event-ID')).toBe('2')
-    expect(String(fetchMock.mock.calls[2][0])).toBe('/api/tasks/7/events')
+    expect(String(fetchMock.mock.calls[2][0])).toBe('/api/worker-tasks/7/events')
   })
 
   it('reports a failed task', async () => {

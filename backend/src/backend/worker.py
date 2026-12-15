@@ -7,7 +7,7 @@ import inspect
 import json
 import signal
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import and_, exists, func, select, update
@@ -16,13 +16,16 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.integrations.engine import EngineConfig, EngineRuntime
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
+from backend.models.delegated_task import DelegatedTask
 from backend.models.provider_connection import ProviderConnection
 from backend.api.provider_connections import _safe_url
 from cryptography.fernet import Fernet, InvalidToken
 import os
-from backend.models.task import Task
-from backend.models.task_event import TaskEvent
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import User, UserPreferencesRecord
+from backend.tasks.scheduling import next_run_at
+from backend.tasks.service import enqueue_message
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -31,11 +34,11 @@ DEFAULT_RUN_TIMEOUT = 240
 
 
 def _next_sequence(session: Any, task_id: int) -> int:
-    return (session.scalar(select(func.coalesce(func.max(TaskEvent.sequence), 0)).where(TaskEvent.task_id == task_id)) or 0) + 1
+    return (session.scalar(select(func.coalesce(func.max(WorkerTaskEvent.sequence), 0)).where(WorkerTaskEvent.worker_task_id == task_id)) or 0) + 1
 
 
 def _event(session: Any, task_id: int, attempt: int, kind: str, data: dict) -> None:
-    session.add(TaskEvent(task_id=task_id, sequence=_next_sequence(session, task_id),
+    session.add(WorkerTaskEvent(worker_task_id=task_id, sequence=_next_sequence(session, task_id),
                           attempt=attempt, type=kind, data=data))
 
 
@@ -44,9 +47,9 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
     token = uuid.uuid4().hex
     with SessionLocal.begin() as session:
         # A crash during the final attempt must not leave a task running forever.
-        expired_final = session.scalars(select(Task).where(
-            Task.status == "running", Task.lease_expires_at < func.now(),
-            Task.attempts >= MAX_ATTEMPTS,
+        expired_final = session.scalars(select(WorkerTask).where(
+            WorkerTask.status == "running", WorkerTask.lease_expires_at < func.now(),
+            WorkerTask.attempts >= MAX_ATTEMPTS,
         ).with_for_update(skip_locked=True)).all()
         for expired in expired_final:
             _event(session, expired.id, expired.attempts, "task.failed", {"reason": "lease_expired"})
@@ -55,28 +58,28 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
             expired.lease_expires_at = None
         # Correlated form: a task is eligible only if no earlier nonterminal task
         # in the same conversation exists. Retry-exhausted tasks are terminal.
-        earlier = Task.__table__.alias("earlier_task")
+        earlier = WorkerTask.__table__.alias("earlier_task")
         earlier_pending = exists(select(earlier.c.id).where(
-            earlier.c.conversation_id == Task.conversation_id,
-            earlier.c.message_id < Task.message_id,
+            earlier.c.conversation_id == WorkerTask.conversation_id,
+            earlier.c.message_id < WorkerTask.message_id,
             earlier.c.status != "done",
             earlier.c.attempts < MAX_ATTEMPTS,
         ))
-        candidate = select(Task.id).where(
-            ((Task.status == "queued") | ((Task.status == "running") & (Task.lease_expires_at < func.now()))),
-            Task.attempts < MAX_ATTEMPTS,
+        candidate = select(WorkerTask.id).where(
+            ((WorkerTask.status == "queued") | ((WorkerTask.status == "running") & (WorkerTask.lease_expires_at < func.now()))),
+            WorkerTask.attempts < MAX_ATTEMPTS,
             ~earlier_pending,
-        ).order_by(Task.created_at, Task.id).with_for_update(skip_locked=True).limit(1)
+        ).order_by(WorkerTask.created_at, WorkerTask.id).with_for_update(skip_locked=True).limit(1)
         task_id = session.scalar(candidate)
         if task_id is None:
             return None
-        result = session.execute(update(Task).where(Task.id == task_id).values(
-            status="running", attempts=Task.attempts + 1, claim_token=token,
+        result = session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(
+            status="running", attempts=WorkerTask.attempts + 1, claim_token=token,
             lease_expires_at=func.now() + timedelta(seconds=lease_seconds),
         ))
         if result.rowcount != 1:
             return None
-        task = session.scalar(select(Task).where(Task.id == task_id).with_for_update())
+        task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id).with_for_update())
         _event(session, task_id, task.attempts, "attempt.started", {})
         return task_id, token
 
@@ -84,14 +87,17 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
 def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     """Load credentials; serialize ChatGPT rotating-token refresh by connection row."""
     with SessionLocal() as session:
-        row = session.execute(select(Conversation.user_id, UserAgentModel.model, ProviderConnection).join(
+        row = session.execute(select(Conversation.id, Conversation.user_id, UserAgentModel.model, ProviderConnection).join(
             UserAgentModel, UserAgentModel.user_id == Conversation.user_id
         ).join(ProviderConnection, ProviderConnection.id == UserAgentModel.provider_connection_id
-        ).join(Task, Task.conversation_id == Conversation.id
-        ).where(Task.id == task_id, Task.claim_token == token)).one_or_none()
+        ).join(WorkerTask, WorkerTask.conversation_id == Conversation.id
+        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token)).one_or_none()
         if row is None:
             raise RuntimeError("No agent model is configured for task owner")
-        user_id, model, connection = row
+        conversation_id, user_id, model, connection = row
+        delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
+        subagent_name = delegated.subagent_name if delegated else ""
+        subagent_instructions = delegated.instructions if delegated else ""
         provider, connection_id, base_url = connection.provider, connection.id, connection.base_url
         encrypted = connection.encrypted_api_key
         user = session.get(User, user_id)
@@ -106,7 +112,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         from backend.integrations.chatgpt_credentials import get_chatgpt_tokens
         tokens = get_chatgpt_tokens(connection_id, user_id)
         return EngineConfig(model=model, api_key=tokens.access_token, provider=provider,
-                            base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context)
+                            base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
+                            subagent_name=subagent_name, subagent_instructions=subagent_instructions)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -119,12 +126,13 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     elif provider not in {"ollama", "vllm"}:
         raise RuntimeError("Selected provider connection has no API key")
     return EngineConfig(model=model, api_key=api_key, provider=provider,
-                        base_url=_safe_url(base_url, provider), context=context)
+                        base_url=_safe_url(base_url, provider), context=context,
+                        subagent_name=subagent_name, subagent_instructions=subagent_instructions)
 
 
 def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | None:
     with SessionLocal() as session:
-        task = session.scalar(select(Task).where(Task.id == task_id, Task.claim_token == token))
+        task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
         if task is None:
             return None
         boundary = session.get(Message, task.message_id)
@@ -139,8 +147,8 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | Non
 
 def _delta(task_id: int, token: str, text: str) -> bool:
     with SessionLocal.begin() as session:
-        task = session.scalar(select(Task).where(Task.id == task_id, Task.status == "running",
-                                                   Task.claim_token == token).with_for_update())
+        task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.status == "running",
+                                                   WorkerTask.claim_token == token).with_for_update())
         if task is None:
             return False
         _event(session, task_id, task.attempts, "assistant.delta", {"content": text})
@@ -196,8 +204,8 @@ def _tool_event_data(event: dict) -> dict:
 
 def _tool_event(task_id: int, token: str, event: dict) -> bool:
     with SessionLocal.begin() as session:
-        task = session.scalar(select(Task).where(
-            Task.id == task_id, Task.status == "running", Task.claim_token == token,
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
         ).with_for_update())
         if task is None:
             return False
@@ -207,8 +215,8 @@ def _tool_event(task_id: int, token: str, event: dict) -> bool:
 
 def _complete(task_id: int, token: str, conversation_id: int, response: str) -> bool:
     with SessionLocal.begin() as session:
-        task = session.scalar(select(Task).where(
-            Task.id == task_id, Task.status == "running", Task.claim_token == token,
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
         ).with_for_update())
         if task is None:
             return False
@@ -222,17 +230,45 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str) -> 
 
 def _fail(task_id: int, token: str, error: BaseException) -> None:
     with SessionLocal.begin() as session:
-        task = session.scalar(select(Task).where(
-            Task.id == task_id, Task.status == "running", Task.claim_token == token,
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
         ).with_for_update())
         if task is None:
-            logger.info("Task claim is stale; ignoring failure task_id=%s", task_id)
+            logger.info("WorkerTask claim is stale; ignoring failure task_id=%s", task_id)
             return
         task.status = "failed" if task.attempts >= MAX_ATTEMPTS else "queued"
         _event(session, task_id, task.attempts, "task.failed" if task.status == "failed" else "attempt.failed", {})
         task.claim_token = None
         task.lease_expires_at = None
-        logger.warning("Task execution failed task_id=%s attempt=%s error_type=%s", task_id, task.attempts, type(error).__name__)
+        logger.warning("WorkerTask execution failed task_id=%s attempt=%s error_type=%s", task_id, task.attempts, type(error).__name__)
+
+
+SCHEDULER_BATCH = 20
+
+
+def enqueue_due_tasks(now: datetime | None = None) -> int:
+    """Create one queued run for each scheduled task whose next_run_at is due."""
+    now = now or datetime.now(timezone.utc)
+    with SessionLocal.begin() as session:
+        due = session.scalars(select(DelegatedTask).where(
+            DelegatedTask.trigger_kind == "schedule",
+            DelegatedTask.enabled.is_(True),
+            DelegatedTask.next_run_at.is_not(None),
+            DelegatedTask.next_run_at <= now,
+        ).order_by(DelegatedTask.next_run_at, DelegatedTask.id)
+         .with_for_update(skip_locked=True).limit(SCHEDULER_BATCH)).all()
+        count = 0
+        for task in due:
+            try:
+                upcoming = next_run_at(task.schedule_cron or "", task.schedule_timezone or "UTC", after=now)
+            except Exception:
+                logger.warning("Scheduled task has an invalid cron expression task_id=%s", task.id)
+                continue
+            enqueue_message(session, task.conversation_id, task.instructions, {"trigger": "schedule"})
+            task.next_run_at = upcoming
+            task.last_run_at = now
+            count += 1
+        return count
 
 
 async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT) -> bool:
@@ -240,18 +276,18 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
     if claimed is None:
         return False
     task_id, token = claimed
-    logger.info("Task claimed task_id=%s", task_id)
+    logger.info("WorkerTask claimed task_id=%s", task_id)
     try:
         snapshot = await asyncio.to_thread(_history, task_id, token)
         if snapshot is None:
-            logger.info("Task claim became stale task_id=%s", task_id)
+            logger.info("WorkerTask claim became stale task_id=%s", task_id)
             return True
         conversation_id, history = snapshot
         config = None
         if runtime is None:
             config = await asyncio.to_thread(_task_engine_config, task_id, token)
             if config is None:
-                raise RuntimeError("Task claim became stale")
+                raise RuntimeError("WorkerTask claim became stale")
             task_runtime = EngineRuntime.from_config(config)
         else:
             task_runtime = runtime
@@ -270,12 +306,12 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             async for delta in stream:
                 if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
-                        raise RuntimeError("Task claim is stale")
+                        raise RuntimeError("WorkerTask claim is stale")
                     continue
                 if not isinstance(delta, str):
                     raise TypeError("Engine stream yielded unsupported data")
                 if not await asyncio.to_thread(_delta, task_id, token, delta):
-                    raise RuntimeError("Task claim is stale")
+                    raise RuntimeError("WorkerTask claim is stale")
                 chunks.append(delta)
         try:
             await asyncio.wait_for(collect(), timeout=timeout)
@@ -285,7 +321,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
         response = "".join(chunks)
         completed = await asyncio.to_thread(_complete, task_id, token, conversation_id, response)
         if completed:
-            logger.info("Task completed task_id=%s", task_id)
+            logger.info("WorkerTask completed task_id=%s", task_id)
         else:
             logger.info("Discarded stale task result task_id=%s", task_id)
     except asyncio.CancelledError:
@@ -306,6 +342,12 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
         except (NotImplementedError, RuntimeError):
             pass
     while not stopping.is_set():
+        try:
+            scheduled = await asyncio.to_thread(enqueue_due_tasks)
+            if scheduled:
+                logger.info("Enqueued scheduled task runs count=%s", scheduled)
+        except Exception:
+            logger.exception("Scheduler tick failed")
         if not await process_one(timeout=timeout):
             try:
                 await asyncio.wait_for(stopping.wait(), timeout=poll_interval)

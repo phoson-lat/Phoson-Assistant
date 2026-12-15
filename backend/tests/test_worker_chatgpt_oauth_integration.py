@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.user import Base, User
 from backend.models.conversation import Conversation, Message
-from backend.models.task import Task
+from backend.models.worker_task import WorkerTask
 from backend.models.provider_connection import ProviderConnection
 from backend.models.agent_model import UserAgentModel
 
@@ -44,7 +44,7 @@ class PostgreSQLChatGPTOAuthWorkerTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            session.query(Task).delete()
+            session.query(WorkerTask).delete()
             session.query(Message).delete()
             session.query(Conversation).delete()
             session.query(UserAgentModel).delete()
@@ -64,7 +64,7 @@ class PostgreSQLChatGPTOAuthWorkerTests(unittest.TestCase):
             message = Message(conversation_id=conversation.id, role="user", content="hello")
             session.add(message)
             session.flush()
-            task = Task(conversation_id=conversation.id, message_id=message.id, status="running", attempts=1,
+            task = WorkerTask(conversation_id=conversation.id, message_id=message.id, status="running", attempts=1,
                         claim_token="oauth-test")
             session.add(task)
             session.flush()

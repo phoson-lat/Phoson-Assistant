@@ -58,7 +58,7 @@ describe('LiveChat', () => {
       'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Plan my week') },
       'GET /api/conversations/7/messages': [ok([userMessage(11, 'Plan my week')]), ok([userMessage(11, 'Plan my week'), agentMessage(12, 'Here is **your** plan.')])],
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
-      'GET /api/tasks/5/events': () =>
+      'GET /api/worker-tasks/5/events': () =>
         sseResponse(
           sse(1, 'attempt.started', { attempt: 1 }),
           sse(2, 'assistant.delta', { attempt: 1, content: 'Here is ' }),
@@ -88,7 +88,7 @@ describe('LiveChat', () => {
       'GET /api/conversations/7/messages': [ok([agentMessage(10, 'Hi!')]), ok([agentMessage(10, 'Hi!'), userMessage(11, 'Tell me a joke'), agentMessage(12, 'Why did the cat sit on the laptop?')])],
       'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Tell me a joke') },
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
-      'GET /api/tasks/5/events': stream.response,
+      'GET /api/worker-tasks/5/events': stream.response,
     })
     renderChat('/chat/7')
     await screen.findByText('Hi!')
@@ -119,7 +119,7 @@ describe('LiveChat', () => {
     mockServer({
       'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
-      'GET /api/tasks/5/events': stream.response,
+      'GET /api/worker-tasks/5/events': stream.response,
     })
     renderChat('/chat/7')
     await act(async () => {
@@ -140,7 +140,7 @@ describe('LiveChat', () => {
       'GET /api/conversations/7/messages': [ok([userMessage(11, 'Hello')]), ok([userMessage(11, 'Hello'), agentMessage(12, 'Hello there')])],
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
       // Replayed from the first stored event.
-      'GET /api/tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 1 }), sse(2, 'assistant.delta', { attempt: 1, content: 'Hello there' }), sse(3, 'assistant.completed', { attempt: 1, content: 'Hello there' })),
+      'GET /api/worker-tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 1 }), sse(2, 'assistant.delta', { attempt: 1, content: 'Hello there' }), sse(3, 'assistant.completed', { attempt: 1, content: 'Hello there' })),
     })
     renderChat('/chat/7')
     // Wait for the final message, not the streamed partial text it replaces.
@@ -153,7 +153,7 @@ describe('LiveChat', () => {
     mockServer({
       'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 2 }),
-      'GET /api/tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 3 }), sse(2, 'task.failed', { attempt: 3 })),
+      'GET /api/worker-tasks/5/events': () => sseResponse(sse(1, 'attempt.started', { attempt: 3 }), sse(2, 'task.failed', { attempt: 3 })),
     })
     renderChat('/chat/7')
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not answer after 3 attempts/i)
@@ -181,7 +181,7 @@ describe('LiveChat', () => {
     mockServer({
       'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
-      'GET /api/tasks/5/events': openSseResponse().response,
+      'GET /api/worker-tasks/5/events': openSseResponse().response,
     })
     renderChat('/chat/7')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Waiting for the agent/), { timeout: 3000 })
@@ -217,7 +217,7 @@ describe('LiveChat', () => {
       mockServer({
         'GET /api/conversations/7/messages': [ok([userMessage(11, 'List my files')]), ok([userMessage(11, 'List my files'), agentMessage(12, 'Here are your files.')])],
         'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
-        'GET /api/tasks/5/events': stream.response,
+        'GET /api/worker-tasks/5/events': stream.response,
       })
       renderChat('/chat/7')
       await act(async () => {
@@ -261,7 +261,7 @@ describe('LiveChat', () => {
       mockServer({
         'GET /api/conversations/7/messages': [ok([userMessage(11, 'Check the sandbox')]), ok([userMessage(11, 'Check the sandbox'), agentMessage(12, 'Checked.')])],
         'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
-        'GET /api/tasks/5/events': () =>
+        'GET /api/worker-tasks/5/events': () =>
           sseResponse(
             sse(1, 'attempt.started', { attempt: 1 }),
             sse(2, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["nproc"]}', attempt: 1 }),
@@ -291,7 +291,7 @@ describe('LiveChat', () => {
       mockServer({
         'GET /api/conversations/7/messages': ok([userMessage(11, 'Hello')]),
         'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
-        'GET /api/tasks/5/events': stream.response,
+        'GET /api/worker-tasks/5/events': stream.response,
       })
       renderChat('/chat/7')
       await act(async () => {

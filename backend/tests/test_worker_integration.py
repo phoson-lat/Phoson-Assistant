@@ -24,8 +24,8 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.user import Base, User
 from backend.models.conversation import Conversation, Message
-from backend.models.task import Task
-from backend.models.task_event import TaskEvent
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
@@ -64,8 +64,8 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            session.execute(update(Task).values(status="failed"))
-            session.query(Task).delete()
+            session.execute(update(WorkerTask).values(status="failed"))
+            session.query(WorkerTask).delete()
             session.query(Message).delete()
             session.query(Conversation).delete()
             session.query(User).delete()
@@ -98,16 +98,16 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         return response.json()["id"]
 
     def test_task_stream_replays_all_pages_with_cursor_and_attempt(self):
-        from backend.models.task_event import TaskEvent
+        from backend.models.worker_task_event import WorkerTaskEvent
         conversation_id = self.create_conversation()
         message_id = self.post_message(conversation_id)
         with self.sessions.begin() as session:
-            task = session.scalar(select(Task).where(Task.message_id == message_id))
+            task = session.scalar(select(WorkerTask).where(WorkerTask.message_id == message_id))
             task.status = "done"
-            session.add_all(TaskEvent(task_id=task.id, sequence=i, attempt=2, type="delta", data={"n": i})
+            session.add_all(WorkerTaskEvent(worker_task_id=task.id, sequence=i, attempt=2, type="delta", data={"n": i})
                             for i in range(1, 206))
             task_id = task.id
-        response = self.client.get(f"/tasks/{task_id}/events", headers={"Last-Event-ID": "100"})
+        response = self.client.get(f"/worker-tasks/{task_id}/events", headers={"Last-Event-ID": "100"})
         self.assertEqual(response.status_code, 200)
         lines = response.text.splitlines()
         ids = [int(line[4:]) for line in lines if line.startswith("id: ")]
@@ -119,11 +119,11 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         conversation_id = self.create_conversation()
         task_id = self.post_message(conversation_id)
         self.app.dependency_overrides.pop(self.current_user, None)
-        self.assertEqual(self.client.get(f"/tasks/{task_id}/events").status_code, 401)
+        self.assertEqual(self.client.get(f"/worker-tasks/{task_id}/events").status_code, 401)
         self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
             id=self.user_id + 10000, display_name="Other", email="other@example.org", is_admin=False
         )
-        self.assertEqual(self.client.get(f"/tasks/{task_id}/events").status_code, 404)
+        self.assertEqual(self.client.get(f"/worker-tasks/{task_id}/events").status_code, 404)
 
     def test_delete_conversation_checks_owner_and_pending_then_cascades(self):
         conversation_id = self.create_conversation()
@@ -137,17 +137,17 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             id=self.user_id, display_name="Worker test", email="worker@example.org", is_admin=True
         )
         with self.sessions.begin() as session:
-            task = session.scalar(select(Task).where(Task.message_id == task_id))
+            task = session.scalar(select(WorkerTask).where(WorkerTask.message_id == task_id))
             task.status = "done"
-            session.add(TaskEvent(task_id=task.id, sequence=1, attempt=1, type="assistant.completed", data={}))
+            session.add(WorkerTaskEvent(worker_task_id=task.id, sequence=1, attempt=1, type="assistant.completed", data={}))
         response = self.client.delete(f"/conversations/{conversation_id}")
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.content, b"")
         self.assertEqual(self.client.delete(f"/conversations/{conversation_id}").status_code, 404)
         with self.sessions() as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(Message)), 0)
-            self.assertEqual(session.scalar(select(func.count()).select_from(Task)), 0)
-            self.assertEqual(session.scalar(select(func.count()).select_from(TaskEvent)), 0)
+            self.assertEqual(session.scalar(select(func.count()).select_from(WorkerTask)), 0)
+            self.assertEqual(session.scalar(select(func.count()).select_from(WorkerTaskEvent)), 0)
 
     def test_api_atomically_persists_user_message_and_task_and_rejects_duplicate_pending(self):
         conversation_id = self.create_conversation()
@@ -155,7 +155,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         rejected = self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "again"})
         self.assertEqual(rejected.status_code, 409)
         with self.sessions() as session:
-            task = session.scalar(select(Task).where(Task.message_id == message_id))
+            task = session.scalar(select(WorkerTask).where(WorkerTask.message_id == message_id))
             self.assertEqual((task.status, task.attempts), ("queued", 0))
             self.assertEqual(session.scalar(select(func.count()).select_from(Message)), 1)
 
@@ -172,7 +172,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             self.assertTrue(asyncio.run(__import__("backend.worker", fromlist=["process_one"]).process_one(runtime)))
             self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello"})
             with self.sessions() as session:
-                task = session.scalar(select(Task))
+                task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("done", 1))
                 self.assertIsNone(task.claim_token)
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "hello back")
@@ -194,7 +194,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         with patch.object(worker, "SessionLocal", self.sessions):
             self.assertTrue(asyncio.run(worker.process_one(Runtime())))
         with self.sessions() as session:
-            events = session.scalars(select(TaskEvent).order_by(TaskEvent.sequence)).all()
+            events = session.scalars(select(WorkerTaskEvent).order_by(WorkerTaskEvent.sequence)).all()
             tools = [e for e in events if e.type.startswith("tool.")]
             self.assertEqual([e.type for e in tools], ["tool.composing", "tool.started", "tool.completed"])
             self.assertEqual(tools[0].data, {"tool": "sandbox_exec", "index": 0})
@@ -217,7 +217,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             for attempt in range(worker.MAX_ATTEMPTS):
                 self.assertTrue(asyncio.run(worker.process_one(BrokenRuntime())))
             with self.sessions() as session:
-                task = session.scalar(select(Task))
+                task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("failed", worker.MAX_ATTEMPTS))
 
     def test_expired_claim_is_reclaimed_and_stale_token_is_fenced(self):
@@ -227,7 +227,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         with patch.object(worker, "SessionLocal", self.sessions):
             first_id, old_token = worker._claim(lease_seconds=1)
             with self.sessions.begin() as session:
-                session.execute(update(Task).where(Task.id == first_id).values(lease_expires_at=func.now() - timedelta(seconds=1)))
+                session.execute(update(WorkerTask).where(WorkerTask.id == first_id).values(lease_expires_at=func.now() - timedelta(seconds=1)))
             second_id, new_token = worker._claim()
             self.assertEqual(first_id, second_id)
             self.assertNotEqual(old_token, new_token)
