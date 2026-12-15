@@ -67,6 +67,9 @@ def create_agent_tool(
     def handler(args: dict, context=None):
         if not isinstance(args, dict):
             raise ValueError("Agent arguments must be an object")
+        if "provider_connection_id" in args or "model" in args:
+            # Credentials are the user's choice: models are set in the Agents page, never by an agent.
+            raise ValueError("The user chooses an agent's model in the Agents page")
         try:
             payload = AgentCreate.model_validate(args)
         except ValidationError as exc:

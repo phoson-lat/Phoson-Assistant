@@ -8,7 +8,8 @@ import AgentsPage from './AgentsPage'
 const at = '2026-12-15T15:00:00Z'
 
 const agent = (id: number, name: string, extra: Partial<Agent> = {}): Agent => ({
-  id, name, role: '', instructions: '', goals: '', is_primary: false, task_count: 0, running_count: 0, queued_count: 0,
+  id, name, role: '', instructions: '', goals: '', is_primary: false,
+  provider_connection_id: null, provider_connection_name: null, provider: null, model: null, task_count: 0, running_count: 0, queued_count: 0,
   created_at: at, updated_at: at, ...extra,
 })
 
@@ -66,7 +67,39 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('listitem', { name: 'Briefer' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Briefer joined your team.')
     const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/agents')
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ name: 'Briefer', role: 'Writes the morning brief', instructions: '', goals: '' })
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      name: 'Briefer', role: 'Writes the morning brief', instructions: '', goals: '', provider_connection_id: null, model: null,
+    })
+  })
+
+  it('gives an agent its own provider and model', async () => {
+    const connection = { id: 7, name: 'OpenRouter', provider: 'openrouter', base_url: '', has_api_key: true, created_at: at, updated_at: at }
+    const updated = { ...writer, provider_connection_id: 7, provider_connection_name: 'OpenRouter', provider: 'openrouter', model: 'deepseek/deepseek-v4' }
+    const fetchMock = mockServer({
+      'GET /api/agents': { status: 200, body: [primary, writer] },
+      'GET /api/users/me/provider-connections': { status: 200, body: [connection] },
+      'GET /api/users/me/provider-connections/7/models': { status: 200, body: [{ id: 'deepseek/deepseek-v4', name: 'DeepSeek V4' }] },
+      'PATCH /api/agents/3': { status: 200, body: updated },
+    })
+    renderAt('/agents', '/agents', <AgentsPage />)
+    await screen.findByRole('listitem', { name: 'Writer' })
+    expect(within(card('Writer')).getByText('Default model')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Writer' }))
+    const provider = screen.getByLabelText('Provider')
+    await within(provider).findByRole('option', { name: 'OpenRouter' })
+    fireEvent.change(provider, { target: { value: '7' } })
+    await waitFor(() => expect(document.querySelector('#agent-model-options option[value="deepseek/deepseek-v4"]')).toHaveTextContent('DeepSeek V4'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a model for this provider.')
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'deepseek v4' } })
+    expect(screen.getByText(/Not in this provider's model list/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'deepseek/deepseek-v4' } })
+    expect(screen.queryByText(/Not in this provider's model list/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(within(card('Writer')).getByText('deepseek-v4')).toBeInTheDocument())
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ provider_connection_id: 7, model: 'deepseek/deepseek-v4' })
   })
 
   it('edits the primary agent and shows server errors', async () => {
@@ -84,6 +117,8 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('You already have an agent with this name')
     const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ name: 'Writer', role: 'Primary assistant' })
+    expect(JSON.parse(String(call?.[1]?.body))).not.toHaveProperty('model')
+    expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument()
   })
 
   it('deletes an agent without tasks after confirming, and blocks one with tasks', async () => {

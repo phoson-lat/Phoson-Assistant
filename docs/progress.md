@@ -39,7 +39,8 @@
 - Authenticated API: `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/{id}`. Listing includes task counts and running/queued runs (the primary agent also counts its chats). The primary agent cannot be deleted; an agent that owns tasks cannot be deleted. At most 20 agents per user.
 - The system prompt carries the running agent's profile (name, role, instructions, goals) as delimited, escaped data. In chat, the primary agent also sees the names and roles of the other agents it can delegate to.
 - Primary agent `create_agent` tool: creates an agent with a name and role only when the user explicitly asks; not available in task conversations; disable with `AGENT_CREATION_ENABLED=false`. Tool calls appear in chat as "creating agent".
-- Frontend Agents page: team cards with live working state, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete.
+- Each non-primary agent may use its own provider connection and model (validated as the user's); otherwise it uses the user's default model. The primary agent always uses the default model, which the chat model picker changes. Deleting a provider connection moves its agents back to the default. `create_agent` cannot set a model.
+- Frontend Agents page: team cards with live working state and model, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete with a provider and a searchable model field.
 
 ### Delegated Tasks
 
@@ -69,18 +70,19 @@
 
 ### Database migrations
 
-`0001` through `0015` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0016` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
 - `0014_worker_retry_after`: adds `retry_after` to `worker_tasks` for retry backoff.
 - `0015_agents`: creates `agents` with a primary agent per user, turns each distinct task subagent name into an agent, and replaces `delegated_tasks.subagent_name` with `agent_id`.
+- `0016_agent_model`: optional `provider_connection_id` (set to null when the provider is deleted) and `model` on `agents`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **123 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **125 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **160 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **161 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

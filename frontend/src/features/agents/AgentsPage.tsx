@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
+import { ArrowRight, Cpu, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, StatusBadge, useNotice } from '@/components/page'
@@ -9,7 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { ApiError, createAgent, deleteAgent, listAgents, updateAgent, type Agent, type AgentInput } from '@/lib/api'
+import {
+  ApiError, createAgent, deleteAgent, listAgents, listProviderConnections, listProviderModels, updateAgent,
+  type Agent, type AgentInput, type ProviderConnection, type ProviderModel,
+} from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { AgentAvatar, AgentPulse } from '@/features/tasks/task-ui'
 
@@ -23,6 +26,9 @@ function activityLabel(agent: Agent) {
   if (agent.queued_count > 0) return `${plural(agent.queued_count, 'run')} queued`
   return 'Idle'
 }
+
+/** Model ids are often "vendor/model"; the last part reads best. */
+const shortModel = (id: string) => id.split('/').pop() ?? id
 
 const avatarStatus = (agent: Agent) => (agent.running_count > 0 ? 'running' : agent.queued_count > 0 ? 'queued' : 'paused')
 
@@ -106,6 +112,17 @@ function AgentCard({
         </div>
       )}
 
+      <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground" title={agent.model ?? undefined}>
+        <Cpu className="size-3 shrink-0" />
+        {agent.model ? (
+          <span className="truncate">
+            <span className="text-foreground/80">{shortModel(agent.model)}</span> · {agent.provider_connection_name}
+          </span>
+        ) : (
+          'Default model'
+        )}
+      </p>
+
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4 text-xs">
         <span className={cn(working ? 'font-medium text-violet-soft' : 'text-muted-foreground')} style={working ? shimmerTextStyle : undefined}>
           {activityLabel(agent)}
@@ -134,7 +151,85 @@ function AgentCard({
   )
 }
 
-const emptyForm: AgentInput = { name: '', role: '', instructions: '', goals: '' }
+type Profile = Pick<AgentInput, 'name' | 'role' | 'instructions' | 'goals'>
+
+const emptyForm: Profile = { name: '', role: '', instructions: '', goals: '' }
+
+const selectClass =
+  'border-input dark:bg-input/30 h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-[3px]'
+
+type ModelList = { status: 'idle' | 'loading' | 'ready' | 'error'; models: ProviderModel[] }
+
+/** Provider and model for one agent: the default model, or a model from one of the user's providers. */
+function ModelField({
+  connectionId,
+  model,
+  onConnection,
+  onModel,
+}: {
+  connectionId: string
+  model: string
+  onConnection: (value: string) => void
+  onModel: (value: string) => void
+}) {
+  const [connections, setConnections] = useState<ProviderConnection[]>([])
+  const [list, setList] = useState<ModelList>({ status: 'idle', models: [] })
+
+  useEffect(() => {
+    listProviderConnections().then(setConnections).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!connectionId) {
+      setList({ status: 'idle', models: [] })
+      return
+    }
+    const abort = new AbortController()
+    setList({ status: 'loading', models: [] })
+    listProviderModels(Number(connectionId), abort.signal)
+      .then(models => setList({ status: 'ready', models }))
+      // Some providers cannot list models; the id can still be typed.
+      .catch(() => !abort.signal.aborted && setList({ status: 'error', models: [] }))
+    return () => abort.abort()
+  }, [connectionId])
+
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="space-y-1.5">
+        <Label htmlFor="agent-provider">Provider</Label>
+        <select id="agent-provider" value={connectionId} onChange={event => onConnection(event.target.value)} className={selectClass}>
+          <option value="">Default model</option>
+          {connections.map(connection => (
+            <option key={connection.id} value={String(connection.id)}>{connection.name}</option>
+          ))}
+        </select>
+      </div>
+      {connectionId && (
+        <div className="space-y-1.5">
+          <Label htmlFor="agent-model">Model</Label>
+          {/* Providers like OpenRouter list hundreds of models: type to filter the suggestions. */}
+          <Input
+            id="agent-model"
+            value={model}
+            onChange={event => onModel(event.target.value)}
+            list="agent-model-options"
+            maxLength={200}
+            autoComplete="off"
+            placeholder={list.status === 'loading' ? 'Loading models…' : list.status === 'ready' ? 'Search or type a model id' : 'Model id'}
+          />
+          {list.status === 'ready' && model.trim() && !list.models.some(item => item.id === model.trim()) && (
+            <p className="text-xs text-warning">Not in this provider's model list; check the id before saving.</p>
+          )}
+          <datalist id="agent-model-options">
+            {list.models.map(item => (
+              <option key={item.id} value={item.id}>{item.name}</option>
+            ))}
+          </datalist>
+        </div>
+      )}
+    </div>
+  )
+}
 
 function AgentDialog({
   open,
@@ -148,27 +243,39 @@ function AgentDialog({
   onOpenChange: (open: boolean) => void
   onSaved: (agent: Agent, created: boolean) => void
 }) {
-  const [form, setForm] = useState<AgentInput>(emptyForm)
+  const [form, setForm] = useState<Profile>(emptyForm)
+  const [connectionId, setConnectionId] = useState('')
+  const [model, setModel] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!open) return
     setForm(agent ? { name: agent.name, role: agent.role, instructions: agent.instructions, goals: agent.goals } : emptyForm)
+    setConnectionId(agent?.provider_connection_id ? String(agent.provider_connection_id) : '')
+    setModel(agent?.model ?? '')
     setError('')
   }, [open, agent])
 
-  const field = (key: keyof AgentInput) => ({
+  const field = (key: keyof Profile) => ({
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm(current => ({ ...current, [key]: event.target.value })),
   })
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (connectionId && !model.trim()) {
+      setError('Choose a model for this provider.')
+      return
+    }
+    // The primary agent always uses the default model, so its form has no model to send.
+    const payload: AgentInput = agent?.is_primary
+      ? form
+      : { ...form, provider_connection_id: connectionId ? Number(connectionId) : null, model: connectionId ? model.trim() : null }
     setSaving(true)
     setError('')
     try {
-      const saved = agent ? await updateAgent(agent.id, form) : await createAgent(form)
+      const saved = agent ? await updateAgent(agent.id, payload) : await createAgent(payload)
       onSaved(saved, !agent)
       onOpenChange(false)
     } catch (failure) {
@@ -211,6 +318,24 @@ function AgentDialog({
             <Label htmlFor="agent-goals">Goals</Label>
             <Textarea id="agent-goals" {...field('goals')} maxLength={5000} rows={2} placeholder="What it is trying to achieve over time." />
           </div>
+          {agent?.is_primary ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Cpu className="size-3" />
+              Uses your default model. Change it from the model picker in chat.
+            </p>
+          ) : (
+            open && (
+              <ModelField
+                connectionId={connectionId}
+                model={model}
+                onConnection={value => {
+                  setConnectionId(value)
+                  setModel('')
+                }}
+                onModel={setModel}
+              />
+            )
+          )}
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>

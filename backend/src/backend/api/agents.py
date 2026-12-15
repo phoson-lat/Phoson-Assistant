@@ -12,19 +12,36 @@ from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.delegated_task import DelegatedTask
+from backend.models.provider_connection import ProviderConnection
 from backend.schemas.agent import AgentCreate, AgentUpdate, AgentView
 from backend.schemas.auth import CurrentUser
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 NAME_TAKEN = "You already have an agent with this name"
+PRIMARY_MODEL = "The primary agent uses your default model; change it from the chat model picker"
+MODEL_FIELDS = ("provider_connection_id", "model")
+
+
+def _check_connection(session, user_id: int, connection_id: int | None) -> None:
+    if connection_id is None:
+        return
+    owned = session.scalar(select(ProviderConnection.id).where(
+        ProviderConnection.id == connection_id, ProviderConnection.user_id == user_id))
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Provider connection not found")
 
 
 def agent_view(agent: Agent, activity: AgentActivity | None = None) -> AgentView:
     activity = activity or AgentActivity()
+    connection = agent.provider_connection
     return AgentView(
         id=agent.id, name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals,
-        is_primary=agent.is_primary, task_count=activity.task_count, running_count=activity.running_count,
+        is_primary=agent.is_primary,
+        provider_connection_id=connection.id if connection else None,
+        provider_connection_name=connection.name if connection else None,
+        provider=connection.provider if connection else None,
+        model=agent.model if connection else None, task_count=activity.task_count, running_count=activity.running_count,
         queued_count=activity.queued_count, created_at=agent.created_at, updated_at=agent.updated_at,
     )
 
@@ -46,6 +63,7 @@ def create_agent(payload: AgentCreate, user: CurrentUser = Depends(current_user)
                 raise HTTPException(status_code=409, detail=f"Agent limit reached ({MAX_AGENTS})")
             if find_agent_by_name(session, user.id, payload.name) is not None:
                 raise HTTPException(status_code=409, detail=NAME_TAKEN)
+            _check_connection(session, user.id, payload.provider_connection_id)
             agent = Agent(user_id=user.id, **payload.model_dump())
             session.add(agent)
             session.flush()
@@ -72,7 +90,15 @@ def update_agent(agent_id: int, payload: AgentUpdate, user: CurrentUser = Depend
             agent = find_owned_agent(session, agent_id, user.id, for_update=True)
             if agent is None:
                 raise HTTPException(status_code=404, detail="Agent not found")
-            changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+            sent = payload.model_dump(exclude_unset=True)
+            # Profile fields ignore nulls; the model pair may be null to go back to the default model.
+            changes = {key: value for key, value in sent.items() if value is not None or key in MODEL_FIELDS}
+            if any(key in changes for key in MODEL_FIELDS):
+                if not all(key in changes for key in MODEL_FIELDS):
+                    raise HTTPException(status_code=422, detail="Send provider_connection_id and model together")
+                if agent.is_primary and changes["provider_connection_id"] is not None:
+                    raise HTTPException(status_code=409, detail=PRIMARY_MODEL)
+                _check_connection(session, user.id, changes["provider_connection_id"])
             if "name" in changes:
                 other = find_agent_by_name(session, user.id, changes["name"])
                 if other is not None and other.id != agent.id:

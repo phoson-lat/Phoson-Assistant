@@ -111,14 +111,12 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
 def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     """Load credentials; serialize ChatGPT rotating-token refresh by connection row."""
     with SessionLocal.begin() as session:
-        row = session.execute(select(Conversation.id, Conversation.user_id, UserAgentModel.model, ProviderConnection).join(
-            UserAgentModel, UserAgentModel.user_id == Conversation.user_id
-        ).join(ProviderConnection, ProviderConnection.id == UserAgentModel.provider_connection_id
-        ).join(WorkerTask, WorkerTask.conversation_id == Conversation.id
+        row = session.execute(select(Conversation.id, Conversation.user_id).join(
+            WorkerTask, WorkerTask.conversation_id == Conversation.id
         ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token)).one_or_none()
         if row is None:
-            raise RuntimeError("No agent model is configured for task owner")
-        conversation_id, user_id, model, connection = row
+            raise RuntimeError("Task is no longer claimed by this worker")
+        conversation_id, user_id = row
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
@@ -126,6 +124,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         task_instructions = delegated.instructions if delegated else ""
         # Only the primary agent delegates, so only it needs to know the rest of the team.
         team = () if delegated else tuple(_profile(item) for item in list_agents(session, user_id) if item.id != owner.id)
+        model, connection = _agent_model(session, owner, user_id)
         provider, connection_id, base_url = connection.provider, connection.id, connection.base_url
         encrypted = connection.encrypted_api_key
         user = session.get(User, user_id)
@@ -160,6 +159,24 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         agent=agent, task_instructions=task_instructions, team=team,
                         user_id=user_id, conversation_id=conversation_id,
                         allow_task_creation=delegated is None)
+
+
+def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection]:
+    """The agent's own provider and model, or the user's default model.
+
+    The primary agent always uses the default, which the chat model picker changes.
+    """
+    if not owner.is_primary and owner.provider_connection_id is not None and owner.model:
+        connection = session.scalar(select(ProviderConnection).where(
+            ProviderConnection.id == owner.provider_connection_id, ProviderConnection.user_id == user_id))
+        if connection is not None:
+            return owner.model, connection
+    row = session.execute(select(UserAgentModel.model, ProviderConnection).join(
+        ProviderConnection, ProviderConnection.id == UserAgentModel.provider_connection_id
+    ).where(UserAgentModel.user_id == user_id)).one_or_none()
+    if row is None:
+        raise RuntimeError("No agent model is configured for task owner")
+    return row[0], row[1]
 
 
 def _profile(agent) -> AgentProfile:

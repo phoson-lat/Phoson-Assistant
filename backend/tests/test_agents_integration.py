@@ -156,6 +156,8 @@ class PostgreSQLAgentTests(unittest.TestCase):
             tool.handler({"name": "No role"})
         with self.assertRaises(ValueError):
             tool.handler({"name": "X", "role": "Y", "is_primary": True})
+        with self.assertRaisesRegex(ValueError, "Agents page"):
+            tool.handler({"name": "X", "role": "Y", "provider_connection_id": 1, "model": "m"})
 
         agent = self.client.get("/agents").json()[1]
         task = self.client.post("/tasks", json={"title": "T", "instructions": "I", "agent_id": agent["id"]}).json()

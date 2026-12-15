@@ -50,7 +50,8 @@ const failedTask: DelegatedTask = {
 }
 
 const agent = (id: number, name: string, extra: Partial<Agent> = {}): Agent => ({
-  id, name, role: '', instructions: '', goals: '', is_primary: false, task_count: 0, running_count: 0, queued_count: 0,
+  id, name, role: '', instructions: '', goals: '', is_primary: false,
+  provider_connection_id: null, provider_connection_name: null, provider: null, model: null, task_count: 0, running_count: 0, queued_count: 0,
   created_at: at, updated_at: at, ...extra,
 })
 

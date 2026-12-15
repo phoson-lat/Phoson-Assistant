@@ -299,6 +299,11 @@ export type Agent = {
   instructions: string
   goals: string
   is_primary: boolean
+  /** The agent's own provider and model; all null when it uses the default model. */
+  provider_connection_id: number | null
+  provider_connection_name: string | null
+  provider: ProviderId | null
+  model: string | null
   task_count: number
   running_count: number
   queued_count: number
@@ -306,7 +311,15 @@ export type Agent = {
   updated_at: string
 }
 
-export type AgentInput = { name: string; role: string; instructions: string; goals: string }
+export type AgentInput = {
+  name: string
+  role: string
+  instructions: string
+  goals: string
+  /** Set both, or both null to use the default model. The primary agent always uses the default. */
+  provider_connection_id?: number | null
+  model?: string | null
+}
 
 export const listAgents = (signal?: AbortSignal) => request<Agent[]>('/agents', { signal })
 
