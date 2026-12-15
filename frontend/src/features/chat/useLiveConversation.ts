@@ -60,8 +60,11 @@ function applyEvent(current: PendingReply | null, event: TaskEvent): PendingRepl
  * streamed text differs (a retried model turn can leak partial text), keep the tools
  * and show the final text after them.
  */
+// The stored reply separates text around tool calls with blank lines; the parts already are.
+const squash = (text: string) => text.replace(/\s+/g, '')
+
 function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
-  if (replyText(parts) === content) return parts
+  if (squash(replyText(parts)) === squash(content)) return parts
   return [...parts.filter(part => part.kind !== 'text'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
 }
 

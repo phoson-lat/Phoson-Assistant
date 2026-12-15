@@ -105,9 +105,9 @@
 
 ## Verification
 
-- Backend tests with PostgreSQL: **155 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **157 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **170 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **172 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

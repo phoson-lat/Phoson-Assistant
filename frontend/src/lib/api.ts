@@ -236,8 +236,10 @@ export const updatePreferences = (patch: UserPreferencesPatch) =>
 /** The profile photo, or null when none was uploaded. Needs the bearer token, so it cannot be a plain <img src>. */
 export async function getAvatar(): Promise<Blob | null> {
   try {
-    return await (await send('/users/me/avatar', { headers: { Accept: 'image/*' } })).blob()
+    const response = await send('/users/me/avatar', { headers: { Accept: 'image/*' } })
+    return response.status === 204 ? null : await response.blob()
   } catch (error) {
+    // Older servers answer 404 when there is no photo.
     if (error instanceof ApiError && error.status === 404) return null
     throw error
   }

@@ -64,6 +64,9 @@ function useCollapsedNav() {
   return [collapsed, setCollapsed] as const
 }
 
+/** Sections still showing sample data; the rest work against the server. */
+const PREVIEW_SECTIONS = new Set(['channels', 'integrations'])
+
 function Layout() {
   const mobile = useIsMobile()
   const [navOpen, setNavOpen] = useState(false)
@@ -87,10 +90,12 @@ function Layout() {
             <span className="mx-2 opacity-40">/</span>
             <span className="text-foreground">{SECTION_TITLES[pathname.split('/')[1]] ?? 'Chat'}</span>
           </div>
-          <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-[0.7rem]">
-            <span className="size-1.5 rounded-full bg-warning" />
-            Preview
-          </span>
+          {PREVIEW_SECTIONS.has(pathname.split('/')[1]) && (
+            <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-[0.7rem]" title="This page is a design preview: it shows sample data and does not save changes.">
+              <span className="size-1.5 rounded-full bg-warning" />
+              Preview
+            </span>
+          )}
         </header>
         <UpdateBanner />
         <div className="min-h-0 flex-1 overflow-y-auto">

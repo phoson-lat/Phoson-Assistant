@@ -4,7 +4,7 @@ import os
 import secrets
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy.dialects.postgresql import insert
@@ -61,14 +61,15 @@ async def upload_avatar(file: UploadFile, user: CurrentUser = Depends(current_us
     return None
 
 
-@router.get("/users/me/avatar")
+@router.get("/users/me/avatar", responses={204: {"description": "No photo was uploaded"}})
 def get_avatar(user: CurrentUser = Depends(current_user)):
+    # No photo is the normal state, not an error: 204 keeps the browser console quiet.
     with SessionLocal() as session:
         avatar = session.get(Avatar, user.id)
         if avatar is None:
-            raise HTTPException(status_code=404, detail="Avatar not found")
+            return Response(status_code=204)
         filename, media_type = avatar.filename, avatar.media_type
     path = AVATAR_DIR / filename
     if not path.is_file():
-        raise HTTPException(status_code=404, detail="Avatar not found")
+        return Response(status_code=204)
     return FileResponse(path, media_type=media_type)

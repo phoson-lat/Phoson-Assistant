@@ -504,6 +504,9 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             if resume.get("text"):
                 chunks.append(resume["text"])
         requested: list[dict] = []
+        # Text after a tool call is a new paragraph of the stored reply, not a continuation
+        # of the sentence before it ("...the sandbox.Results:").
+        after_tool = bool(resume)
         config = None
         if runtime is None:
             config = await asyncio.to_thread(_task_engine_config, task_id, token)
@@ -518,7 +521,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 raise RuntimeError("WorkerTask claim is stale")
 
         async def collect():
-            nonlocal tools_ran
+            nonlocal tools_ran, after_tool
             stream_history = history
             if resume:
                 request = await _settle(task_runtime, settled, decision, emit)
@@ -543,6 +546,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
                     if delta["type"] == "tool.started":
                         tools_ran = True
+                        after_tool = True
                         segment.clear()
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
                         raise RuntimeError("WorkerTask claim is stale")
@@ -551,6 +555,10 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                     raise TypeError("Engine stream yielded unsupported data")
                 if not await asyncio.to_thread(_delta, task_id, token, delta):
                     raise RuntimeError("WorkerTask claim is stale")
+                if after_tool and delta.strip():
+                    if chunks and not "".join(chunks)[-1:].isspace() and not delta[:1].isspace():
+                        chunks.append("\n\n")
+                    after_tool = False
                 chunks.append(delta)
                 segment.append(delta)
 

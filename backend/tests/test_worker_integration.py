@@ -477,6 +477,23 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "current")
 
 
+    def test_text_after_a_tool_call_is_a_new_paragraph_of_the_stored_reply(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "check")
+
+        class TextAroundTools:
+            async def stream(self, history):
+                yield "Checking the sandbox."
+                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "args": {}}
+                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "success": True, "result": "ok"}
+                yield "Results:"
+                yield " all good."
+
+        self.run_worker(TextAroundTools())
+        with self.sessions() as session:
+            reply = session.scalar(select(Message.content).where(Message.role == "assistant"))
+        self.assertEqual(reply, "Checking the sandbox.\n\nResults: all good.")
+
     # ── Approvals ────────────────────────────────────────────────────────────
 
     def run_worker(self, runtime):
