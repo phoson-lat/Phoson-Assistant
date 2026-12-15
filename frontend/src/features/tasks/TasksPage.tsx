@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
-import { Activity, AlarmClock, CalendarClock, ChevronRight, Hand, ListChecks, Pause, Play, Plus, RefreshCw, Target, Trash2, Webhook } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router'
+import { Activity, AlarmClock, Bot, CalendarClock, ChevronRight, Hand, ListChecks, Pause, Play, Plus, RefreshCw, Target, Trash2, Webhook, X } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, Segmented, Stat, StatusBadge, useNotice, type Tone } from '@/components/page'
@@ -10,8 +10,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ApiError, createTask, deleteTask as removeTask, getTask, listTasks, postTaskMessage, updateTask,
-  type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
+  ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
+  type Agent, type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
   type TaskTriggerKind,
 } from '@/lib/api'
 import { useConversations, relativeTime } from '@/lib/conversations'
@@ -170,7 +170,7 @@ function TaskRow({
             <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground/80">{task.subagent_name}</span>
+            <span className="font-medium text-foreground/80">{task.agent_name}</span>
             <span className="flex items-center gap-1">
               <TriggerIcon className="size-3" />
               {triggerLabel(task)}
@@ -249,7 +249,7 @@ function TaskRow({
             }} />
           )}
 
-          <InstructAgent agentName={task.subagent_name} onSend={instruct} />
+          <InstructAgent agentName={task.agent_name} onSend={instruct} />
         </div>
       )}
     </li>
@@ -266,19 +266,29 @@ function CreateTaskDialog({
   open,
   onOpenChange,
   onCreated,
+  agents,
+  defaultAgentId,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (task: DelegatedTaskCreateResult) => void
+  agents: Agent[]
+  defaultAgentId: number | null
 }) {
   const [title, setTitle] = useState('')
   const [instructions, setInstructions] = useState('')
-  const [subagentName, setSubagentName] = useState('Task assistant')
+  // Empty means the primary agent, which the server picks when no owner is given.
+  const [agentId, setAgentId] = useState('')
   const [trigger, setTrigger] = useState<TaskTriggerKind>('manual')
   const [cron, setCron] = useState('')
   const [runAt, setRunAt] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+
+  // Opening the dialog from a filtered list preselects that agent.
+  useEffect(() => {
+    if (open) setAgentId(defaultAgentId ? String(defaultAgentId) : '')
+  }, [open, defaultAgentId])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -300,7 +310,7 @@ function CreateTaskDialog({
       const created = await createTask({
         title,
         instructions,
-        subagent_name: subagentName || undefined,
+        agent_id: agentId ? Number(agentId) : undefined,
         trigger_kind: trigger,
         schedule_cron: trigger === 'schedule' ? cron : null,
         run_at: trigger === 'once' ? runAt : null,
@@ -308,7 +318,6 @@ function CreateTaskDialog({
       onCreated(created)
       setTitle('')
       setInstructions('')
-      setSubagentName('Task assistant')
       setTrigger('manual')
       setCron('')
       setRunAt('')
@@ -329,7 +338,7 @@ function CreateTaskDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Create a durable task with its own conversation and assigned subagent.</DialogDescription>
+          <DialogDescription>Give one of your agents a mission. It runs in its own conversation.</DialogDescription>
         </DialogHeader>
         <form onSubmit={event => void submit(event)} className="space-y-3">
           <div className="space-y-1.5">
@@ -341,8 +350,20 @@ function CreateTaskDialog({
             <Textarea id="task-instructions" value={instructions} onChange={event => setInstructions(event.target.value)} maxLength={20000} rows={4} required />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="task-subagent">Subagent name</Label>
-            <Input id="task-subagent" value={subagentName} onChange={event => setSubagentName(event.target.value)} maxLength={100} />
+            <Label htmlFor="task-agent">Agent</Label>
+            <select
+              id="task-agent"
+              value={agentId}
+              onChange={event => setAgentId(event.target.value)}
+              className="border-input dark:bg-input/30 h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+            >
+              {agents.length === 0 && <option value="">Your primary agent</option>}
+              {agents.map(agent => (
+                <option key={agent.id} value={agent.is_primary ? '' : String(agent.id)}>
+                  {agent.name}{agent.role ? ` · ${agent.role}` : ''}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="task-trigger">Trigger</Label>
@@ -400,6 +421,22 @@ export default function TasksPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const [createOpen, setCreateOpen] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [params, setParams] = useSearchParams()
+  const agentFilter = Number(params.get('agent')) || null
+  const filteredAgent = agentFilter ? agents.find(agent => agent.id === agentFilter) : undefined
+
+  useEffect(() => {
+    const abort = new AbortController()
+    listAgents(abort.signal).then(setAgents).catch(() => {})
+    return () => abort.abort()
+  }, [reloadKey])
+
+  function clearAgentFilter() {
+    const next = new URLSearchParams(params)
+    next.delete('agent')
+    setParams(next, { replace: true })
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -437,8 +474,9 @@ export default function TasksPage() {
     listTasks().then(setTasks).catch(() => {})
   }
 
-  const visible = useMemo(() => tasks.filter(filterMatch[filter]), [tasks, filter])
-  const count = (predicate: (task: DelegatedTask) => boolean) => tasks.filter(predicate).length
+  const scoped = useMemo(() => (agentFilter ? tasks.filter(task => task.agent_id === agentFilter) : tasks), [tasks, agentFilter])
+  const visible = useMemo(() => scoped.filter(filterMatch[filter]), [scoped, filter])
+  const count = (predicate: (task: DelegatedTask) => boolean) => scoped.filter(predicate).length
 
   function onCreated(task: DelegatedTaskCreateResult) {
     setTasks(current => [task, ...current.filter(item => item.id !== task.id)])
@@ -474,7 +512,7 @@ export default function TasksPage() {
   async function instructAgent(task: DelegatedTask, content: string) {
     try {
       await postTaskMessage(task.id, content)
-      setNotice(`Instruction sent to ${task.subagent_name}.`)
+      setNotice(`Instruction sent to ${task.agent_name}.`)
       setTasks(current => current.map(item => (item.id === task.id ? { ...item, status: 'queued' } : item)))
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not send the instruction.')
@@ -536,6 +574,23 @@ export default function TasksPage() {
         />
       </div>
 
+      {agentFilter && (
+        <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] py-1 pr-1 pl-2.5 text-foreground">
+            <Bot className="size-3.5 text-violet-soft" />
+            Owned by {filteredAgent?.name ?? scoped[0]?.agent_name ?? 'this agent'}
+            <button
+              type="button"
+              onClick={clearAgentFilter}
+              className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-[var(--phoson-surface-2)] hover:text-foreground"
+              aria-label="Show tasks from all agents"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        </div>
+      )}
+
       <Notice message={notice} onDismiss={clear} className="mt-4" />
 
       <Panel className="mt-4 overflow-hidden">
@@ -560,15 +615,15 @@ export default function TasksPage() {
         ) : (
           <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-center">
             <ListChecks className="size-5 text-muted-foreground" />
-            <p className="text-sm font-medium">{tasks.length === 0 ? 'No tasks yet' : 'No tasks here'}</p>
-            {tasks.length === 0 && <p className="text-xs text-muted-foreground">Give an agent a mission, or ask your assistant in chat to delegate one.</p>}
+            <p className="text-sm font-medium">{scoped.length === 0 ? 'No tasks yet' : 'No tasks here'}</p>
+            {scoped.length === 0 && <p className="text-xs text-muted-foreground">Give an agent a mission, or ask your assistant in chat to delegate one.</p>}
           </div>
         ))}
       </Panel>
 
-      <p className="mt-4 text-center text-xs text-muted-foreground">Tasks run with your configured agent model and use their assigned subagent instructions.</p>
+      <p className="mt-4 text-center text-xs text-muted-foreground">Each task runs as the agent that owns it, with that agent's role and instructions and your configured model.</p>
 
-      <CreateTaskDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
+      <CreateTaskDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} agents={agents} defaultAgentId={filteredAgent && !filteredAgent.is_primary ? filteredAgent.id : null} />
     </Page>
   )
 }

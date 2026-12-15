@@ -11,14 +11,15 @@ class DelegatedTaskCreate(BaseModel):
 
     title: str = Field(min_length=1, max_length=200)
     instructions: str = Field(min_length=1, max_length=20_000)
-    subagent_name: str = Field(default="Task assistant", min_length=1, max_length=100)
+    # The agent that owns the task; the user's primary agent when omitted.
+    agent_id: int | None = Field(default=None, gt=0)
     trigger_kind: Literal["manual", "schedule", "once", "webhook"] = "manual"
     schedule_cron: str | None = Field(default=None, max_length=120)
     schedule_timezone: str | None = Field(default=None, max_length=64)
     # One-off run time for "once" tasks; without an offset it is read in the task's timezone.
     run_at: datetime | None = None
 
-    @field_validator("title", "instructions", "subagent_name")
+    @field_validator("title", "instructions")
     @classmethod
     def _trim_required(cls, value: str) -> str:
         trimmed = value.strip()
@@ -71,7 +72,8 @@ class DelegatedTaskView(BaseModel):
     id: int
     title: str
     instructions: str
-    subagent_name: str
+    agent_id: int
+    agent_name: str
     trigger_kind: str
     schedule_cron: str | None
     schedule_timezone: str | None

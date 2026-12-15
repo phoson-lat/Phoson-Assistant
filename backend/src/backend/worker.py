@@ -14,7 +14,8 @@ from typing import Any
 from sqlalchemy import and_, exists, func, select, update
 
 from backend.infrastructure.database.session import SessionLocal
-from backend.integrations.engine import EngineConfig, EngineRuntime
+from backend.agents.service import ensure_primary_agent, list_agents
+from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
 from backend.models.delegated_task import DelegatedTask
@@ -109,7 +110,7 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
 
 def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     """Load credentials; serialize ChatGPT rotating-token refresh by connection row."""
-    with SessionLocal() as session:
+    with SessionLocal.begin() as session:
         row = session.execute(select(Conversation.id, Conversation.user_id, UserAgentModel.model, ProviderConnection).join(
             UserAgentModel, UserAgentModel.user_id == Conversation.user_id
         ).join(ProviderConnection, ProviderConnection.id == UserAgentModel.provider_connection_id
@@ -119,8 +120,12 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
             raise RuntimeError("No agent model is configured for task owner")
         conversation_id, user_id, model, connection = row
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
-        subagent_name = delegated.subagent_name if delegated else ""
-        subagent_instructions = delegated.instructions if delegated else ""
+        # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
+        owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
+        agent = _profile(owner)
+        task_instructions = delegated.instructions if delegated else ""
+        # Only the primary agent delegates, so only it needs to know the rest of the team.
+        team = () if delegated else tuple(_profile(item) for item in list_agents(session, user_id) if item.id != owner.id)
         provider, connection_id, base_url = connection.provider, connection.id, connection.base_url
         encrypted = connection.encrypted_api_key
         user = session.get(User, user_id)
@@ -136,7 +141,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         tokens = get_chatgpt_tokens(connection_id, user_id)
         return EngineConfig(model=model, api_key=tokens.access_token, provider=provider,
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
-                            subagent_name=subagent_name, subagent_instructions=subagent_instructions,
+                            agent=agent, task_instructions=task_instructions, team=team,
                             user_id=user_id, conversation_id=conversation_id,
                             allow_task_creation=delegated is None)
     api_key = ""
@@ -152,9 +157,13 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         raise RuntimeError("Selected provider connection has no API key")
     return EngineConfig(model=model, api_key=api_key, provider=provider,
                         base_url=_safe_url(base_url, provider), context=context,
-                        subagent_name=subagent_name, subagent_instructions=subagent_instructions,
+                        agent=agent, task_instructions=task_instructions, team=team,
                         user_id=user_id, conversation_id=conversation_id,
                         allow_task_creation=delegated is None)
+
+
+def _profile(agent) -> AgentProfile:
+    return AgentProfile(name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals)
 
 
 def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | None:

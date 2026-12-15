@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DelegatedTask, DelegatedTaskDetail } from '@/lib/api'
+import type { Agent, DelegatedTask, DelegatedTaskDetail } from '@/lib/api'
 import { renderAt } from '@/test/render'
 import { openSseResponse, sse, sseResponse } from '@/test/sse'
 import TasksPage from './TasksPage'
@@ -14,7 +14,8 @@ const baseTask: DelegatedTask = {
   id: 1,
   title: 'Review pull requests',
   instructions: 'Review the open pull requests.',
-  subagent_name: 'Task assistant',
+  agent_id: 1,
+  agent_name: 'Phoson',
   trigger_kind: 'manual',
   schedule_cron: null,
   schedule_timezone: null,
@@ -48,6 +49,13 @@ const failedTask: DelegatedTask = {
   conversation_id: 13,
 }
 
+const agent = (id: number, name: string, extra: Partial<Agent> = {}): Agent => ({
+  id, name, role: '', instructions: '', goals: '', is_primary: false, task_count: 0, running_count: 0, queued_count: 0,
+  created_at: at, updated_at: at, ...extra,
+})
+
+const team = [agent(1, 'Phoson', { is_primary: true, role: 'Primary assistant' }), agent(2, 'Reviewer', { role: 'Reviews pull requests' })]
+
 /** Same format as the task row, in the machine's locale, so tests pass anywhere. */
 const inZone = (iso: string, timeZone: string) =>
   new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso))
@@ -62,7 +70,7 @@ const detail: DelegatedTaskDetail = {
 function mockServer(routes: Record<string, Reply>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input)}`
-    const reply = routes[key]
+    const reply = routes[key] ?? (key === 'GET /api/agents' ? { status: 200, body: team } : undefined)
     if (!reply) throw new Error(`Unexpected request: ${key}`)
     return new Response(reply.status === 204 ? null : JSON.stringify(reply.body), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
   })
@@ -209,7 +217,7 @@ describe('TasksPage', () => {
     fireEvent.change(await screen.findByLabelText('Instruction for the agent'), { target: { value: 'Also check drafts.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Instruction sent to Task assistant.'))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Instruction sent to Phoson.'))
     const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks/1/messages')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ content: 'Also check drafts.' })
     expect(screen.getByLabelText('Instruction for the agent')).toHaveValue('')
@@ -232,6 +240,45 @@ describe('TasksPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Task "New research task" created.')
     const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks')
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title: 'New research task', trigger_kind: 'manual' })
+  })
+
+  it('assigns a new task to the chosen agent', async () => {
+    const created: DelegatedTask = { ...baseTask, id: 6, title: 'Review PR 7', agent_id: 2, agent_name: 'Reviewer', conversation_id: 16, status: 'queued' }
+    const fetchMock = mockServer({
+      'GET /api/tasks': { status: 200, body: [] },
+      'POST /api/tasks': { status: 201, body: { ...created, webhook_token: null, webhook_path: null } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('No tasks yet')
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    const select = screen.getByLabelText('Agent')
+    await within(select).findByRole('option', { name: 'Reviewer · Reviews pull requests' })
+    expect(select).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Review PR 7' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Review it.' } })
+    fireEvent.change(select, { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+
+    await waitFor(() => expect(screen.getByText('Review PR 7')).toBeInTheDocument())
+    const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks')
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ agent_id: 2 })
+    expect(screen.getByText('Reviewer')).toBeInTheDocument()
+  })
+
+  it('shows only the tasks of the agent in the link and can clear the filter', async () => {
+    const reviewerTask: DelegatedTask = { ...scheduledTask, agent_id: 2, agent_name: 'Reviewer' }
+    mockServer({ 'GET /api/tasks': { status: 200, body: [baseTask, reviewerTask] } })
+    renderAt('/tasks?agent=2', '/tasks', <TasksPage />)
+    expect(await screen.findByText('Morning brief')).toBeInTheDocument()
+    expect(screen.queryByText('Review pull requests')).not.toBeInTheDocument()
+    expect(await screen.findByText(/Owned by Reviewer/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    await waitFor(() => expect(screen.getByLabelText('Agent')).toHaveValue('2'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show tasks from all agents' }))
+    expect(await screen.findByText('Review pull requests')).toBeInTheDocument()
   })
 
   it('creates a one-time task for a date and time', async () => {
@@ -323,7 +370,8 @@ describe('TasksPage', () => {
 
   it('shows an error and retries loading', async () => {
     let first = true
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/agents') return Response.json(team)
       if (first) {
         first = false
         return new Response(JSON.stringify({ detail: 'Tasks unavailable' }), { status: 500, headers: { 'Content-Type': 'application/json' } })

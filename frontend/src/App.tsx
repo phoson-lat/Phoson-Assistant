@@ -12,6 +12,7 @@ import ChatPage from '@/features/chat/ChatPage'
 import IntegrationsPage from '@/features/integrations/IntegrationsPage'
 import OnboardingPage from '@/features/onboarding/OnboardingPage'
 import { SettingsDialog, SettingsRedirect } from '@/features/settings/SettingsDialog'
+import AgentsPage from '@/features/agents/AgentsPage'
 import TasksPage from '@/features/tasks/TasksPage'
 import { AgentModelProvider } from '@/lib/agent-model'
 import { ConversationsProvider } from '@/lib/conversations'
@@ -22,6 +23,7 @@ const MOBILE_QUERY = '(max-width: 767px)'
 
 const SECTION_TITLES: Record<string, string> = {
   chat: 'Chat',
+  agents: 'Agents',
   tasks: 'Tasks',
   channels: 'Channels',
   tools: 'Tools',
@@ -95,6 +97,7 @@ function Layout() {
           <Routes>
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/chat/:threadId" element={<ChatPage />} />
+            <Route path="/agents" element={<AgentsPage />} />
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/tools" element={<ToolsPage />} />

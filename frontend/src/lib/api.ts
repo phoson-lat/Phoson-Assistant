@@ -289,6 +289,34 @@ export const openTaskEvents = (taskId: number, lastEventId: string | undefined, 
     headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
   })
 
+/* Agents */
+
+/** A persistent agent. Every user has one primary agent, the one they chat with. */
+export type Agent = {
+  id: number
+  name: string
+  role: string
+  instructions: string
+  goals: string
+  is_primary: boolean
+  task_count: number
+  running_count: number
+  queued_count: number
+  created_at: string
+  updated_at: string
+}
+
+export type AgentInput = { name: string; role: string; instructions: string; goals: string }
+
+export const listAgents = (signal?: AbortSignal) => request<Agent[]>('/agents', { signal })
+
+export const createAgent = (payload: AgentInput) => request<Agent>('/agents', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateAgent = (agentId: number, payload: Partial<AgentInput>) =>
+  request<Agent>(`/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify(payload) })
+
+export const deleteAgent = (agentId: number) => request<null>(`/agents/${agentId}`, { method: 'DELETE' })
+
 /* Delegated tasks */
 
 export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'
@@ -307,7 +335,8 @@ export type DelegatedTask = {
   id: number
   title: string
   instructions: string
-  subagent_name: string
+  agent_id: number
+  agent_name: string
   trigger_kind: TaskTriggerKind
   schedule_cron: string | null
   schedule_timezone: string | null
@@ -331,7 +360,8 @@ export type DelegatedTaskCreateResult = DelegatedTask & {
 export type DelegatedTaskCreate = {
   title: string
   instructions: string
-  subagent_name?: string
+  /** Owner of the task; the primary agent when omitted. */
+  agent_id?: number
   trigger_kind: TaskTriggerKind
   schedule_cron?: string | null
   schedule_timezone?: string | null

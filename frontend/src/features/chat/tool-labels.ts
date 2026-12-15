@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+import { Bot, Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
 
 /*
  * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
@@ -9,6 +9,7 @@ import { Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } fro
 const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   sandbox_exec: { verb: 'running command', icon: SquareTerminal },
   create_task: { verb: 'creating task', icon: ListPlus },
+  create_agent: { verb: 'creating agent', icon: Bot },
   bash: { verb: 'running command', icon: Terminal },
   web_search: { verb: 'searching the web', icon: Search },
   web_fetch: { verb: 'fetching page', icon: Globe },
@@ -80,6 +81,7 @@ export function toolDetail(name: string, args: string | undefined, truncated: bo
     return clip(Array.isArray(parsed.command) ? shellLine(parsed.command) : argText(parsed.command))
   }
   if (name === 'create_task' && typeof parsed.title === 'string' && parsed.title) return clip(parsed.title)
+  if (name === 'create_agent' && typeof parsed.name === 'string' && parsed.name) return clip(parsed.name)
   for (const key of ['path', 'query', 'url', 'pattern', 'name']) {
     const value = parsed[key]
     if (typeof value === 'string' && value) return value

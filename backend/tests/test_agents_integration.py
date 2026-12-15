@@ -1,0 +1,174 @@
+"""PostgreSQL integration tests for persistent agents (API and create_agent tool)."""
+import os
+import secrets
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from backend.models.agent import Agent
+from backend.models.conversation import Conversation, Message
+from backend.models.delegated_task import DelegatedTask
+from backend.models.user import Base, User
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
+
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
+class PostgreSQLAgentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = make_url(TEST_DATABASE_URL)
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg")
+        cls.admin_engine = create_engine(url, pool_pre_ping=True)
+        cls.schema = "agents_test_" + secrets.token_hex(8)
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{cls.schema}"')
+        cls.engine = create_engine(url, pool_pre_ping=True, connect_args={"options": f"-csearch_path={cls.schema}"})
+        Base.metadata.create_all(cls.engine)
+        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        from backend.api import agents, conversations, delegated_tasks
+        from backend.api.auth import current_user
+        from backend.main import app
+        from backend.schemas.auth import CurrentUser
+        cls.modules = (agents, conversations, delegated_tasks)
+        cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        cls.engine.dispose()
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP SCHEMA "{cls.schema}" CASCADE')
+        cls.admin_engine.dispose()
+
+    def setUp(self):
+        with self.sessions.begin() as session:
+            for model in (WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
+                session.execute(delete(model))
+            user = User(display_name="Agent test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
+            session.add(user)
+            session.flush()
+            self.user_id = user.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id, display_name="Agent test", email="agent@example.org", is_admin=True
+        )
+        self.patches = [patch.object(module, "SessionLocal", self.sessions) for module in self.modules]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.app.dependency_overrides.pop(self.current_user, None)
+
+    def create_agent(self, **body):
+        return self.client.post("/agents", json={"name": "Reviewer", "role": "Reviews pull requests", **body})
+
+    def test_primary_agent_is_created_once_and_listed_first(self):
+        first = self.client.get("/agents")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual([(agent["name"], agent["is_primary"]) for agent in first.json()], [("Phoson", True)])
+        self.assertEqual(self.create_agent(name="Alpha").status_code, 201)
+        names = [agent["name"] for agent in self.client.get("/agents").json()]
+        self.assertEqual(names, ["Phoson", "Alpha"])
+        with self.sessions() as session:
+            self.assertEqual(len(session.scalars(select(Agent).where(Agent.is_primary.is_(True))).all()), 1)
+
+    def test_create_update_and_unique_names(self):
+        created = self.create_agent(instructions="  Be concise.  ", goals="Catch bugs before merge.")
+        self.assertEqual(created.status_code, 201, created.text)
+        agent = created.json()
+        self.assertEqual((agent["name"], agent["instructions"], agent["is_primary"]), ("Reviewer", "Be concise.", False))
+        self.assertEqual(self.create_agent(name="reviewer").status_code, 409)
+        self.assertEqual(self.client.post("/agents", json={"name": "   "}).status_code, 422)
+
+        updated = self.client.patch(f"/agents/{agent['id']}", json={"role": "Reviews PRs", "goals": ""})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual((updated.json()["role"], updated.json()["goals"]), ("Reviews PRs", ""))
+        primary = self.client.get("/agents").json()[0]
+        self.assertEqual(self.client.patch(f"/agents/{primary['id']}", json={"name": "REVIEWER"}).status_code, 409)
+        renamed = self.client.patch(f"/agents/{primary['id']}", json={"name": "Atlas", "instructions": "Answer in Spanish."})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual(renamed.json()["name"], "Atlas")
+
+    def test_tasks_belong_to_agents_and_block_their_deletion(self):
+        agent = self.create_agent().json()
+        task = self.client.post("/tasks", json={"title": "Review", "instructions": "Review PR 1.", "agent_id": agent["id"]})
+        self.assertEqual(task.status_code, 201, task.text)
+        self.assertEqual((task.json()["agent_id"], task.json()["agent_name"]), (agent["id"], "Reviewer"))
+
+        listed = {item["name"]: item for item in self.client.get("/agents").json()}
+        self.assertEqual((listed["Reviewer"]["task_count"], listed["Reviewer"]["queued_count"]), (1, 1))
+        self.assertEqual(listed["Phoson"]["task_count"], 0)
+
+        self.assertEqual(self.client.delete(f"/agents/{agent['id']}").status_code, 409)
+        primary_id = listed["Phoson"]["id"]
+        self.assertEqual(self.client.delete(f"/agents/{primary_id}").status_code, 409)
+        with self.sessions.begin() as session:
+            session.execute(delete(WorkerTask))
+        self.assertEqual(self.client.delete(f"/tasks/{task.json()['id']}").status_code, 204)
+        self.assertEqual(self.client.delete(f"/agents/{agent['id']}").status_code, 204)
+        self.assertEqual(self.client.get(f"/agents/{agent['id']}").status_code, 404)
+
+    def test_tasks_reject_another_users_or_unknown_agent(self):
+        response = self.client.post("/tasks", json={"title": "T", "instructions": "I", "agent_id": 999999})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], "Agent not found")
+
+    def test_agent_limit(self):
+        from backend.agents import service
+        with patch.object(service, "MAX_AGENTS", 2), patch("backend.api.agents.MAX_AGENTS", 2):
+            self.assertEqual(self.create_agent(name="One").status_code, 201)
+            limited = self.create_agent(name="Two")
+        self.assertEqual(limited.status_code, 409)
+        self.assertIn("limit", limited.json()["detail"])
+
+    def conversation_id(self):
+        response = self.client.post("/conversations", json={"title": "Primary chat"})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["id"]
+
+    def agent_tool(self, conversation_id):
+        from backend.agents.tool import create_agent_tool
+        return create_agent_tool(user_id=self.user_id, conversation_id=conversation_id,
+                                 environ={"AGENT_CREATION_ENABLED": "true"}, session_factory=self.sessions)
+
+    def test_create_agent_tool_creates_agents_only_from_the_primary_chat(self):
+        tool = self.agent_tool(self.conversation_id())
+        self.assertEqual(tool.name, "create_agent")
+        created = tool.handler({"name": "PR reviewer", "role": "Reviews pull requests", "instructions": "Be thorough."})
+        self.assertEqual((created["name"], created["role"]), ("PR reviewer", "Reviews pull requests"))
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            tool.handler({"name": "pr REVIEWER", "role": "Duplicate"})
+        with self.assertRaises(ValueError):
+            tool.handler({"name": "No role"})
+        with self.assertRaises(ValueError):
+            tool.handler({"name": "X", "role": "Y", "is_primary": True})
+
+        agent = self.client.get("/agents").json()[1]
+        task = self.client.post("/tasks", json={"title": "T", "instructions": "I", "agent_id": agent["id"]}).json()
+        with self.assertRaisesRegex(ValueError, "cannot create agents"):
+            self.agent_tool(task["conversation_id"]).handler({"name": "Nested", "role": "Nope"})
+
+    def test_create_agent_tool_can_be_disabled(self):
+        from backend.agents.tool import create_agent_tool
+        conversation_id = self.conversation_id()
+        self.assertIsNone(create_agent_tool(user_id=self.user_id, conversation_id=conversation_id,
+                                            environ={"AGENT_CREATION_ENABLED": "false"}))
+        self.assertIsNone(create_agent_tool(user_id=None, conversation_id=conversation_id, environ={}))
+
+
+if __name__ == "__main__":
+    unittest.main()

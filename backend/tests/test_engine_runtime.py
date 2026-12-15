@@ -71,15 +71,19 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from backend.tasks.tool import TASK_CREATION_PROMPT
         chat, engine = object(), object()
         tool = SimpleNamespace(name="create_task", handler=SimpleNamespace(close=Mock()))
+        agent_tool = SimpleNamespace(name="create_agent", handler=SimpleNamespace(close=Mock()))
         config = EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8)
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
             "backend.integrations.engine.create_sandbox_tool", return_value=None
         ), patch("backend.integrations.engine.create_task_tool", return_value=tool) as factory, patch(
+            "backend.integrations.engine.create_agent_tool", return_value=agent_tool
+        ) as agent_factory, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(user_id=7, conversation_id=8)
-            engine_factory.assert_called_once_with(chat=chat, tools=[tool])
+            agent_factory.assert_called_once_with(user_id=7, conversation_id=8)
+            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool])
             prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
                                             task_tool_enabled=runtime._task_tool_enabled)
             self.assertIn(TASK_CREATION_PROMPT, prompt)
@@ -90,11 +94,14 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
             "backend.integrations.engine.create_sandbox_tool", return_value=None
         ), patch("backend.integrations.engine.create_task_tool") as factory, patch(
+            "backend.integrations.engine.create_agent_tool"
+        ) as agent_factory, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8,
                                                    allow_task_creation=False))
             factory.assert_not_called()
+            agent_factory.assert_not_called()
             engine_factory.assert_called_once_with(chat=chat, tools=[])
 
     async def test_ollama_config_does_not_pass_api_key(self):

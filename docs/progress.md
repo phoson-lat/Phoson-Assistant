@@ -33,9 +33,17 @@
 - Version check and update banner.
 - Internal worker concepts renamed to `WorkerTask` / `WorkerTaskEvent` (`worker_tasks`, `worker_task_events`) to distinguish them from user-facing tasks.
 
+### Agents
+
+- `Agent` model (`agents`): name (unique per user, case-insensitive), role, instructions, goals, and a single primary agent per user. The primary agent is created on first use and is the agent the user chats with.
+- Authenticated API: `GET/POST /api/agents`, `GET/PATCH/DELETE /api/agents/{id}`. Listing includes task counts and running/queued runs (the primary agent also counts its chats). The primary agent cannot be deleted; an agent that owns tasks cannot be deleted. At most 20 agents per user.
+- The system prompt carries the running agent's profile (name, role, instructions, goals) as delimited, escaped data. In chat, the primary agent also sees the names and roles of the other agents it can delegate to.
+- Primary agent `create_agent` tool: creates an agent with a name and role only when the user explicitly asks; not available in task conversations; disable with `AGENT_CREATION_ENABLED=false`. Tool calls appear in chat as "creating agent".
+- Frontend Agents page: team cards with live working state, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete.
+
 ### Delegated Tasks
 
-- `DelegatedTask` model (`delegated_tasks`) with a one-to-one linked conversation, title, instructions, assigned subagent name, trigger kind, cron schedule/timezone, next/last run timestamps, enabled flag, and hashed webhook capability token.
+- `DelegatedTask` model (`delegated_tasks`) with a one-to-one linked conversation, title, instructions, owning agent (`agent_id`), trigger kind, cron schedule/timezone, next/last run timestamps, enabled flag, and hashed webhook capability token.
 - Authenticated API:
   - `GET/POST /api/tasks`
   - `GET/PATCH/DELETE /api/tasks/{id}` (`PATCH enabled` pauses/resumes; delete returns 409 while pending)
@@ -46,32 +54,33 @@
 - Worker loop also acts as the scheduler: cron tasks use `croniter` and the user's profile timezone; one-time (`once`) tasks run a single time at their `run_at` and then clear `next_run_at`. Paused tasks are ignored.
 - One-time tasks reject past run times, keep their run time while paused, cannot be resumed after it passed, and cannot be paused after they ran.
 - Pausing blocks scheduled runs, webhook triggers (410), and new task-conversation messages (409). Resuming a schedule recomputes `next_run_at` from now.
-- Subagent name and task instructions are injected into the system prompt for the task conversation.
-- Frontend `TasksPage` uses real data: stats, filters, refresh, open task conversation in Chat, create dialog (manual/once/cron/webhook), pause/resume, and confirmed delete.
+- A task runs as the agent that owns it: that agent's profile and the task instructions are injected into the system prompt for the task conversation.
+- Frontend `TasksPage` uses real data: stats, filters, refresh, open task conversation in Chat, create dialog (agent, manual/once/cron/webhook), agent filter from `?agent=ID`, pause/resume, and confirmed delete.
 - The Tasks page presents tasks as agents at work: agent avatars and a header pulse for working/queued agents, the task mission, a run timeline that streams queued and running runs live from worker task events, on-demand trace replay for finished runs, follow-up instructions to the task agent, and quiet refresh while agents work.
 - Primary agent `create_task` tool:
   - Manual, one-time (`run_at`), and cron triggers (webhooks must be created in the UI).
+  - Assigns the task to an existing agent by name (`agent`), or to the primary agent; an unknown name returns the list of agents.
   - The agent context includes the user's current local time so it can resolve relative dates.
   - Runs with the owner's `user_id` and conversation ownership checks.
   - Caps active tasks at five per user.
   - Not exposed inside delegated task conversations (single delegation level).
   - Enabled by default; disable with `AGENT_TASK_CREATION_ENABLED=false`.
   - Tool calls appear in chat as "creating task".
-- Agents section removed from frontend navigation, routes, and code; `/agents` falls back to `/chat`.
 
 ### Database migrations
 
-`0001` through `0014` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0015` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
 - `0014_worker_retry_after`: adds `retry_after` to `worker_tasks` for retry backoff.
+- `0015_agents`: creates `agents` with a primary agent per user, turns each distinct task subagent name into an agent, and replaces `delegated_tasks.subagent_name` with `agent_id`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **114 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **123 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **154 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **160 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
@@ -80,7 +89,7 @@
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.
-- No independent reusable subagents entity; subagent identity is stored per task.
+- Agents have no memory yet; reassigning a task to another agent is not supported.
 - No agent-to-agent Peers integration yet.
 - `docs/proposal.md` is still in Spanish and should be migrated to English in a dedicated documentation change.
 - Production deployment still requires hardening, secrets management, abuse controls, and a single public HTTPS port (443).

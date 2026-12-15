@@ -44,12 +44,13 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
                                    connect_args={"options": f"-csearch_path={cls.schema}"})
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
-        from backend.api import conversations, delegated_tasks
+        from backend.api import agents, conversations, delegated_tasks
         from backend.api.auth import current_user
         from backend.main import app
         from backend import worker
         from backend.schemas.auth import CurrentUser
         cls.delegated_tasks, cls.conversations, cls.worker = delegated_tasks, conversations, worker
+        cls.agents_api = agents
         cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
         cls.client = TestClient(app)
 
@@ -81,6 +82,7 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
             patch.object(self.delegated_tasks, "SessionLocal", self.sessions),
             patch.object(self.conversations, "SessionLocal", self.sessions),
             patch.object(self.worker, "SessionLocal", self.sessions),
+            patch.object(self.agents_api, "SessionLocal", self.sessions),
         ]
         for item in self.patches:
             item.start()
@@ -101,7 +103,8 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["status"], "queued")
         self.assertEqual(data["trigger_kind"], "manual")
-        self.assertEqual(data["subagent_name"], "Task assistant")
+        self.assertEqual(data["agent_name"], "Phoson")
+        self.assertIsInstance(data["agent_id"], int)
         self.assertFalse(data["webhook_configured"])
         self.assertIsNotNone(data["conversation_id"])
         self.assertIsNotNone(data["last_run_at"])
@@ -391,11 +394,11 @@ class PostgreSQLTaskToolTests(unittest.TestCase):
                                    connect_args={"options": f"-csearch_path={cls.schema}"})
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
-        from backend.api import conversations, delegated_tasks
+        from backend.api import agents, conversations, delegated_tasks
         from backend.api.auth import current_user
         from backend.main import app
         from backend.schemas.auth import CurrentUser
-        cls.delegated_tasks, cls.conversations = delegated_tasks, conversations
+        cls.delegated_tasks, cls.conversations, cls.agents_api = delegated_tasks, conversations, agents
         cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
         cls.client = TestClient(app)
 
@@ -426,6 +429,7 @@ class PostgreSQLTaskToolTests(unittest.TestCase):
         self.patches = [
             patch.object(self.delegated_tasks, "SessionLocal", self.sessions),
             patch.object(self.conversations, "SessionLocal", self.sessions),
+            patch.object(self.agents_api, "SessionLocal", self.sessions),
         ]
         for item in self.patches:
             item.start()
@@ -464,17 +468,21 @@ class PostgreSQLTaskToolTests(unittest.TestCase):
         with self.sessions() as session:
             task = session.get(DelegatedTask, manual["id"])
             self.assertEqual(task.user_id, self.user_id)
-            self.assertEqual(task.subagent_name, "Task assistant")
+            self.assertTrue(task.agent.is_primary)
+            self.assertEqual(manual["agent"], "Phoson")
             self.assertEqual(len(list(session.scalars(select(WorkerTask).where(WorkerTask.conversation_id == task.conversation_id)))), 1)
 
+        self.assertEqual(self.client.post("/agents", json={"name": "Brief writer", "role": "Writes briefs"}).status_code, 201)
         scheduled = tool.handler({"title": "Daily brief", "instructions": "Give me a brief.", "trigger_kind": "schedule",
-                                  "schedule_cron": "0 8 * * *", "subagent_name": "Brief writer"})
+                                  "schedule_cron": "0 8 * * *", "agent": "brief WRITER"})
         self.assertEqual(scheduled["trigger_kind"], "schedule")
         self.assertEqual(scheduled["status"], "scheduled")
         self.assertIsNotNone(scheduled["next_run_at"])
         with self.sessions() as session:
             task = session.get(DelegatedTask, scheduled["id"])
-            self.assertEqual(task.subagent_name, "Brief writer")
+            self.assertEqual(task.agent.name, "Brief writer")
+        with self.assertRaisesRegex(ValueError, "No agent named 'Nobody'. Available agents: Phoson, Brief writer"):
+            tool.handler({"title": "T", "instructions": "I", "agent": "Nobody"})
             self.assertEqual(task.next_run_at.isoformat(), scheduled["next_run_at"])
 
     def test_tool_creates_a_one_time_task(self):

@@ -60,7 +60,7 @@ class DelegatedTaskSchemaTests(unittest.TestCase):
         payload = DelegatedTaskCreate(title="  Review PRs  ", instructions="  Check them  ")
         self.assertEqual(payload.title, "Review PRs")
         self.assertEqual(payload.instructions, "Check them")
-        self.assertEqual(payload.subagent_name, "Task assistant")
+        self.assertIsNone(payload.agent_id)
         self.assertEqual(payload.trigger_kind, "manual")
 
     def test_schedule_requires_valid_cron(self):
@@ -88,7 +88,7 @@ class DelegatedTaskSchemaTests(unittest.TestCase):
 class DelegatedTaskStatusTests(unittest.TestCase):
     def task(self, trigger_kind="manual", enabled=True, next_run_at=None):
         return DelegatedTask(id=1, user_id=1, conversation_id=1, title="T", instructions="I",
-                             subagent_name="Task assistant", trigger_kind=trigger_kind, enabled=enabled,
+                             agent_id=1, trigger_kind=trigger_kind, enabled=enabled,
                              next_run_at=next_run_at)
 
     def worker_task(self, status):

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.agents.service import ensure_primary_agent, find_owned_agent
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.user import UserPreferencesRecord
@@ -42,6 +43,9 @@ def create_delegated_task(
 ) -> tuple[DelegatedTask, list[WorkerTask], str | None, str | None]:
     """Create a task, its linked conversation, and (for manual tasks) its first run."""
     now = now or utcnow()
+    agent = find_owned_agent(session, payload.agent_id, user_id) if payload.agent_id else ensure_primary_agent(session, user_id)
+    if agent is None:
+        raise ValueError("Agent not found")
     webhook_token: str | None = None
     webhook_path: str | None = None
     next_run = None
@@ -71,7 +75,7 @@ def create_delegated_task(
         conversation_id=conversation.id,
         title=payload.title,
         instructions=payload.instructions,
-        subagent_name=payload.subagent_name,
+        agent_id=agent.id,
         trigger_kind=payload.trigger_kind,
         schedule_cron=payload.schedule_cron if payload.trigger_kind == "schedule" else None,
         schedule_timezone=timezone_name if payload.trigger_kind in ("schedule", "once") else None,
@@ -144,7 +148,8 @@ def task_view(task: DelegatedTask, worker_tasks: list[WorkerTask], *,
         id=task.id,
         title=task.title,
         instructions=task.instructions,
-        subagent_name=task.subagent_name,
+        agent_id=task.agent_id,
+        agent_name=task.agent.name,
         trigger_kind=task.trigger_kind,
         schedule_cron=task.schedule_cron,
         schedule_timezone=task.schedule_timezone,
