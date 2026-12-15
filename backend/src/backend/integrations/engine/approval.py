@@ -27,6 +27,11 @@ def denied_result(tool_name: str) -> str:
             "tell the user what you wanted to do and that they can allow it in the Tools page.")
 
 
+def needs_root(args: Mapping[str, Any]) -> bool:
+    """A call asking to run as root in the sandbox: the user approves each one."""
+    return args.get("as_root") is True
+
+
 class ApprovalNeeded(BaseException):
     """Raised before a tool call the user must approve.
 
@@ -48,10 +53,18 @@ class PolicyMiddleware(AgentMiddleware):
     def policy(self, tool_name: str) -> str:
         return self._policies.get(tool_name, "allow")
 
+    def decide(self, tool_name: str, args: Mapping[str, Any]) -> str:
+        """What happens to this call: the tool's policy, except that a root command always asks."""
+        level = self.policy(tool_name)
+        if level != "deny" and needs_root(args):
+            return "ask"
+        return level
+
     async def on_before_tool(self, call):
-        level = self.policy(call.tool_name)
+        args = call.args if isinstance(call.args, dict) else {}
+        level = self.decide(call.tool_name, args)
         if level == "deny":
             raise ToolBlockedError(denied_result(call.tool_name))
         if level == "ask":
-            raise ApprovalNeeded(call.tool_name, call.tool_call_id, call.args if isinstance(call.args, dict) else {})
+            raise ApprovalNeeded(call.tool_name, call.tool_call_id, args)
         return call

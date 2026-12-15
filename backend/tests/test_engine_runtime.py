@@ -5,7 +5,7 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine import EngineConfig, EngineRuntime
-from backend.integrations.engine.sandbox_tool import SANDBOX_PROMPT
+from backend.integrations.engine.sandbox_tools import ROOT_PROMPT, SANDBOX_PROMPT
 
 
 class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -57,9 +57,9 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_opt_in_tool_is_wired_and_prompted_and_closed(self):
         chat, engine = object(), object()
-        tool = SimpleNamespace(name="sandbox_exec", handler=SimpleNamespace(close=Mock()))
+        tool = SimpleNamespace(name="bash", handler=SimpleNamespace(close=Mock()))
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine.create_sandbox_tool", return_value=tool
+            "backend.integrations.engine._workspace_tools", return_value=([tool], False)
         ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
             factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY)
@@ -70,12 +70,12 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_denied_tools_are_left_out_and_policies_reach_the_middleware(self):
         from backend.integrations.engine.approval import PolicyMiddleware
         chat, engine = object(), object()
-        tool = SimpleNamespace(name="sandbox_exec", handler=SimpleNamespace(close=Mock()))
+        tool = SimpleNamespace(name="bash", handler=SimpleNamespace(close=Mock()))
         memory = SimpleNamespace(name="update_memory", handler=SimpleNamespace(close=Mock()))
         config = EngineConfig("m", "k", "openai", "url", user_id=7, agent_id=3, allow_task_creation=False,
-                              tool_policies={"sandbox_exec": "deny", "update_memory": "ask"})
+                              tool_policies={"bash": "deny", "update_memory": "ask"})
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine.create_sandbox_tool", return_value=tool
+            "backend.integrations.engine._workspace_tools", return_value=([tool], False)
         ), patch("backend.integrations.engine.update_memory_tool", return_value=memory), patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as factory:
@@ -86,6 +86,19 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(runtime._sandbox_enabled)
         self.assertEqual((runtime.policy("update_memory"), runtime.policy("other")), ("ask", "allow"))
 
+    async def test_root_is_prompted_only_when_the_sandbox_offers_it(self):
+        tool = SimpleNamespace(name="bash", handler=SimpleNamespace(close=Mock()))
+        for root in (False, True):
+            with patch("backend.integrations.engine.build_chat", return_value=object()), patch(
+                "backend.integrations.engine._workspace_tools", return_value=([tool], root)
+            ), patch("backend.integrations.engine.AgentEngine", return_value=object()):
+                runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", allow_task_creation=False))
+            prompt = runtime._prompt(None)
+            self.assertIn(SANDBOX_PROMPT, prompt)
+            self.assertEqual(ROOT_PROMPT in prompt, root)
+            # Root commands ask even when bash is allowed.
+            self.assertEqual(runtime.policy("bash", {"command": "id", "as_root": True}), "ask")
+
     async def test_task_creation_tool_is_wired_only_when_allowed(self):
         from backend.tasks.tool import TASK_CREATION_PROMPT
         chat, engine = object(), object()
@@ -93,7 +106,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         agent_tool = SimpleNamespace(name="create_agent", handler=SimpleNamespace(close=Mock()))
         config = EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8)
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine.create_sandbox_tool", return_value=None
+            "backend.integrations.engine._workspace_tools", return_value=([], False)
         ), patch("backend.integrations.engine.create_task_tool", return_value=tool) as factory, patch(
             "backend.integrations.engine.create_agent_tool", return_value=agent_tool
         ) as agent_factory, patch(
@@ -111,7 +124,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             tool.handler.close.assert_called_once_with()
 
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine.create_sandbox_tool", return_value=None
+            "backend.integrations.engine._workspace_tools", return_value=([], False)
         ), patch("backend.integrations.engine.create_task_tool") as factory, patch(
             "backend.integrations.engine.create_agent_tool"
         ) as agent_factory, patch(
@@ -139,12 +152,24 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             EngineRuntime.from_config(EngineConfig("gpt-test", "oauth-access", "chatgpt", "https://chatgpt.com/backend-api/codex", "acct-42"))
         build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42")
 
+    async def test_web_tools_are_always_offered_and_sandbox_tools_only_when_on(self):
+        from backend.integrations.engine import _workspace_tools
+        with patch.dict("os.environ", {"SANDBOX_ENABLED": "false"}):
+            tools, root = _workspace_tools()
+        self.assertEqual(([tool.name for tool in tools], root), (["web_search", "web_fetch"], False))
+        env = {"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox.invalid:1", "SANDBOX_SECRET": "s"}
+        with patch.dict("os.environ", env), patch("backend.integrations.engine.SandboxClient.root_available", return_value=True):
+            tools, root = _workspace_tools()
+        self.assertEqual([tool.name for tool in tools][2:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image"])
+        self.assertTrue(root)
+        self.assertIn("as_root", tools[2].parameters["properties"])
+
     async def test_run_and_close(self):
         chat = SimpleNamespace(aclose=AsyncMock())
         engine = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(final_content="answer")))
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
-        ) as factory:
+        ) as factory, patch("backend.integrations.engine._workspace_tools", return_value=([], False)):
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
             result = await runtime.run([{"role": "user", "content": "hello"}])
             self.assertEqual(result, "answer")

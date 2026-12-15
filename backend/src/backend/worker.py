@@ -397,7 +397,7 @@ async def _settle(runtime: Any, turn: list, decision: dict | None, emit) -> dict
         if decision is not None and item["id"] == decision["call_id"]:
             level = "allow" if decision["approved"] else "rejected"
         else:
-            level = runtime.policy(name)
+            level = runtime.policy(name, args)
         if level == "ask":
             return {"type": "approval.requested", "tool": name, "call_id": item["id"], "args": args}
         event = {"tool": name, "call_id": item["id"], "index": 0}
@@ -512,7 +512,8 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             config = await asyncio.to_thread(_task_engine_config, task_id, token)
             if config is None:
                 raise RuntimeError("WorkerTask claim became stale")
-            task_runtime = EngineRuntime.from_config(config)
+            # Off the loop: building the tools asks the sandbox whether it offers root.
+            task_runtime = await asyncio.to_thread(EngineRuntime.from_config, config)
         else:
             task_runtime = runtime
 

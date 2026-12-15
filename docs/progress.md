@@ -29,7 +29,7 @@
 - An attempt that already ran tools is never retried automatically, after an error or an expired lease, so tool effects are not repeated; a failed run no longer blocks later messages in its conversation.
 - The worker loop survives errors while claiming work (for example, an unmigrated database) and retries after a short backoff.
 - Replayable Server-Sent Events for worker jobs at `GET /api/worker-tasks/{id}/events`, including tool lifecycle events with bounded previews.
-- Opt-in `sandbox_exec` tool backed by the isolated development sandbox.
+- Coding tools compatible with phoson-cli, backed by the isolated development sandbox: `bash`, `read_file`, `write_file`, `patch_file`, `list_dir`, `grep`, `glob`, and `view_image` (they replaced `sandbox_exec`, whose saved policies moved to `bash`). `web_search` and `web_fetch` run in the worker; `web_fetch` refuses private, loopback, and metadata addresses.
 - Version check and update banner.
 - Internal worker concepts renamed to `WorkerTask` / `WorkerTaskEvent` (`worker_tasks`, `worker_task_events`) to distinguish them from user-facing tasks.
 
@@ -65,6 +65,11 @@
 - `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events", but do not start runs yet.
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
 - In development GitHub cannot reach `127.0.0.1`: use a smee.io channel as the webhook URL and forward it with `npx smee-client -u <url> -t http://127.0.0.1:8080/api/webhooks/github`.
+
+### Sandbox
+
+- The sandbox runs as the unprivileged `phos` user (home `/home/phos`) with tooling for code, data, and media (git, ripgrep, jq, sqlite, ffmpeg, imagemagick, and more). Besides commands (now with `stdin`, so file contents are not bound by the per-argument limit), it writes, downloads, and lists files in its home, always as `phos` in a child process.
+- Root is off by default. It needs the container started as root (`SANDBOX_USER=0:0`) and `SANDBOX_ALLOW_ROOT=true`; then `bash` gains `as_root`, and every root command asks the user through the approval flow, even when `bash` is allowed. See `sandbox/README.md`.
 
 ### Conversation turns
 

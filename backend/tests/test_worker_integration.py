@@ -188,10 +188,10 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
 
         class Runtime:
             async def stream_events(self, history):
-                yield {"type": "tool.composing", "index": 0, "tool": "sandbox_exec", "args_chunk": "raw"}
-                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "call-1", "index": 0,
+                yield {"type": "tool.composing", "index": 0, "tool": "bash", "args_chunk": "raw"}
+                yield {"type": "tool.started", "tool": "bash", "call_id": "call-1", "index": 0,
                        "args": {"command": ["echo", "x" * 5000]}, "extra": "dropped"}
-                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "call-1", "index": 0,
+                yield {"type": "tool.completed", "tool": "bash", "call_id": "call-1", "index": 0,
                        "success": False, "duration_ms": 7, "result": "", "error": "boom"}
                 yield "Done"
 
@@ -202,12 +202,12 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             events = session.scalars(select(WorkerTaskEvent).order_by(WorkerTaskEvent.sequence)).all()
             tools = [e for e in events if e.type.startswith("tool.")]
             self.assertEqual([e.type for e in tools], ["tool.composing", "tool.started", "tool.completed"])
-            self.assertEqual(tools[0].data, {"tool": "sandbox_exec", "index": 0})
+            self.assertEqual(tools[0].data, {"tool": "bash", "index": 0})
             started = tools[1].data
             self.assertNotIn("extra", started)
             self.assertTrue(started["args_truncated"])
             self.assertEqual(len(started["args"]), worker.TOOL_ARGS_PREVIEW_CHARS)
-            self.assertEqual(tools[2].data, {"tool": "sandbox_exec", "index": 0, "call_id": "call-1",
+            self.assertEqual(tools[2].data, {"tool": "bash", "index": 0, "call_id": "call-1",
                                              "success": False, "duration_ms": 7, "error": "boom"})
 
     def test_failure_retries_until_exhausted(self):
@@ -315,7 +315,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         self.post_message(conversation_id, "long job")
         [task_id] = self.task_ids()
         client = self.client
-        tool_call = {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "sandbox_exec", "args": {"command": ["sleep", "60"]}}]}
+        tool_call = {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "args": {"command": ["sleep", "60"]}}]}
         tool_result = {"role": "user", "content": [{"type": "tool_result", "id": "c1", "result": "Tool execution cancelled by user.", "error": True}]}
 
         class LongTool:
@@ -324,7 +324,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
 
             async def stream_events(self, history):
                 yield "Let me check. "
-                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "args": {}}
+                yield {"type": "tool.started", "tool": "bash", "call_id": "c1", "index": 0, "args": {}}
                 response = await asyncio.to_thread(client.post, f"/worker-tasks/{task_id}/cancel")
                 assert response.json()["status"] == "cancelling", response.text
                 try:
@@ -447,7 +447,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         from backend import worker
         with patch.object(worker, "SessionLocal", self.sessions):
             task_id, token = worker._claim()
-            self.assertTrue(worker._tool_event(task_id, token, {"type": "tool.started", "tool": "sandbox_exec",
+            self.assertTrue(worker._tool_event(task_id, token, {"type": "tool.started", "tool": "bash",
                                                                  "call_id": "call-1", "index": 0, "args": {}}))
             with self.sessions.begin() as session:
                 session.execute(update(WorkerTask).where(WorkerTask.id == task_id)
@@ -484,8 +484,8 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         class TextAroundTools:
             async def stream(self, history):
                 yield "Checking the sandbox."
-                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "args": {}}
-                yield {"type": "tool.completed", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "success": True, "result": "ok"}
+                yield {"type": "tool.started", "tool": "bash", "call_id": "c1", "index": 0, "args": {}}
+                yield {"type": "tool.completed", "tool": "bash", "call_id": "c1", "index": 0, "success": True, "result": "ok"}
                 yield "Results:"
                 yield " all good."
 
@@ -515,6 +515,28 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         self.run_worker(runtime)
         return conversation_id, task_id, runtime
 
+    def test_every_root_command_asks_even_when_bash_is_allowed(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "fix permissions")
+        runtime = RootTwice()
+        self.run_worker(runtime)
+        [first] = self.client.get("/approvals").json()
+        self.assertEqual(first["args"], RootTwice.ROOT)
+        self.client.post(f"/approvals/{first['id']}/decision", json={"decision": "approve"})
+        self.run_worker(runtime.next_run())
+        # The approved root call and the plain one ran; the second root call asks on its own.
+        self.assertEqual(runtime.ran, [RootTwice.ROOT, RootTwice.PLAIN])
+        [second] = self.client.get("/approvals").json()
+        self.assertEqual(second["args"], RootTwice.AGAIN)
+        self.client.post(f"/approvals/{second['id']}/decision", json={"decision": "reject"})
+        self.run_worker(runtime.next_run())
+        self.assertEqual(runtime.ran, [RootTwice.ROOT, RootTwice.PLAIN])
+        with self.sessions() as session:
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+        self.assertEqual(reply.content, "Done.")
+        results = {item["id"]: item for item in reply.turn[1]["content"]}
+        self.assertEqual((results["r1"]["error"], results["p1"]["error"], results["r2"]["error"]), (False, False, True))
+
     def test_a_run_pauses_for_approval_and_resumes_with_the_approved_call(self):
         conversation_id, task_id, runtime = self.pause_for_approval()
         with self.sessions() as session:
@@ -524,7 +546,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             self.assertIsNone(session.scalar(select(Message).where(Message.role == "assistant")))
         [pending] = self.client.get("/approvals").json()
         self.assertEqual((pending["tool_name"], pending["label"], pending["args"], pending["conversation_id"]),
-                         ("sandbox_exec", "Run commands", {"command": ["rm", "-rf", "build"]}, conversation_id))
+                         ("bash", "Run commands", {"command": ["rm", "-rf", "build"]}, conversation_id))
         requested = [data for kind, _, data in self.events(task_id) if kind == "approval.requested"]
         self.assertEqual(requested[0]["approval_id"], pending["id"])
         # The chat cannot move on while the run waits.
@@ -536,7 +558,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.get("/approvals").json(), [])
         self.run_worker(runtime)
 
-        self.assertEqual(runtime.ran, [("sandbox_exec", {"command": ["rm", "-rf", "build"]})])
+        self.assertEqual(runtime.ran, [("bash", {"command": ["rm", "-rf", "build"]})])
         with self.sessions() as session:
             task = session.get(WorkerTask, task_id)
             self.assertEqual((task.status, task.attempts, task.resume), ("done", 1, None))
@@ -589,16 +611,57 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
 
     def test_tool_policies_are_saved_per_user_and_loaded_for_runs(self):
         tools = {tool["name"]: tool for tool in self.client.get("/tools").json()}
-        self.assertEqual(tools["sandbox_exec"]["policy"], "allow")
-        changed = self.client.put("/tools/sandbox_exec/policy", json={"policy": "ask"})
+        self.assertEqual(tools["bash"]["policy"], "allow")
+        changed = self.client.put("/tools/bash/policy", json={"policy": "ask"})
         self.assertEqual(changed.json()["policy"], "ask", changed.text)
-        self.client.put("/tools/sandbox_exec/policy", json={"policy": "deny"})
+        self.client.put("/tools/bash/policy", json={"policy": "deny"})
         self.assertEqual(self.client.put("/tools/nope/policy", json={"policy": "ask"}).status_code, 404)
-        self.assertEqual(self.client.put("/tools/sandbox_exec/policy", json={"policy": "maybe"}).status_code, 422)
+        self.assertEqual(self.client.put("/tools/bash/policy", json={"policy": "maybe"}).status_code, 422)
         from backend.approvals.catalog import user_policies
         with self.sessions() as session:
-            self.assertEqual(user_policies(session, self.user_id)["sandbox_exec"], "deny")
+            self.assertEqual(user_policies(session, self.user_id)["bash"], "deny")
             self.assertEqual(user_policies(session, self.user_id)["update_memory"], "allow")
+
+
+class RootTwice:
+    """A fake runtime whose bash is allowed: its step runs two root commands around a plain one."""
+
+    ROOT, PLAIN, AGAIN = {"command": "chown -R phos .", "as_root": True}, {"command": "ls"}, {"command": "id", "as_root": True}
+
+    def __init__(self, ran=None, resumed=False):
+        # Like the worker, each run gets a new runtime; `ran` is shared to see every run's calls.
+        from backend.integrations.engine.approval import PolicyMiddleware
+        self.middleware = PolicyMiddleware({"bash": "allow"})
+        self.ran, self.resumed, self.streamed = [] if ran is None else ran, resumed, False
+
+    def policy(self, name, args=None):
+        return self.middleware.decide(name, args or {})
+
+    async def run_tool(self, name, args):
+        self.ran.append(args)
+        return "ok", False
+
+    def next_run(self):
+        return RootTwice(self.ran, resumed=True)
+
+    async def stream_events(self, history):
+        self.streamed = True
+        if not self.resumed:
+            yield {"type": "approval.requested", "tool": "bash", "call_id": "r1", "args": self.ROOT}
+            return
+        yield "Done."
+
+    def turn_messages(self):
+        if not self.streamed:
+            return []
+        if self.resumed:
+            return [{"role": "assistant", "content": "Done."}]
+        cancelled = "Tool execution cancelled by user."
+        calls = [("r1", self.ROOT), ("p1", self.PLAIN), ("r2", self.AGAIN)]
+        return [
+            {"role": "assistant", "content": [{"type": "tool_use", "id": call_id, "name": "bash", "args": args} for call_id, args in calls]},
+            {"role": "user", "content": [{"type": "tool_result", "id": call_id, "result": cancelled, "error": True} for call_id, _ in calls]},
+        ]
 
 
 class AsksFirst:
@@ -608,7 +671,7 @@ class AsksFirst:
     def paused_turn():
         return [
             {"role": "assistant", "content": [{"type": "text", "text": "Let me check. "},
-                                              {"type": "tool_use", "id": "c1", "name": "sandbox_exec",
+                                              {"type": "tool_use", "id": "c1", "name": "bash",
                                                "args": {"command": ["rm", "-rf", "build"]}}]},
             {"role": "user", "content": [{"type": "tool_result", "id": "c1", "result": "Tool execution cancelled by user.", "error": True}]},
         ]
@@ -616,7 +679,7 @@ class AsksFirst:
     def __init__(self):
         self.ran, self.resumed_with, self.calls = [], [], 0
 
-    def policy(self, name):
+    def policy(self, name, args=None):
         return "ask"
 
     async def run_tool(self, name, args):
@@ -627,7 +690,7 @@ class AsksFirst:
         self.calls += 1
         if self.calls == 1:
             yield "Let me check. "
-            yield {"type": "approval.requested", "tool": "sandbox_exec", "call_id": "c1", "args": {"command": ["rm", "-rf", "build"]}}
+            yield {"type": "approval.requested", "tool": "bash", "call_id": "c1", "args": {"command": ["rm", "-rf", "build"]}}
             return
         self.resumed_with.append(history[-1])
         yield "Cleaned."

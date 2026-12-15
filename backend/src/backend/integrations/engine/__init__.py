@@ -23,7 +23,9 @@ from phoson_llm import build_chat
 from phoson_llm.schemas.inputs import Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
-from backend.integrations.engine.sandbox_tool import SANDBOX_PROMPT, create_sandbox_tool
+from backend.integrations.engine.sandbox_tools import (
+    ROOT_PROMPT, SANDBOX_PROMPT, SANDBOX_TOOL_NAMES, SandboxClient, build_sandbox_tools, new_client, sandbox_settings, web_tools,
+)
 from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
@@ -136,12 +138,23 @@ def _off_loop(tool: AgentTool) -> AgentTool:
     return replace(tool, handler=threaded)
 
 
+def _workspace_tools() -> tuple[list[AgentTool], bool]:
+    """The web tools, plus the sandbox tools when the sandbox is on; and whether it offers root."""
+    tools = list(web_tools())
+    settings = sandbox_settings()
+    if settings is None:
+        return tools, False
+    client = new_client()
+    root = SandboxClient(settings, client).root_available()
+    return tools + build_sandbox_tools(settings, client, root=root), root
+
+
 class EngineRuntime:
     """Async, headless runtime for a single Phoson chat engine."""
 
     def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
                  agent: AgentProfile | None = None, task_instructions: str = "", team: tuple[AgentProfile, ...] = (),
-                 sandbox_enabled: bool | None = None, task_tool_enabled: bool = False,
+                 sandbox_enabled: bool | None = None, root_enabled: bool = False, task_tool_enabled: bool = False,
                  memory_enabled: bool = False, policies: Mapping[str, str] | None = None) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._tools = tools or []
@@ -152,6 +165,7 @@ class EngineRuntime:
         self._memory_enabled = memory_enabled
         self._input_count: int | None = None
         self._sandbox_enabled = bool(self._tools) if sandbox_enabled is None else sandbox_enabled
+        self._root_enabled = root_enabled
         self._task_tool_enabled = task_tool_enabled
 
     @classmethod
@@ -161,8 +175,7 @@ class EngineRuntime:
         # still forwarded by build_chat and causes an unexpected-keyword TypeError.
         api_key = None if config.provider == "ollama" else (config.api_key or "EMPTY" if config.provider == "vllm" else config.api_key)
         chat = build_chat(config.provider, api_key, config.base_url, **kwargs)
-        sandbox_tool = create_sandbox_tool()
-        tools = [sandbox_tool] if sandbox_tool is not None else []
+        tools, root = _workspace_tools()
         task_tool = create_task_tool(
             user_id=config.user_id, conversation_id=config.conversation_id
         ) if config.allow_task_creation else None
@@ -182,7 +195,7 @@ class EngineRuntime:
         names = {tool.name for tool in tools}
         return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)]), chat, config.model, tools,
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
-                   sandbox_enabled=sandbox_tool is not None and sandbox_tool.name in names,
+                   sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
                    task_tool_enabled=task_tool is not None and task_tool.name in names,
                    memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies)
 
@@ -190,10 +203,12 @@ class EngineRuntime:
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
                        agent: AgentProfile | None = None, task_instructions: str = "",
                        task_tool_enabled: bool = False, team: tuple[AgentProfile, ...] = (),
-                       now: datetime | None = None, memory_enabled: bool = False) -> str:
+                       now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False) -> str:
         base_prompt = SYSTEM_PROMPT
         if sandbox_enabled:
             base_prompt += "\n\n" + SANDBOX_PROMPT
+            if root_enabled:
+                base_prompt += "\n\n" + ROOT_PROMPT
         if task_tool_enabled:
             base_prompt += "\n\n" + TASK_CREATION_PROMPT + "\n\n" + AGENT_CREATION_PROMPT
         if memory_enabled:
@@ -229,7 +244,8 @@ class EngineRuntime:
 
     def _prompt(self, context: Mapping[str, str] | None) -> str:
         return self._system_prompt(context, self._sandbox_enabled, self._agent, self._task_instructions,
-                                   self._task_tool_enabled, self._team, memory_enabled=self._memory_enabled)
+                                   self._task_tool_enabled, self._team, memory_enabled=self._memory_enabled,
+                                   root_enabled=self._root_enabled)
 
     async def run(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None) -> Any:
         if self._closed:
@@ -305,8 +321,8 @@ class EngineRuntime:
             if close is not None:
                 await close()
 
-    def policy(self, tool_name: str) -> str:
-        return self._policies.policy(tool_name)
+    def policy(self, tool_name: str, args: Mapping[str, Any] | None = None) -> str:
+        return self._policies.decide(tool_name, args or {})
 
     async def run_tool(self, tool_name: str, args: dict) -> tuple[str, bool]:
         """Run one tool call outside the model loop, as when a paused run resumes.

@@ -7,7 +7,7 @@ import { ApiError, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { errorHeadline, formatDurationMs, outputLines, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -198,6 +198,8 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
   const status = approval.status === 'pending' ? (decided ?? 'pending') : approval.status
   const { verb, icon: Icon } = toolPresentation(approval.tool)
   const detail = toolDetail(approval.tool, approval.args, approval.argsTruncated)
+  // A sandbox command as root: always asked, whatever the tool's policy.
+  const asRoot = parseArgs(approval.args, approval.argsTruncated)?.as_root === true
 
   async function decide(decision: 'approve' | 'reject') {
     setBusy(decision)
@@ -232,7 +234,13 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
           <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[0.8125rem]">
             <Icon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="first-letter:uppercase">{verb}</span>
+            {asRoot && (
+              <span data-slot="badge" className="border-danger/40 py-0.5 text-[0.65rem] text-danger">
+                as root
+              </span>
+            )}
           </p>
+          {asRoot && <p className="mt-1 text-xs text-muted-foreground">Runs with full control of the sandbox. Approve only if you expect it.</p>}
           {detail && <p className="mt-1 break-words rounded-md bg-[var(--phoson-surface-2)] px-2 py-1 font-mono text-[0.72rem] text-muted-foreground">{detail}</p>}
         </div>
       </div>

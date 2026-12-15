@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react'
-import { Bot, Box, Brain, Lock, Plug, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Bot, Box, Brain, Globe, Lock, Plug, RefreshCw, ShieldCheck } from 'lucide-react'
 
 import { IconTile, Notice, Page, PageHeader, Panel, Segmented, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,8 @@ import { listTools, setToolPolicy, type AgentTool, type ToolPolicy } from '@/lib
  */
 
 const groupMeta: Record<string, { icon: ComponentType<{ className?: string }>; hint: string }> = {
-  Sandbox: { icon: Box, hint: 'Runs in an isolated sandbox, never directly on the host.' },
+  Sandbox: { icon: Box, hint: 'Runs in an isolated sandbox, never directly on the host. Commands as root always ask first.' },
+  Web: { icon: Globe, hint: 'Reads the public internet; private and internal addresses are refused.' },
   Agents: { icon: Bot, hint: 'Delegation: new tasks and new agents.' },
   Memory: { icon: Brain, hint: 'Each agent’s persistent notes.' },
 }

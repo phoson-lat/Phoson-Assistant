@@ -70,17 +70,21 @@ services:
     environment:
       # Development-only secret shared with the worker; override via .env.
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
+      # Root execution is off unless both are set: SANDBOX_USER=0:0 and SANDBOX_ALLOW_ROOT=true.
+      SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
     expose:
       - "8765"
     volumes:
-      - sandbox_home:/home/sandbox
-    user: "10001:10001"
+      - sandbox_home:/home/phos
+    user: "${SANDBOX_USER:-10001:10001}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    # Only used by a root server: drop each command to phos, and kill its timed-out processes.
+    cap_add: [SETUID, SETGID, KILL]
     pids_limit: 128
     mem_limit: 1g
     cpus: 1.0

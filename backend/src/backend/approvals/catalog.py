@@ -21,7 +21,16 @@ class ToolInfo:
 
 
 CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
-    ToolInfo("sandbox_exec", "Run commands", "Run commands and change files in the isolated sandbox.", "Sandbox"),
+    ToolInfo("bash", "Run commands", "Run shell commands in the isolated sandbox. Commands as root always ask first.", "Sandbox"),
+    ToolInfo("read_file", "Read files", "Read text files in the sandbox.", "Sandbox"),
+    ToolInfo("write_file", "Write files", "Create or overwrite files in the sandbox.", "Sandbox"),
+    ToolInfo("patch_file", "Edit files", "Change part of a file in the sandbox.", "Sandbox"),
+    ToolInfo("list_dir", "List folders", "List the folders and files in the sandbox.", "Sandbox"),
+    ToolInfo("grep", "Search file contents", "Search the text of files in the sandbox.", "Sandbox"),
+    ToolInfo("glob", "Find files", "Find sandbox files by name.", "Sandbox"),
+    ToolInfo("view_image", "View images", "Look at images in the sandbox, such as photos you attach.", "Sandbox"),
+    ToolInfo("web_search", "Search the web", "Search the internet and read the top results.", "Web"),
+    ToolInfo("web_fetch", "Open web pages", "Read public web pages. Private and internal addresses are refused.", "Web"),
     ToolInfo("create_task", "Create tasks", "Create tasks that agents run now, on a schedule, or from a webhook.", "Agents"),
     ToolInfo("create_agent", "Create agents", "Add a new agent to your team.", "Agents"),
     ToolInfo("update_memory", "Update memory", "Change an agent's persistent notes.", "Memory"),
