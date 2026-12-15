@@ -266,7 +266,15 @@ export type ServerMessage = {
   stopped?: boolean
   /** For replies that used tools: text and tool calls in order. */
   parts?: ReplyPart[] | null
+  /** Files the user attached to this message. */
+  attachments?: Attachment[]
 }
+
+export type Attachment = { id: number; filename: string; mime_type: string; size_bytes: number }
+
+/** The most a single attachment may weigh, and how many one message can carry (the server's limits). */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+export const MAX_ATTACHMENTS = 10
 
 /**
  * "cancelling": the user stopped it and its worker is saving what it produced.
@@ -286,8 +294,28 @@ export const listMessages = (conversationId: number, signal?: AbortSignal) =>
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
 
 /** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
-export const postMessage = (conversationId: number, content: string) =>
-  request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+export const postMessage = (conversationId: number, content: string, attachmentIds: number[] = []) =>
+  request<ServerMessage>(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(attachmentIds.length ? { content, attachment_ids: attachmentIds } : { content }),
+  })
+
+/** Uploads a file to a conversation; send its id with the next message to attach it. */
+export async function uploadAttachment(conversationId: number, file: File): Promise<Attachment> {
+  const form = new FormData()
+  form.append('file', file)
+  return (await (await send(`/conversations/${conversationId}/attachments`, { method: 'POST', body: form })).json()) as Attachment
+}
+
+/** Uploads the files, then sends the message with them. */
+export async function postMessageWithFiles(conversationId: number, content: string, files: File[] = []) {
+  const uploaded: Attachment[] = []
+  for (const file of files) uploaded.push(await uploadAttachment(conversationId, file))
+  return postMessage(conversationId, content, uploaded.map(item => item.id))
+}
+
+/** An attachment's bytes, fetched with the session token (a plain <img src> would not send it). */
+export const getAttachmentBlob = async (id: number) => (await send(`/users/me/attachments/${id}`, { headers: { Accept: '*/*' } })).blob()
 
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
 /* ── Tool policies and approvals ─────────────────────────────────────────── */

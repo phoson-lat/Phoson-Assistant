@@ -5,7 +5,7 @@ import { AlertTriangle, Cpu, Globe, Hammer, Loader2, RotateCw, Trash2, X } from 
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, postMessageWithFiles, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
@@ -255,7 +255,7 @@ function Conversation({ id }: { id: number }) {
           )}
           {messages.map((message, i) => {
             const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} />
+            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={message.attachments} />
           })}
           {pending && <PendingReplyView reply={pending} />}
           {failure && <TurnError message={failure} />}
@@ -274,6 +274,7 @@ function Conversation({ id }: { id: number }) {
       {noModel && !pending && <NoModelNotice />}
       <Composer
         onSend={send}
+        allowFiles
         badge={<ModelPicker />}
         placeholder="Message your agent…"
         hint={HINT}
@@ -296,17 +297,17 @@ function NewConversation() {
   const [error, setError] = useState('')
   const noModel = useAgentModelMissing(null)
 
-  async function start(text: string) {
+  async function start(text: string, files: File[] = []) {
     if (busy) return false
     setBusy(true)
     setError('')
     let conversationId: number | null = null
     try {
-      const title = titleFrom(text)
+      const title = titleFrom(text || files[0]?.name || 'Files')
       const conversation = await createConversation(title)
       conversationId = conversation.id
       add({ id: conversation.id, title, createdAt: conversation.created_at, updatedAt: new Date().toISOString() })
-      await postMessage(conversation.id, text)
+      await postMessageWithFiles(conversation.id, text, files)
       // The conversation view picks up the queued reply and streams it.
       navigate(`/chat/${conversation.id}`)
       return true
@@ -332,7 +333,7 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      <Composer onSend={start} allowFiles badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }

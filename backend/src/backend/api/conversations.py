@@ -3,15 +3,21 @@ from sqlalchemy import delete, select
 
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
+from backend.api.attachments import remove_conversation_files
+from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.worker_task import WorkerTask
 from backend.schemas.auth import CurrentUser
 from backend.integrations.engine.turns import display_parts
 from backend.worker_status import PENDING
-from backend.schemas.conversation import ConversationCreate, ConversationResult, MessageCreate, MessageResult
+from backend.schemas.conversation import AttachmentView, ConversationCreate, ConversationResult, MessageCreate, MessageResult
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def _attachment_view(item: MessageAttachment) -> AttachmentView:
+    return AttachmentView(id=item.id, filename=item.filename, mime_type=item.mime_type, size_bytes=item.size_bytes)
 
 
 @router.post("", status_code=201, response_model=ConversationResult)
@@ -38,6 +44,7 @@ def delete_conversation(conversation_id: int, user: CurrentUser = Depends(curren
         if pending is not None:
             raise HTTPException(status_code=409, detail="Conversation has a pending response")
         session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+    remove_conversation_files(conversation_id)
 
 
 @router.post("/{conversation_id}/messages", status_code=202, response_model=MessageResult)
@@ -63,11 +70,23 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
         message = Message(conversation_id=conversation.id, role="user", content=payload.content)
         session.add(message)
         session.flush()
+        attachments = []
+        if payload.attachment_ids:
+            wanted = list(dict.fromkeys(payload.attachment_ids))
+            attachments = session.scalars(select(MessageAttachment).where(
+                MessageAttachment.id.in_(wanted), MessageAttachment.conversation_id == conversation.id,
+                MessageAttachment.user_id == user.id, MessageAttachment.message_id.is_(None),
+            ).order_by(MessageAttachment.id).with_for_update()).all()
+            if len(attachments) != len(wanted):
+                raise HTTPException(status_code=422, detail="Some attachments were not found or were already sent")
+            for attachment in attachments:
+                attachment.message_id = message.id
         session.add(WorkerTask(conversation_id=conversation.id, message_id=message.id,
                                status="queued", attempts=0, payload={}))
         session.flush()
         session.refresh(message)
-        return message
+        return MessageResult.model_validate(message, from_attributes=True).model_copy(
+            update={"attachments": [_attachment_view(item) for item in attachments]})
 
 
 @router.get("/{conversation_id}/messages/{message_id}/task")
@@ -90,6 +109,11 @@ def list_messages(conversation_id: int, user: CurrentUser = Depends(current_user
         if owned is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         messages = session.scalars(select(Message).where(Message.conversation_id == conversation_id)
-                                   .order_by(Message.created_at, Message.id))
+                                   .order_by(Message.created_at, Message.id)).all()
+        attached: dict[int, list[AttachmentView]] = {}
+        for item in session.scalars(select(MessageAttachment).where(
+                MessageAttachment.conversation_id == conversation_id, MessageAttachment.message_id.is_not(None))
+                .order_by(MessageAttachment.id)):
+            attached.setdefault(item.message_id, []).append(_attachment_view(item))
         return [MessageResult.model_validate(message, from_attributes=True).model_copy(
-            update={"parts": display_parts(message.turn)}) for message in messages]
+            update={"parts": display_parts(message.turn), "attachments": attached.get(message.id, [])}) for message in messages]

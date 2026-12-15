@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError, cancelWorkerTask, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, cancelWorkerTask, getMessageTask, listMessages, postMessageWithFiles, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { describeFailure, followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
@@ -188,7 +188,7 @@ export function useLiveConversation(conversationId: number) {
 
   /** Sends a message. Resolves once the server accepted it (true) or refused it (false); the reply streams on. */
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, files: File[] = []): Promise<boolean> => {
       const signal = controller.current?.signal
       if (busy.current || !signal) return false
       setFailure(null)
@@ -199,7 +199,7 @@ export function useLiveConversation(conversationId: number) {
 
       let saved: ServerMessage
       try {
-        saved = await postMessage(conversationId, text)
+        saved = await postMessageWithFiles(conversationId, text, files)
       } catch (error) {
         setMessages(list => list.filter(message => message.id !== optimistic.id))
         setReply(null)

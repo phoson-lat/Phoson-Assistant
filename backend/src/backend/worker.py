@@ -18,6 +18,9 @@ from backend.agents.memory import read_memory
 from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
+from backend.api.attachments import attachments_dir
+from backend.integrations.engine.sandbox_tools import SandboxClient, new_client, sandbox_settings
+from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
 from backend.models.delegated_task import DelegatedTask
@@ -203,6 +206,35 @@ def _profile(agent, memory: str = "") -> AgentProfile:
     return AgentProfile(name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals, memory=memory)
 
 
+def _stage_attachments(attachments: list[MessageAttachment]) -> set[int]:
+    """Copy files into the sandbox home; returns the ids copied. A failure leaves a file out."""
+    try:
+        settings = sandbox_settings()
+    except ValueError:
+        settings = None
+    if settings is None or not attachments:
+        return set()
+    copied = set()
+    with new_client() as client:
+        sandbox = SandboxClient(settings, client)
+        for item in attachments:
+            try:
+                sandbox.write(item.sandbox_path, (attachments_dir() / item.storage_path).read_bytes())
+                copied.add(item.id)
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.warning("Could not copy attachment %s into the sandbox: %s", item.id, type(exc).__name__)
+    return copied
+
+
+def _attachment_note(item: MessageAttachment, available: bool) -> str:
+    if not available:
+        return f"[Attached file: {item.filename} ({item.mime_type}). It is not available to your tools.]"
+    note = f"[Attached file: {item.filename} ({item.mime_type}), in the sandbox at {item.sandbox_path}."
+    if item.mime_type.startswith("image/"):
+        note += " To see it, call view_image on that path."
+    return note + "]"
+
+
 def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
     with SessionLocal() as session:
         task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
@@ -215,10 +247,32 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
-        return task.conversation_id, [
-            {"role": message.role, "content": message.content, "turn": message.turn, "stopped": message.stopped}
-            for message in messages
-        ]
+        attachments = session.scalars(select(MessageAttachment).where(
+            MessageAttachment.message_id.in_([message.id for message in messages])
+        ).order_by(MessageAttachment.id)).all() if messages else []
+        session.expunge_all()
+    # Files of messages not answered yet go into the sandbox (outside the session: it is a
+    # network call); earlier ones were copied when those messages were answered.
+    answered = max((message.id for message in messages if message.role == "assistant"), default=0)
+    fresh = [item for item in attachments if item.message_id > answered]
+    copied = _stage_attachments(fresh)
+    sandbox_on = _sandbox_on()
+    notes: dict[int, list[str]] = {}
+    for item in attachments:
+        available = item.id in copied if item.message_id > answered else sandbox_on
+        notes.setdefault(item.message_id, []).append(_attachment_note(item, available))
+    return task.conversation_id, [
+        {"role": message.role, "content": "\n\n".join([message.content, *notes.get(message.id, [])]).strip(),
+         "turn": message.turn, "stopped": message.stopped}
+        for message in messages
+    ]
+
+
+def _sandbox_on() -> bool:
+    try:
+        return sandbox_settings() is not None
+    except ValueError:
+        return False
 
 
 def _delta(task_id: int, token: str, text: str) -> bool:

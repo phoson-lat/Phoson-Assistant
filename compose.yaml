@@ -22,6 +22,7 @@ services:
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
     volumes:
       - avatar_data:/app/data/avatars
+      - attachments_data:/app/data/attachments
     expose:
       - "8000"
     depends_on:
@@ -40,6 +41,9 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+    volumes:
+      # Shared with the server, which stores the uploads the worker copies into the sandbox.
+      - attachments_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -69,3 +73,4 @@ services:
 volumes:
   postgres_data:
   avatar_data:
+  attachments_data:

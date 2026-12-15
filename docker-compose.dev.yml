@@ -25,6 +25,7 @@ services:
     volumes:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
+      - attachments_dev_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -48,6 +49,8 @@ services:
       SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
     volumes:
       - ./backend/src:/app/src
+      # Shared with the server, which stores the uploads the worker copies into the sandbox.
+      - attachments_dev_data:/app/data/attachments
     networks:
       - default
       - sandbox_internal
@@ -114,6 +117,7 @@ services:
 volumes:
   postgres_dev_data:
   avatar_dev_data:
+  attachments_dev_data:
   sandbox_home:
 
 networks:

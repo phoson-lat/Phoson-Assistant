@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ConversationCreate(BaseModel):
@@ -9,7 +9,21 @@ class ConversationCreate(BaseModel):
 
 class MessageCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    content: str = Field(min_length=1, max_length=100000)
+    content: str = Field(max_length=100000)
+    attachment_ids: list[int] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("Write a message or attach a file")
+        return self
+
+
+class AttachmentView(BaseModel):
+    id: int
+    filename: str
+    mime_type: str
+    size_bytes: int
 
 
 class ConversationResult(BaseModel):
@@ -27,3 +41,4 @@ class MessageResult(BaseModel):
     created_at: datetime
     # For assistant replies that used tools: the reply's text and tool calls in order.
     parts: list[dict] | None = None
+    attachments: list[AttachmentView] = Field(default_factory=list)

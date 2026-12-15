@@ -71,6 +71,12 @@
 - The sandbox runs as the unprivileged `phos` user (home `/home/phos`) with tooling for code, data, and media (git, ripgrep, jq, sqlite, ffmpeg, imagemagick, and more). Besides commands (now with `stdin`, so file contents are not bound by the per-argument limit), it writes, downloads, and lists files in its home, always as `phos` in a child process.
 - Root is off by default. It needs the container started as root (`SANDBOX_USER=0:0`) and `SANDBOX_ALLOW_ROOT=true`; then `bash` gains `as_root`, and every root command asks the user through the approval flow, even when `bash` is allowed. See `sandbox/README.md`.
 
+### Attachments
+
+- The chat composer attaches up to 10 files of at most 10 MB each, with the paperclip, drag and drop, or paste; a message may be only files. They are uploaded when the message is sent (`POST /api/conversations/{id}/attachments`, then the message with `attachment_ids`) and stored under `ATTACHMENT_STORAGE_PATH`, a volume shared by the server and the worker.
+- Before answering a message, the worker copies its files into the sandbox home at `attachments/<id>/<name>` and tells the agent where they are (images: use `view_image`). Sent messages show images in place and other files as downloads (`GET /api/users/me/attachments/{id}`, always a download with `nosniff`).
+- Uploads never sent are removed after a day; deleting a conversation removes its files.
+
 ### Conversation turns
 
 - Each assistant message keeps its turn's structured history in `messages.turn` (JSONB): text, tool calls, and tool results (each result capped at 20,000 characters). Later turns replay it to the model, so the agent knows which tools it already ran and what they returned. Stopped turns end with a note that the user stopped them.
@@ -105,7 +111,7 @@
 
 ### Database migrations
 
-`0001` through `0020` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0022` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -116,12 +122,14 @@
 - `0018_message_turns`: adds `messages.turn` (the structured turn) and `messages.stopped`.
 - `0019_approvals`: adds `tool_policies`, `approvals`, and `worker_tasks.resume`.
 - `0020_github_app`: adds `github_apps`, `github_installations`, and `github_deliveries`.
+- `0021_sandbox_tools`: moves saved `sandbox_exec` policies to `bash`.
+- `0022_attachments`: adds `message_attachments`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **176 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **189 passed, 31 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **176 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **184 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
