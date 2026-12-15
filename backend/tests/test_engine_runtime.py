@@ -67,6 +67,36 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await runtime.aclose()
             tool.handler.close.assert_called_once_with()
 
+    async def test_task_creation_tool_is_wired_only_when_allowed(self):
+        from backend.tasks.tool import TASK_CREATION_PROMPT
+        chat, engine = object(), object()
+        tool = SimpleNamespace(name="create_task", handler=SimpleNamespace(close=Mock()))
+        config = EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8)
+        with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
+            "backend.integrations.engine.create_sandbox_tool", return_value=None
+        ), patch("backend.integrations.engine.create_task_tool", return_value=tool) as factory, patch(
+            "backend.integrations.engine.AgentEngine", return_value=engine
+        ) as engine_factory:
+            runtime = EngineRuntime.from_config(config)
+            factory.assert_called_once_with(user_id=7, conversation_id=8)
+            engine_factory.assert_called_once_with(chat=chat, tools=[tool])
+            prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
+                                            task_tool_enabled=runtime._task_tool_enabled)
+            self.assertIn(TASK_CREATION_PROMPT, prompt)
+            self.assertNotIn(SANDBOX_PROMPT, prompt)
+            await runtime.aclose()
+            tool.handler.close.assert_called_once_with()
+
+        with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
+            "backend.integrations.engine.create_sandbox_tool", return_value=None
+        ), patch("backend.integrations.engine.create_task_tool") as factory, patch(
+            "backend.integrations.engine.AgentEngine", return_value=engine
+        ) as engine_factory:
+            EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8,
+                                                   allow_task_creation=False))
+            factory.assert_not_called()
+            engine_factory.assert_called_once_with(chat=chat, tools=[])
+
     async def test_ollama_config_does_not_pass_api_key(self):
         chat = object()
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(

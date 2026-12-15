@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from backend.models.conversation import Message
+from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.user import UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
-from backend.schemas.delegated_task import DelegatedTaskCreateResult, DelegatedTaskDetailView, TaskExecutionView
-from backend.tasks.scheduling import normalize_timezone
+from backend.schemas.delegated_task import DelegatedTaskCreate, DelegatedTaskCreateResult, DelegatedTaskDetailView, TaskExecutionView
+from backend.tasks.scheduling import next_run_at, normalize_timezone
 
 
 def token_digest(token: str) -> str:
@@ -30,6 +31,55 @@ def enqueue_message(session: Session, conversation_id: int, content: str, payloa
     session.add(worker_task)
     session.flush()
     return message, worker_task
+
+
+def create_delegated_task(
+    session: Session,
+    user_id: int,
+    payload: DelegatedTaskCreate,
+    *,
+    now: datetime | None = None,
+) -> tuple[DelegatedTask, list[WorkerTask], str | None, str | None]:
+    """Create a task, its linked conversation, and (for manual tasks) its first run."""
+    now = now or utcnow()
+    webhook_token: str | None = None
+    webhook_path: str | None = None
+    next_run = None
+    timezone_name = payload.schedule_timezone
+    if payload.trigger_kind == "schedule":
+        timezone_name = timezone_name or user_timezone(session, user_id)
+        try:
+            next_run = next_run_at(payload.schedule_cron or "", timezone_name, after=now)
+        except ValueError as exc:
+            raise ValueError("Invalid schedule or timezone") from exc
+    if payload.trigger_kind == "webhook":
+        webhook_token = secrets.token_urlsafe(32)
+        webhook_path = f"/api/webhooks/tasks/{webhook_token}"
+    conversation = Conversation(user_id=user_id, title=payload.title)
+    session.add(conversation)
+    session.flush()
+    task = DelegatedTask(
+        user_id=user_id,
+        conversation_id=conversation.id,
+        title=payload.title,
+        instructions=payload.instructions,
+        subagent_name=payload.subagent_name,
+        trigger_kind=payload.trigger_kind,
+        schedule_cron=payload.schedule_cron if payload.trigger_kind == "schedule" else None,
+        schedule_timezone=timezone_name if payload.trigger_kind == "schedule" else None,
+        next_run_at=next_run,
+        webhook_token_digest=token_digest(webhook_token) if webhook_token else None,
+    )
+    session.add(task)
+    session.flush()
+    worker_tasks: list[WorkerTask] = []
+    if payload.trigger_kind == "manual":
+        _, worker_task = enqueue_message(session, conversation.id, payload.instructions, {"trigger": "manual"})
+        task.last_run_at = now
+        worker_tasks = [worker_task]
+    session.flush()
+    session.refresh(task)
+    return task, worker_tasks, webhook_token, webhook_path
 
 
 def user_timezone(session: Session, user_id: int) -> str:

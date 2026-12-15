@@ -19,6 +19,7 @@ from phoson_llm.schemas.inputs import Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine.sandbox_tool import SANDBOX_PROMPT, create_sandbox_tool
+from backend.tasks.tool import TASK_CREATION_PROMPT, create_task_tool
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,9 @@ class EngineConfig:
     context: Mapping[str, str] = field(default_factory=dict, repr=False)
     subagent_name: str = field(default="", repr=False)
     subagent_instructions: str = field(default="", repr=False)
+    user_id: int | None = field(default=None, repr=False)
+    conversation_id: int | None = field(default=None, repr=False)
+    allow_task_creation: bool = field(default=True, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -47,11 +51,14 @@ class EngineRuntime:
     """Async, headless runtime for a single Phoson chat engine."""
 
     def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
-                 subagent_name: str = "", subagent_instructions: str = "") -> None:
+                 subagent_name: str = "", subagent_instructions: str = "",
+                 sandbox_enabled: bool | None = None, task_tool_enabled: bool = False) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._tools = tools or []
         self._subagent_name = subagent_name
         self._subagent_instructions = subagent_instructions
+        self._sandbox_enabled = bool(self._tools) if sandbox_enabled is None else sandbox_enabled
+        self._task_tool_enabled = task_tool_enabled
 
     @classmethod
     def from_config(cls, config: EngineConfig) -> "EngineRuntime":
@@ -62,13 +69,24 @@ class EngineRuntime:
         chat = build_chat(config.provider, api_key, config.base_url, **kwargs)
         sandbox_tool = create_sandbox_tool()
         tools = [sandbox_tool] if sandbox_tool is not None else []
+        task_tool = create_task_tool(
+            user_id=config.user_id, conversation_id=config.conversation_id
+        ) if config.allow_task_creation else None
+        if task_tool is not None:
+            tools.append(task_tool)
         return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools,
-                   subagent_name=config.subagent_name, subagent_instructions=config.subagent_instructions)
+                   subagent_name=config.subagent_name, subagent_instructions=config.subagent_instructions,
+                   sandbox_enabled=sandbox_tool is not None, task_tool_enabled=task_tool is not None)
 
     @staticmethod
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
-                       subagent_name: str = "", subagent_instructions: str = "") -> str:
-        base_prompt = SYSTEM_PROMPT + ("\n\n" + SANDBOX_PROMPT if sandbox_enabled else "")
+                       subagent_name: str = "", subagent_instructions: str = "",
+                       task_tool_enabled: bool = False) -> str:
+        base_prompt = SYSTEM_PROMPT
+        if sandbox_enabled:
+            base_prompt += "\n\n" + SANDBOX_PROMPT
+        if task_tool_enabled:
+            base_prompt += "\n\n" + TASK_CREATION_PROMPT
         if subagent_instructions:
             safe_name = str(subagent_name or "Task assistant").replace("<", "&lt;").replace(">", "&gt;")[:100]
             base_prompt += ("\n\nAssigned task subagent: " + safe_name +
@@ -88,7 +106,7 @@ class EngineRuntime:
         conversation = [Message(role=m["role"], content=m["content"]) for m in messages]
         result = await self._engine.run(conversation, ModelConfig(
             model=self._model,
-            system=self._system_prompt(context, bool(self._tools), self._subagent_name, self._subagent_instructions),
+            system=self._system_prompt(context, self._sandbox_enabled, self._subagent_name, self._subagent_instructions, self._task_tool_enabled),
         ))
         return result.final_content
 
@@ -115,7 +133,7 @@ class EngineRuntime:
         composing: dict[int, str] = {}
         stream = self._engine.stream(conversation, ModelConfig(
             model=self._model,
-            system=self._system_prompt(context, bool(self._tools), self._subagent_name, self._subagent_instructions),
+            system=self._system_prompt(context, self._sandbox_enabled, self._subagent_name, self._subagent_instructions, self._task_tool_enabled),
         ))
         try:
             async for event in stream:

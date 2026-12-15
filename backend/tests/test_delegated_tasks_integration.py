@@ -312,3 +312,140 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
+class PostgreSQLTaskToolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = make_url(TEST_DATABASE_URL)
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg")
+        cls.admin_engine = create_engine(url, pool_pre_ping=True)
+        cls.schema = "task_tool_test_" + secrets.token_hex(8)
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{cls.schema}"')
+        cls.engine = create_engine(url, pool_pre_ping=True,
+                                   connect_args={"options": f"-csearch_path={cls.schema}"})
+        Base.metadata.create_all(cls.engine)
+        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        from backend.api import conversations, delegated_tasks
+        from backend.api.auth import current_user
+        from backend.main import app
+        from backend.schemas.auth import CurrentUser
+        cls.delegated_tasks, cls.conversations = delegated_tasks, conversations
+        cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        cls.engine.dispose()
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP SCHEMA "{cls.schema}" CASCADE')
+        cls.admin_engine.dispose()
+
+    def setUp(self):
+        with self.sessions.begin() as session:
+            session.execute(delete(WorkerTaskEvent))
+            session.execute(delete(WorkerTask))
+            session.execute(delete(DelegatedTask))
+            session.execute(delete(Message))
+            session.execute(delete(Conversation))
+            session.execute(delete(User))
+            self.user = User(display_name="Tool test", email=f"{secrets.token_hex(8)}@example.org",
+                             password_hash="not-used")
+            session.add(self.user)
+            session.flush()
+            self.user_id = self.user.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id, display_name="Tool test", email="tool@example.org", is_admin=True
+        )
+        self.patches = [
+            patch.object(self.delegated_tasks, "SessionLocal", self.sessions),
+            patch.object(self.conversations, "SessionLocal", self.sessions),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.app.dependency_overrides.pop(self.current_user, None)
+
+    def create_task(self, **overrides):
+        body = {"title": "Review pull requests", "instructions": "Review the open pull requests."}
+        body.update(overrides)
+        return self.client.post("/tasks", json=body)
+
+    def primary_conversation_id(self):
+        response = self.client.post("/conversations", json={"title": "Primary chat"})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["id"]
+
+    def tool(self, conversation_id, environ=None):
+        from backend.tasks.tool import create_task_tool
+        return create_task_tool(
+            user_id=self.user_id, conversation_id=conversation_id,
+            environ={"AGENT_TASK_CREATION_ENABLED": "true"} if environ is None else environ,
+            session_factory=self.sessions,
+        )
+
+    def test_tool_creates_manual_and_scheduled_tasks_for_the_owner(self):
+        conversation_id = self.primary_conversation_id()
+        tool = self.tool(conversation_id)
+        self.assertEqual(tool.name, "create_task")
+        manual = tool.handler({"title": "Write report", "instructions": "Summarize the week."})
+        self.assertEqual(manual["trigger_kind"], "manual")
+        self.assertEqual(manual["status"], "queued")
+        self.assertIsNone(manual["next_run_at"])
+        with self.sessions() as session:
+            task = session.get(DelegatedTask, manual["id"])
+            self.assertEqual(task.user_id, self.user_id)
+            self.assertEqual(task.subagent_name, "Task assistant")
+            self.assertEqual(len(list(session.scalars(select(WorkerTask).where(WorkerTask.conversation_id == task.conversation_id)))), 1)
+
+        scheduled = tool.handler({"title": "Daily brief", "instructions": "Give me a brief.", "trigger_kind": "schedule",
+                                  "schedule_cron": "0 8 * * *", "subagent_name": "Brief writer"})
+        self.assertEqual(scheduled["trigger_kind"], "schedule")
+        self.assertEqual(scheduled["status"], "scheduled")
+        self.assertIsNotNone(scheduled["next_run_at"])
+        with self.sessions() as session:
+            task = session.get(DelegatedTask, scheduled["id"])
+            self.assertEqual(task.subagent_name, "Brief writer")
+            self.assertEqual(task.next_run_at.isoformat(), scheduled["next_run_at"])
+
+    def test_tool_rejects_webhooks_invalid_args_subagent_context_and_limit(self):
+        conversation_id = self.primary_conversation_id()
+        tool = self.tool(conversation_id)
+        with self.assertRaises(ValueError):
+            tool.handler({"title": "W", "instructions": "I", "trigger_kind": "webhook"})
+        with self.assertRaises(ValueError):
+            tool.handler({"title": "", "instructions": "I"})
+        with self.assertRaises(ValueError):
+            tool.handler({"title": "T", "instructions": "I", "trigger_kind": "schedule"})
+        with self.assertRaises(ValueError):
+            tool.handler({"title": "T", "instructions": "I", "extra": "x"})
+
+        delegated_id = self.create_task().json()["id"]
+        delegated_conversation = self.client.get(f"/tasks/{delegated_id}").json()["conversation_id"]
+        with self.assertRaisesRegex(ValueError, "Subagents cannot create tasks"):
+            self.tool(delegated_conversation).handler({"title": "Child", "instructions": "Nested"})
+
+        # One manual task is already pending (created above), so four scheduled tasks reach the limit of five.
+        for index in range(4):
+            tool.handler({"title": f"Scheduled {index}", "instructions": "Run later.", "trigger_kind": "schedule",
+                          "schedule_cron": "0 8 * * *"})
+        with self.assertRaisesRegex(ValueError, "Active task limit"):
+            tool.handler({"title": "Over limit", "instructions": "Too many."})
+
+    def test_tool_can_be_disabled_or_unbound(self):
+        conversation_id = self.primary_conversation_id()
+        self.assertIsNone(self.tool(conversation_id, {"AGENT_TASK_CREATION_ENABLED": "false"}))
+        from backend.tasks.tool import create_task_tool
+        self.assertIsNone(create_task_tool(user_id=None, conversation_id=conversation_id, session_factory=self.sessions))
+        self.assertIsNone(create_task_tool(user_id=self.user_id, conversation_id=None, session_factory=self.sessions))
+
+
+if __name__ == "__main__":
+    unittest.main()

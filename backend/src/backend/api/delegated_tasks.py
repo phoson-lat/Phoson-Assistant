@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
@@ -21,7 +20,7 @@ from backend.schemas.delegated_task import (
     TaskAccepted, TaskMessageCreate, TaskUpdate,
 )
 from backend.tasks.service import (
-    enqueue_message, find_owned_task, task_detail_view, task_view, token_digest,
+    create_delegated_task, enqueue_message, find_owned_task, task_detail_view, task_view, token_digest,
     user_timezone, utcnow, worker_tasks_for_conversation,
 )
 from backend.tasks.scheduling import next_run_at
@@ -43,46 +42,12 @@ def list_tasks(user: CurrentUser = Depends(current_user)):
 
 @router.post("", status_code=201, response_model=DelegatedTaskCreateResult)
 def create_task(payload: DelegatedTaskCreate, user: CurrentUser = Depends(current_user)):
-    webhook_token: str | None = None
-    webhook_path: str | None = None
-    next_run = None
-    timezone_name = payload.schedule_timezone
-    if payload.trigger_kind == "schedule":
-        with SessionLocal() as session:
-            timezone_name = timezone_name or user_timezone(session, user.id)
-        try:
-            next_run = next_run_at(payload.schedule_cron or "", timezone_name)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="Invalid schedule or timezone")
-    if payload.trigger_kind == "webhook":
-        webhook_token = secrets.token_urlsafe(32)
-        webhook_path = f"/api/webhooks/tasks/{webhook_token}"
-    with SessionLocal.begin() as session:
-        conversation = Conversation(user_id=user.id, title=payload.title)
-        session.add(conversation)
-        session.flush()
-        task = DelegatedTask(
-            user_id=user.id,
-            conversation_id=conversation.id,
-            title=payload.title,
-            instructions=payload.instructions,
-            subagent_name=payload.subagent_name,
-            trigger_kind=payload.trigger_kind,
-            schedule_cron=payload.schedule_cron if payload.trigger_kind == "schedule" else None,
-            schedule_timezone=timezone_name if payload.trigger_kind == "schedule" else None,
-            next_run_at=next_run,
-            webhook_token_digest=token_digest(webhook_token) if webhook_token else None,
-        )
-        session.add(task)
-        session.flush()
-        worker_tasks: list[WorkerTask] = []
-        if payload.trigger_kind == "manual":
-            _, worker_task = enqueue_message(session, conversation.id, payload.instructions, {"trigger": "manual"})
-            task.last_run_at = utcnow()
-            worker_tasks = [worker_task]
-        session.flush()
-        session.refresh(task)
-        return task_view(task, worker_tasks, webhook_token=webhook_token, webhook_path=webhook_path)
+    try:
+        with SessionLocal.begin() as session:
+            task, worker_tasks, webhook_token, webhook_path = create_delegated_task(session, user.id, payload)
+            return task_view(task, worker_tasks, webhook_token=webhook_token, webhook_path=webhook_path)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid schedule or timezone")
 
 
 @router.get("/{task_id}", response_model=DelegatedTaskDetailView)

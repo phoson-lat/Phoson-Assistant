@@ -113,7 +113,9 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         tokens = get_chatgpt_tokens(connection_id, user_id)
         return EngineConfig(model=model, api_key=tokens.access_token, provider=provider,
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
-                            subagent_name=subagent_name, subagent_instructions=subagent_instructions)
+                            subagent_name=subagent_name, subagent_instructions=subagent_instructions,
+                            user_id=user_id, conversation_id=conversation_id,
+                            allow_task_creation=delegated is None)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -127,7 +129,9 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         raise RuntimeError("Selected provider connection has no API key")
     return EngineConfig(model=model, api_key=api_key, provider=provider,
                         base_url=_safe_url(base_url, provider), context=context,
-                        subagent_name=subagent_name, subagent_instructions=subagent_instructions)
+                        subagent_name=subagent_name, subagent_instructions=subagent_instructions,
+                        user_id=user_id, conversation_id=conversation_id,
+                        allow_task_creation=delegated is None)
 
 
 def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | None:
