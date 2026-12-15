@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, Cpu, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
+import { ArrowRight, BookOpen, Cpu, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, StatusBadge, useNotice } from '@/components/page'
@@ -10,9 +10,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ApiError, createAgent, deleteAgent, listAgents, listProviderConnections, listProviderModels, updateAgent,
-  type Agent, type AgentInput, type ProviderConnection, type ProviderModel,
+  ApiError, createAgent, deleteAgent, getAgentMemory, listAgents, listProviderConnections, listProviderModels, saveAgentMemory, updateAgent,
+  type Agent, type AgentInput, type AgentMemory, type ProviderConnection, type ProviderModel,
 } from '@/lib/api'
+import { relativeTime } from '@/lib/conversations'
 import { cn } from '@/lib/utils'
 import { AgentAvatar, AgentPulse } from '@/features/tasks/task-ui'
 
@@ -35,10 +36,12 @@ const avatarStatus = (agent: Agent) => (agent.running_count > 0 ? 'running' : ag
 function AgentCard({
   agent,
   onEdit,
+  onMemory,
   onDelete,
 }: {
   agent: Agent
   onEdit: (agent: Agent) => void
+  onMemory: (agent: Agent) => void
   onDelete: (agent: Agent) => Promise<void>
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -80,6 +83,9 @@ function AgentCard({
           <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{agent.role || 'No role yet'}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="icon" className="size-8" onClick={() => onMemory(agent)} aria-label={`Memory of ${agent.name}`} title="Memory">
+            <BookOpen />
+          </Button>
           <Button variant="ghost" size="icon" className="size-8" onClick={() => onEdit(agent)} aria-label={`Edit ${agent.name}`} title="Edit">
             <Pencil />
           </Button>
@@ -148,6 +154,112 @@ function AgentCard({
         </div>
       )}
     </li>
+  )
+}
+
+/** The agent's Markdown memory: what it keeps across runs, editable by the user. */
+function MemoryDialog({ agent, onOpenChange, onSaved }: { agent?: Agent; onOpenChange: (open: boolean) => void; onSaved: (agent: Agent) => void }) {
+  const [memory, setMemory] = useState<AgentMemory | null>(null)
+  const [draft, setDraft] = useState('')
+  const [state, setState] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading')
+  const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    if (!agent) return
+    const abort = new AbortController()
+    setState('loading')
+    setError('')
+    setStale(false)
+    getAgentMemory(agent.id, abort.signal)
+      .then(loaded => {
+        setMemory(loaded)
+        setDraft(loaded.content)
+        setState('ready')
+      })
+      .catch(failure => {
+        if (abort.signal.aborted) return
+        setError(failure instanceof Error ? failure.message : 'Could not load the memory.')
+        setState('error')
+      })
+    return () => abort.abort()
+  }, [agent, reloadKey])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (!agent || !memory) return
+    setState('saving')
+    setError('')
+    try {
+      const saved = await saveAgentMemory(agent.id, draft, memory.version)
+      setMemory(saved)
+      setDraft(saved.content)
+      onSaved(agent)
+      onOpenChange(false)
+    } catch (failure) {
+      setStale(failure instanceof ApiError && failure.status === 409)
+      setError(failure instanceof Error ? failure.message : 'Could not save the memory.')
+      setState('ready')
+    }
+  }
+
+  const limit = memory?.limit ?? 0
+  const over = limit > 0 && draft.trim().length > limit
+
+  return (
+    <Dialog open={agent !== undefined} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{agent ? `${agent.name}'s memory` : 'Memory'}</DialogTitle>
+          <DialogDescription>
+            Markdown notes the agent reads in every conversation and updates as it learns. Edit them to correct or remove what it remembers.
+          </DialogDescription>
+        </DialogHeader>
+        {state === 'loading' && (
+          <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+            <RefreshCw className="size-4 animate-spin" />
+            Loading memory…
+          </div>
+        )}
+        {state === 'error' && !memory && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {memory && state !== 'loading' && (
+          <form onSubmit={event => void save(event)} className="space-y-2">
+            <Label htmlFor="agent-memory" className="sr-only">Memory</Label>
+            <Textarea
+              id="agent-memory"
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              rows={14}
+              className="min-h-64 font-mono text-xs leading-relaxed"
+              placeholder="Nothing yet. The agent adds notes here as it works, or write some yourself."
+            />
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>{memory.updated_at ? `Updated ${relativeTime(memory.updated_at).toLowerCase()}` : 'Never updated'}</span>
+              <span className={cn(over && 'text-danger')}>{draft.trim().length.toLocaleString()} / {limit.toLocaleString()}</span>
+            </div>
+            {error && (
+              <div role="alert" className="flex items-center justify-between gap-2 text-xs text-danger">
+                <span>{error}</span>
+                {stale && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setReloadKey(key => key + 1)}>
+                    Reload
+                  </Button>
+                )}
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={state === 'saving'}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={state === 'saving' || over || draft === memory.content}>
+                {state === 'saving' ? 'Saving…' : 'Save memory'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -358,6 +470,7 @@ export default function AgentsPage() {
   const [loadError, setLoadError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [dialog, setDialog] = useState<{ open: boolean; agent?: Agent }>({ open: false })
+  const [memoryOf, setMemoryOf] = useState<Agent | undefined>()
 
   useEffect(() => {
     const abort = new AbortController()
@@ -443,7 +556,7 @@ export default function AgentsPage() {
         <>
           <ul aria-label="Agents" className="phoson-stagger mt-8 grid gap-3 md:grid-cols-2">
             {agents.map(agent => (
-              <AgentCard key={agent.id} agent={agent} onEdit={item => setDialog({ open: true, agent: item })} onDelete={onDelete} />
+              <AgentCard key={agent.id} agent={agent} onEdit={item => setDialog({ open: true, agent: item })} onMemory={setMemoryOf} onDelete={onDelete} />
             ))}
           </ul>
           {agents.length <= 1 && (
@@ -460,6 +573,12 @@ export default function AgentsPage() {
         agent={dialog.agent}
         onOpenChange={open => setDialog(current => ({ ...current, open }))}
         onSaved={onSaved}
+      />
+
+      <MemoryDialog
+        agent={memoryOf}
+        onOpenChange={open => !open && setMemoryOf(undefined)}
+        onSaved={agent => setNotice(`${agent.name}'s memory saved.`)}
       />
     </Page>
   )

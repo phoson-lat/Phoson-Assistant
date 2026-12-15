@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from backend.agents.memory import MAX_MEMORY_CHARS, check_size, lock_memory, read_memory
 from backend.agents.service import (
     MAX_AGENTS, AgentActivity, agent_activity, agent_count, find_agent_by_name, find_owned_agent, list_agents,
 )
@@ -13,7 +14,7 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.delegated_task import DelegatedTask
 from backend.models.provider_connection import ProviderConnection
-from backend.schemas.agent import AgentCreate, AgentUpdate, AgentView
+from backend.schemas.agent import AgentCreate, AgentMemoryUpdate, AgentMemoryView, AgentUpdate, AgentView
 from backend.schemas.auth import CurrentUser
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -125,3 +126,34 @@ def delete_agent(agent_id: int, user: CurrentUser = Depends(current_user)):
             raise HTTPException(status_code=409, detail="Delete this agent's tasks before deleting the agent")
         session.delete(agent)
     return Response(status_code=204)
+
+
+@router.get("/{agent_id}/memory", response_model=AgentMemoryView)
+def get_agent_memory(agent_id: int, user: CurrentUser = Depends(current_user)):
+    with SessionLocal() as session:
+        if find_owned_agent(session, agent_id, user.id) is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        memory = read_memory(session, agent_id)
+        return AgentMemoryView(content=memory.content, version=memory.version, updated_at=memory.updated_at,
+                               limit=MAX_MEMORY_CHARS)
+
+
+@router.put("/{agent_id}/memory", response_model=AgentMemoryView)
+def put_agent_memory(agent_id: int, payload: AgentMemoryUpdate, user: CurrentUser = Depends(current_user)):
+    content = payload.content.strip()
+    try:
+        check_size(content)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with SessionLocal.begin() as session:
+        if find_owned_agent(session, agent_id, user.id) is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        memory = lock_memory(session, agent_id)
+        if memory.version != payload.version:
+            raise HTTPException(status_code=409, detail="The agent updated its memory while you were editing. Reload to see the latest notes.")
+        memory.content = content
+        memory.version += 1
+        session.flush()
+        session.refresh(memory)
+        return AgentMemoryView(content=memory.content, version=memory.version, updated_at=memory.updated_at,
+                               limit=MAX_MEMORY_CHARS)

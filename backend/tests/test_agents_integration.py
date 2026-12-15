@@ -14,6 +14,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.agent import Agent
+from backend.models.agent_memory import AgentMemory
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.user import Base, User
@@ -55,7 +56,7 @@ class PostgreSQLAgentTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
+            for model in (WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, AgentMemory, Agent, User):
                 session.execute(delete(model))
             user = User(display_name="Agent test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
             session.add(user)
@@ -170,6 +171,50 @@ class PostgreSQLAgentTests(unittest.TestCase):
         self.assertIsNone(create_agent_tool(user_id=self.user_id, conversation_id=conversation_id,
                                             environ={"AGENT_CREATION_ENABLED": "false"}))
         self.assertIsNone(create_agent_tool(user_id=None, conversation_id=conversation_id, environ={}))
+
+    def memory_tool(self, agent_id):
+        from backend.agents.memory_tool import update_memory_tool
+        return update_memory_tool(user_id=self.user_id, agent_id=agent_id, environ={}, session_factory=self.sessions)
+
+    def test_memory_is_edited_by_the_agent_and_the_user_without_lost_updates(self):
+        agent = self.create_agent().json()
+        empty = self.client.get(f"/agents/{agent['id']}/memory").json()
+        self.assertEqual((empty["content"], empty["version"], empty["updated_at"]), ("", 0, None))
+
+        tool = self.memory_tool(agent["id"])
+        self.assertEqual(tool.name, "update_memory")
+        self.assertEqual(tool.handler({"action": "append", "text": "Repo uses pnpm."})["characters"], 15)
+        tool.handler({"action": "append", "text": "Prefers short reviews."})
+        tool.handler({"action": "replace", "old_text": "pnpm", "text": "pnpm 10"})
+        with self.assertRaisesRegex(ValueError, "not found"):
+            tool.handler({"action": "replace", "old_text": "yarn", "text": "x"})
+        memory = self.client.get(f"/agents/{agent['id']}/memory").json()
+        self.assertEqual((memory["content"], memory["version"]), ("Repo uses pnpm 10.\n\nPrefers short reviews.", 3))
+
+        stale = self.client.put(f"/agents/{agent['id']}/memory", json={"content": "Mine", "version": 1})
+        self.assertEqual(stale.status_code, 409)
+        saved = self.client.put(f"/agents/{agent['id']}/memory", json={"content": "  Mine  ", "version": 3})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual((saved.json()["content"], saved.json()["version"]), ("Mine", 4))
+        too_long = self.client.put(f"/agents/{agent['id']}/memory", json={"content": "x" * 12_001, "version": 4})
+        self.assertEqual(too_long.status_code, 422)
+
+        self.assertEqual(self.client.delete(f"/agents/{agent['id']}").status_code, 204)
+        with self.sessions() as session:
+            self.assertIsNone(session.get(AgentMemory, agent["id"]))
+        with self.assertRaisesRegex(ValueError, "no longer exists"):
+            tool.handler({"action": "append", "text": "Late"})
+
+    def test_memory_is_private_to_its_owner_and_can_be_disabled(self):
+        from backend.agents.memory_tool import update_memory_tool
+        agent = self.create_agent().json()
+        self.assertIsNone(update_memory_tool(user_id=self.user_id, agent_id=agent["id"], environ={"AGENT_MEMORY_ENABLED": "false"}))
+        self.assertIsNone(update_memory_tool(user_id=self.user_id, agent_id=None, environ={}))
+        intruder = update_memory_tool(user_id=self.user_id + 1000, agent_id=agent["id"], environ={}, session_factory=self.sessions)
+        with self.assertRaisesRegex(ValueError, "no longer exists"):
+            intruder.handler({"action": "append", "text": "x"})
+        self.assertEqual(self.client.get("/agents/999999/memory").status_code, 404)
+        self.assertEqual(self.client.put("/agents/999999/memory", json={"content": "", "version": 0}).status_code, 404)
 
 
 if __name__ == "__main__":

@@ -57,9 +57,11 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
         cls.admin_engine.dispose()
 
     def setUp(self):
+        from backend.models.agent_memory import AgentMemory
         from backend.models.delegated_task import DelegatedTask
         with self.sessions.begin() as session:
             session.query(DelegatedTask).delete()
+            session.query(AgentMemory).delete()
             session.query(UserAgentModel).delete()
             session.query(ProviderConnection).delete()
             session.query(AuthSession).delete()
@@ -195,7 +197,9 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
         from backend.models.worker_task import WorkerTask
         with self.sessions.begin() as session:
             session.query(WorkerTask).delete()
-        self.assertEqual(self.worker_config(conversation_id, "agent-model-1").model, "own-model")
+        self.client.put(f"/agents/{agent['id']}/memory", json={"content": "Remember this.", "version": 0})
+        config = self.worker_config(conversation_id, "agent-model-1")
+        self.assertEqual((config.model, config.agent_id, config.agent.memory), ("own-model", agent["id"], "Remember this."))
 
         # Deleting the agent's provider moves it back to the default model.
         self.assertEqual(self.client.delete(f"/users/me/provider-connections/{other['id']}").status_code, 204)

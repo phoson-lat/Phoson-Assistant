@@ -137,4 +137,50 @@ describe('AgentsPage', () => {
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Writer' })).not.toBeInTheDocument())
     expect(screen.getByRole('status')).toHaveTextContent('Writer deleted.')
   })
+
+  it('shows and saves the agent memory with its version', async () => {
+    const memory = { content: 'Repo uses pnpm.', version: 3, updated_at: at, limit: 12000 }
+    const fetchMock = mockServer({
+      'GET /api/agents': { status: 200, body: [primary, writer] },
+      'GET /api/agents/3/memory': { status: 200, body: memory },
+      'PUT /api/agents/3/memory': { status: 200, body: { ...memory, content: 'Repo uses pnpm 10.', version: 4 } },
+    })
+    renderAt('/agents', '/agents', <AgentsPage />)
+    await screen.findByRole('listitem', { name: 'Writer' })
+    fireEvent.click(screen.getByRole('button', { name: 'Memory of Writer' }))
+    const editor = await screen.findByLabelText('Memory')
+    expect(editor).toHaveValue('Repo uses pnpm.')
+    expect(screen.getByText(`15 / ${(12000).toLocaleString()}`)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save memory' })).toBeDisabled()
+    fireEvent.change(editor, { target: { value: 'Repo uses pnpm 10.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save memory' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent("Writer's memory saved."))
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ content: 'Repo uses pnpm 10.', version: 3 })
+  })
+
+  it('offers to reload when the agent changed its memory meanwhile', async () => {
+    let version = 1
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const key = `${init?.method ?? 'GET'} ${String(input)}`
+      if (key === 'GET /api/agents') return Response.json([primary, writer])
+      if (key === 'GET /api/agents/3/memory') return Response.json({ content: `Notes v${version}`, version, updated_at: at, limit: 12000 })
+      if (key === 'PUT /api/agents/3/memory') {
+        version = 2
+        return Response.json({ detail: 'The agent updated its memory while you were editing.' }, { status: 409 })
+      }
+      throw new Error(`Unexpected request: ${key}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/agents', '/agents', <AgentsPage />)
+    await screen.findByRole('listitem', { name: 'Writer' })
+    fireEvent.click(screen.getByRole('button', { name: 'Memory of Writer' }))
+    fireEvent.change(await screen.findByLabelText('Memory'), { target: { value: 'My edit' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save memory' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The agent updated its memory')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(screen.getByLabelText('Memory')).toHaveValue('Notes v2'))
+  })
 })

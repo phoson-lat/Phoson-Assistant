@@ -40,7 +40,8 @@
 - The system prompt carries the running agent's profile (name, role, instructions, goals) as delimited, escaped data. In chat, the primary agent also sees the names and roles of the other agents it can delegate to.
 - Primary agent `create_agent` tool: creates an agent with a name and role only when the user explicitly asks; not available in task conversations; disable with `AGENT_CREATION_ENABLED=false`. Tool calls appear in chat as "creating agent".
 - Each non-primary agent may use its own provider connection and model (validated as the user's); otherwise it uses the user's default model. The primary agent always uses the default model, which the chat model picker changes. Deleting a provider connection moves its agents back to the default. `create_agent` cannot set a model.
-- Frontend Agents page: team cards with live working state and model, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete with a provider and a searchable model field.
+- Agent memory: one Markdown document per agent (`agent_memories`, at most 12,000 characters) shown in every conversation the agent runs, delimited as untrusted data. The `update_memory` tool appends a note, replaces an exact passage, or rewrites the document; writes lock the row so concurrent runs do not lose edits. `GET/PUT /api/agents/{id}/memory` lets the user read and edit it; saves carry the version they started from and return 409 if the agent changed it meanwhile. Disable with `AGENT_MEMORY_ENABLED=false`. Tool calls appear in chat as "updating memory".
+- Frontend Agents page: team cards with live working state, model and a memory editor, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete with a provider and a searchable model field.
 
 ### Delegated Tasks
 
@@ -70,19 +71,20 @@
 
 ### Database migrations
 
-`0001` through `0016` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0017` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
 - `0014_worker_retry_after`: adds `retry_after` to `worker_tasks` for retry backoff.
 - `0015_agents`: creates `agents` with a primary agent per user, turns each distinct task subagent name into an agent, and replaces `delegated_tasks.subagent_name` with `agent_id`.
 - `0016_agent_model`: optional `provider_connection_id` (set to null when the provider is deleted) and `model` on `agents`.
+- `0017_agent_memory`: creates `agent_memories`, one versioned Markdown document per agent.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **125 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **131 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **161 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **163 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
@@ -91,7 +93,7 @@
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.
-- Agents have no memory yet; reassigning a task to another agent is not supported.
+- Reassigning a task to another agent is not supported. Agent memory is a single document; there is no search or episodic memory.
 - No agent-to-agent Peers integration yet.
 - `docs/proposal.md` is still in Spanish and should be migrated to English in a dedicated documentation change.
 - Production deployment still requires hardening, secrets management, abuse controls, and a single public HTTPS port (443).

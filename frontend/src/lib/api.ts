@@ -330,6 +330,15 @@ export const updateAgent = (agentId: number, payload: Partial<AgentInput>) =>
 
 export const deleteAgent = (agentId: number) => request<null>(`/agents/${agentId}`, { method: 'DELETE' })
 
+/** An agent's Markdown memory. `version` changes on every write, by the agent or the user. */
+export type AgentMemory = { content: string; version: number; updated_at: string | null; limit: number }
+
+export const getAgentMemory = (agentId: number, signal?: AbortSignal) => request<AgentMemory>(`/agents/${agentId}/memory`, { signal })
+
+/** 409 when the memory changed since `version` was read. */
+export const saveAgentMemory = (agentId: number, content: string, version: number) =>
+  request<AgentMemory>(`/agents/${agentId}/memory`, { method: 'PUT', body: JSON.stringify({ content, version }) })
+
 /* Delegated tasks */
 
 export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'

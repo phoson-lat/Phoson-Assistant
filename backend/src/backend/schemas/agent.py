@@ -85,3 +85,18 @@ class AgentView(BaseModel):
     queued_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class AgentMemoryView(BaseModel):
+    content: str
+    # Increases on every write; send it back when saving to avoid overwriting newer notes.
+    version: int
+    updated_at: datetime | None
+    limit: int
+
+
+class AgentMemoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str
+    version: int = Field(ge=0)
