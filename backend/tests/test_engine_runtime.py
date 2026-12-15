@@ -1,7 +1,7 @@
 import inspect
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine import EngineConfig, EngineRuntime
@@ -62,10 +62,29 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine.create_sandbox_tool", return_value=tool
         ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
-            factory.assert_called_once_with(chat=chat, tools=[tool])
+            factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY)
             self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=bool(runtime._tools)))
             await runtime.aclose()
             tool.handler.close.assert_called_once_with()
+
+    async def test_denied_tools_are_left_out_and_policies_reach_the_middleware(self):
+        from backend.integrations.engine.approval import PolicyMiddleware
+        chat, engine = object(), object()
+        tool = SimpleNamespace(name="sandbox_exec", handler=SimpleNamespace(close=Mock()))
+        memory = SimpleNamespace(name="update_memory", handler=SimpleNamespace(close=Mock()))
+        config = EngineConfig("m", "k", "openai", "url", user_id=7, agent_id=3, allow_task_creation=False,
+                              tool_policies={"sandbox_exec": "deny", "update_memory": "ask"})
+        with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
+            "backend.integrations.engine.create_sandbox_tool", return_value=tool
+        ), patch("backend.integrations.engine.update_memory_tool", return_value=memory), patch(
+            "backend.integrations.engine.AgentEngine", return_value=engine
+        ) as factory:
+            runtime = EngineRuntime.from_config(config)
+        [middleware] = factory.call_args.kwargs["middlewares"]
+        self.assertIsInstance(middleware, PolicyMiddleware)
+        self.assertEqual(factory.call_args.kwargs["tools"], [memory])
+        self.assertFalse(runtime._sandbox_enabled)
+        self.assertEqual((runtime.policy("update_memory"), runtime.policy("other")), ("ask", "allow"))
 
     async def test_task_creation_tool_is_wired_only_when_allowed(self):
         from backend.tasks.tool import TASK_CREATION_PROMPT
@@ -83,7 +102,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(user_id=7, conversation_id=8)
             agent_factory.assert_called_once_with(user_id=7, conversation_id=8)
-            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool])
+            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool], middlewares=ANY)
             prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
                                             task_tool_enabled=runtime._task_tool_enabled)
             self.assertIn(TASK_CREATION_PROMPT, prompt)
@@ -102,7 +121,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                                    allow_task_creation=False))
             factory.assert_not_called()
             agent_factory.assert_not_called()
-            engine_factory.assert_called_once_with(chat=chat, tools=[])
+            engine_factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY)
 
     async def test_ollama_config_does_not_pass_api_key(self):
         chat = object()
@@ -132,7 +151,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await runtime.aclose()
             await runtime.aclose()
             build.assert_called_once_with("openai", "k", "url")
-            factory.assert_called_once_with(chat=chat, tools=[])
+            factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY)
             self.assertEqual(engine.run.await_args.args[0][0].content, "hello")
             self.assertEqual(engine.run.await_args.args[1].system, SYSTEM_PROMPT)
             chat.aclose.assert_awaited_once()
@@ -229,3 +248,44 @@ class StoppedTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("cancelled", runtime.turn_messages()[1]["content"][0]["result"])
         await runtime.aclose()
         blocking.close.assert_called_once()
+
+    async def test_an_ask_policy_pauses_the_real_engine_before_the_tool_runs(self):
+        from phoson_agent import AgentEngine, AgentTool
+        from phoson_llm.chats.base import BaseLLMChat
+        from phoson_llm.schemas.outputs import LLMDoneEvent, LLMStartEvent, TokenEvent, ToolCallEvent, UsageEvent
+
+        from backend.integrations.engine.approval import CANCELLED_TOOL_RESULT, PolicyMiddleware
+
+        class TwoCalls(BaseLLMChat):
+            async def stream(self, messages, config, tools=None):
+                yield LLMStartEvent()
+                yield TokenEvent(content="On it. ")
+                yield ToolCallEvent(index=0, tool_call_id="c1", tool_name="safe", args={})
+                yield ToolCallEvent(index=1, tool_call_id="c2", tool_name="risky", args={"path": "/x"})
+                yield UsageEvent()
+                yield LLMDoneEvent(content="On it. ", has_tool_calls=True)
+
+        ran = []
+
+        def handler(name):
+            async def run(args, context=None):
+                ran.append(name)
+                return f"{name} ok"
+            return run
+
+        tools = [AgentTool(name=name, description=name, parameters={"type": "object", "properties": {}}, handler=handler(name))
+                 for name in ("safe", "risky")]
+        policies = {"risky": "ask"}
+        runtime = EngineRuntime(AgentEngine(chat=TwoCalls(), tools=tools, middlewares=[PolicyMiddleware(policies)]),
+                                None, "m", tools, policies=policies)
+        events = [event async for event in runtime.stream_events([{"role": "user", "content": "go"}])]
+        self.assertEqual(events[-1], {"type": "approval.requested", "tool": "risky", "call_id": "c2", "args": {"path": "/x"}})
+        # Calls run one by one: the one before the paused call ran; the paused one did not.
+        self.assertEqual(ran, ["safe"])
+        call, *results = runtime.turn_messages()
+        self.assertEqual([item["type"] for item in call["content"]], ["text", "tool_use", "tool_use"])
+        answers = {item["id"]: item for entry in results for item in entry["content"]}
+        self.assertEqual({key: value["result"] for key, value in answers.items()},
+                         {"c1": "safe ok", "c2": CANCELLED_TOOL_RESULT})
+        self.assertEqual(await runtime.run_tool("risky", {"path": "/x"}), ("risky ok", False))
+        self.assertEqual(await runtime.run_tool("missing", {}), ("Tool 'missing' is not available.", True))

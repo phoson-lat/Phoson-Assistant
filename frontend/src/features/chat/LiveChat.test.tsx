@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderAt } from '@/test/render'
@@ -150,6 +150,50 @@ describe('LiveChat', () => {
     expect(screen.queryByText('You stopped this reply. Send a message to continue.')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Shorter, please' } })
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it('pauses for an approval, sends the decision, and continues the same reply', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    const fetchMock = mockServer({
+      'GET /api/conversations/7/messages': [ok([userMessage(11, 'Clean the build')]), ok([userMessage(11, 'Clean the build'), agentMessage(12, 'Cleaning up. Done.')])],
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+      'GET /api/worker-tasks/5/events': stream.response,
+      'POST /api/approvals/4/decision': ok({ id: 4, status: 'approved' }),
+    })
+    renderChat('/chat/7')
+    await act(async () => {
+      stream.push(sse(1, 'attempt.started', { attempt: 1 }))
+      stream.push(sse(2, 'assistant.delta', { attempt: 1, content: 'Cleaning up. ' }))
+      stream.push(sse(3, 'approval.requested', { attempt: 1, approval_id: 4, tool: 'sandbox_exec', call_id: 'c1', args: '{"command":["rm","-rf","build"]}' }))
+    })
+    const card = await screen.findByRole('group', { name: 'Approval request' })
+    expect(within(card).getByText('rm -rf build')).toBeInTheDocument()
+    expect(screen.getByText(/waiting for your approval above/i)).toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve' }))
+    expect(await within(card).findByText('You approved this')).toBeInTheDocument()
+    const decision = fetchMock.mock.calls.find(([input]) => String(input) === '/api/approvals/4/decision')
+    expect(JSON.parse(decision![1]!.body as string)).toEqual({ decision: 'approve' })
+
+    await act(async () => {
+      stream.push(sse(4, 'approval.decided', { attempt: 1, approval_id: 4, approved: true }))
+      stream.push(sse(5, 'attempt.resumed', { attempt: 1 }))
+      stream.push(sse(6, 'tool.started', { attempt: 1, tool: 'sandbox_exec', call_id: 'c1', index: 0, args: '{"command":["rm","-rf","build"]}' }))
+      stream.push(sse(7, 'tool.completed', { attempt: 1, tool: 'sandbox_exec', call_id: 'c1', index: 0, success: true, duration_ms: 20, result: '{"stdout":"","stderr":"","returncode":0}' }))
+      stream.push(sse(8, 'assistant.delta', { attempt: 1, content: 'Done.' }))
+    })
+    // The text from before the pause is still there: the reply continued rather than restarting.
+    expect(await screen.findByText(/Cleaning up/)).toBeInTheDocument()
+    expect(screen.getByText('· rm -rf build')).toBeInTheDocument()
+    await act(async () => {
+      stream.push(sse(9, 'assistant.completed', { attempt: 1, content: 'Cleaning up. Done.' }))
+      stream.close()
+    })
+    // The finished reply keeps the order: text, the approved command, then the rest.
+    await waitFor(() => expect(screen.queryByText(/waiting for your approval above/i)).not.toBeInTheDocument())
+    expect(screen.getByText('Done.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument()
   })
 
   it('says a reply was stopped before it started', async () => {

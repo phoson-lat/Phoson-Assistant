@@ -266,8 +266,11 @@ export type ServerMessage = {
   parts?: ReplyPart[] | null
 }
 
-/** "cancelling": the user stopped it and its worker is saving what it produced. */
-export type TaskStatus = 'queued' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
+/**
+ * "cancelling": the user stopped it and its worker is saving what it produced.
+ * "waiting": paused until the user approves or rejects a tool call.
+ */
+export type TaskStatus = 'queued' | 'running' | 'cancelling' | 'waiting' | 'done' | 'failed' | 'cancelled'
 
 export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
 
@@ -285,6 +288,47 @@ export const postMessage = (conversationId: number, content: string) =>
   request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
 
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
+/* ── Tool policies and approvals ─────────────────────────────────────────── */
+
+export type ToolPolicy = 'allow' | 'ask' | 'deny'
+
+export type AgentTool = {
+  name: string
+  label: string
+  description: string
+  group: string
+  policy: ToolPolicy
+  default: ToolPolicy
+  /** Always asks; its policy cannot change. */
+  locked: boolean
+}
+
+export type Approval = {
+  id: number
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  tool_name: string
+  label: string
+  args: Record<string, unknown>
+  created_at: string
+  decided_at: string | null
+  worker_task_id: number
+  conversation_id: number
+  task_id: number | null
+  title: string | null
+  agent_name: string | null
+}
+
+export const listTools = () => request<AgentTool[]>('/tools')
+
+export const setToolPolicy = (name: string, policy: ToolPolicy) =>
+  request<AgentTool>(`/tools/${encodeURIComponent(name)}/policy`, { method: 'PUT', body: JSON.stringify({ policy }) })
+
+export const listApprovals = () => request<Approval[]>('/approvals')
+
+/** 409 when it was already decided, or the run was stopped meanwhile. */
+export const decideApproval = (id: number, decision: 'approve' | 'reject') =>
+  request<Approval>(`/approvals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) })
+
 /** Stops a queued or running execution; 409 when it already finished. */
 export const cancelWorkerTask = (taskId: number) =>
   request<{ id: number; status: TaskStatus }>(`/worker-tasks/${taskId}/cancel`, { method: 'POST' })
@@ -352,7 +396,7 @@ export const saveAgentMemory = (agentId: number, content: string, version: numbe
 /* Delegated tasks */
 
 export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'
-export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'scheduled' | 'listening' | 'paused'
+export type DelegatedTaskStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'scheduled' | 'listening' | 'paused'
 
 export type TaskExecution = {
   id: number

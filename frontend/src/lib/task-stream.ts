@@ -9,6 +9,11 @@ import { createSseParser } from '@/lib/sse'
 
 export type TaskEvent =
   | { type: 'attempt.started'; attempt: number }
+  /** The run continues its attempt after the user decided on an approval. */
+  | { type: 'attempt.resumed'; attempt: number }
+  /** The run paused until the user approves or rejects this tool call. */
+  | { type: 'approval.requested'; attempt: number; approvalId: number; tool: string; callId: string; args?: string; argsTruncated?: boolean }
+  | { type: 'approval.decided'; attempt: number; approvalId: number; approved: boolean }
   | { type: 'assistant.delta'; attempt: number; content: string }
   | { type: 'assistant.completed'; attempt: number; content: string }
   | { type: 'attempt.failed'; attempt: number }
@@ -49,7 +54,7 @@ export function describeFailure(reason?: string, detail?: string) {
   return detail ? `${message} Last error: ${detail}` : message
 }
 
-const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'task.cancelled', 'tool.composing', 'tool.started', 'tool.completed'])
+const KNOWN = new Set(['attempt.started', 'attempt.resumed', 'approval.requested', 'approval.decided', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'task.cancelled', 'tool.composing', 'tool.started', 'tool.completed'])
 
 /** Waits before reconnecting; consecutive failures without new events back off up to the last delay. */
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000]
@@ -83,6 +88,22 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     if (type === 'assistant.delta' || type === 'assistant.completed') return { type, attempt, content }
     if (type === 'task.failed') return { type, attempt, reason, detail }
     if (type === 'task.cancelled') return { type, attempt }
+    if (type === 'approval.requested') {
+      if (typeof payload.approval_id !== 'number' || typeof payload.tool !== 'string' || typeof payload.call_id !== 'string') return null
+      return {
+        type,
+        attempt,
+        approvalId: payload.approval_id,
+        tool: payload.tool,
+        callId: payload.call_id,
+        args: optional(payload.args, 'string'),
+        argsTruncated: payload.args_truncated === true,
+      }
+    }
+    if (type === 'approval.decided') {
+      if (typeof payload.approval_id !== 'number' || typeof payload.approved !== 'boolean') return null
+      return { type, attempt, approvalId: payload.approval_id, approved: payload.approved }
+    }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null
       return { type, attempt, tool: payload.tool, index: payload.index }
@@ -110,7 +131,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
         error: optional(payload.error, 'string'),
       }
     }
-    return { type: type as 'attempt.started' | 'attempt.failed', attempt }
+    return { type: type as 'attempt.started' | 'attempt.resumed' | 'attempt.failed', attempt }
   } catch {
     return null
   }

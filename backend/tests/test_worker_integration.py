@@ -44,13 +44,14 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         cls.engine = create_engine(url, pool_pre_ping=True,
                                    connect_args={"options": f"-csearch_path={cls.schema}"})
         # Importing the app registers every model before the tables are created.
-        from backend.api import conversations, task_stream
+        from backend.api import approvals, conversations, task_stream
         from backend.api.auth import current_user
         from backend.main import app
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         from backend.schemas.auth import CurrentUser
         cls.conversations = conversations
+        cls.approvals = approvals
         cls.task_stream = task_stream
         cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
         cls.client = TestClient(app)
@@ -82,8 +83,11 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         self.api_patch.start()
         self.stream_patch = patch.object(self.task_stream, "SessionLocal", self.sessions)
         self.stream_patch.start()
+        self.approvals_patch = patch.object(self.approvals, "SessionLocal", self.sessions)
+        self.approvals_patch.start()
 
     def tearDown(self):
+        self.approvals_patch.stop()
         self.stream_patch.stop()
         self.api_patch.stop()
         self.app.dependency_overrides.pop(self.current_user, None)
@@ -471,6 +475,148 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             with self.sessions() as session:
                 self.assertEqual(session.scalar(select(func.count()).select_from(Message).where(Message.role == "assistant")), 1)
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "current")
+
+
+    # ── Approvals ────────────────────────────────────────────────────────────
+
+    def run_worker(self, runtime):
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(runtime)))
+
+    def events(self, task_id):
+        with self.sessions() as session:
+            return [(event.type, event.attempt, event.data) for event in session.scalars(select(WorkerTaskEvent).where(
+                WorkerTaskEvent.worker_task_id == task_id).order_by(WorkerTaskEvent.sequence))]
+
+    def pause_for_approval(self):
+        """A run whose agent wants to run a command the user must approve."""
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "clean up")
+        [task_id] = self.task_ids()
+        runtime = AsksFirst()
+        self.run_worker(runtime)
+        return conversation_id, task_id, runtime
+
+    def test_a_run_pauses_for_approval_and_resumes_with_the_approved_call(self):
+        conversation_id, task_id, runtime = self.pause_for_approval()
+        with self.sessions() as session:
+            task = session.get(WorkerTask, task_id)
+            self.assertEqual((task.status, task.claim_token, task.attempts), ("waiting", None, 1))
+            self.assertEqual(task.resume, {"turn": AsksFirst.paused_turn(), "text": "Let me check. "})
+            self.assertIsNone(session.scalar(select(Message).where(Message.role == "assistant")))
+        [pending] = self.client.get("/approvals").json()
+        self.assertEqual((pending["tool_name"], pending["label"], pending["args"], pending["conversation_id"]),
+                         ("sandbox_exec", "Run commands", {"command": ["rm", "-rf", "build"]}, conversation_id))
+        requested = [data for kind, _, data in self.events(task_id) if kind == "approval.requested"]
+        self.assertEqual(requested[0]["approval_id"], pending["id"])
+        # The chat cannot move on while the run waits.
+        self.assertEqual(self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "x"}).status_code, 409)
+
+        decided = self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "approve"})
+        self.assertEqual(decided.json()["status"], "approved", decided.text)
+        self.assertEqual(self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "reject"}).status_code, 409)
+        self.assertEqual(self.client.get("/approvals").json(), [])
+        self.run_worker(runtime)
+
+        self.assertEqual(runtime.ran, [("sandbox_exec", {"command": ["rm", "-rf", "build"]})])
+        with self.sessions() as session:
+            task = session.get(WorkerTask, task_id)
+            self.assertEqual((task.status, task.attempts, task.resume), ("done", 1, None))
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+            self.assertEqual(reply.content, "Let me check. Cleaned.")
+            call, result, final = reply.turn
+            self.assertEqual(result["content"][0], {"type": "tool_result", "id": "c1", "result": "removed", "error": False})
+            self.assertEqual(final, {"role": "assistant", "content": "Cleaned."})
+        # The resumed model call saw the approved result, and the run kept its attempt.
+        self.assertEqual(runtime.resumed_with[-1]["turn"][1]["content"][0]["result"], "removed")
+        kinds = [(kind, attempt) for kind, attempt, _ in self.events(task_id)]
+        self.assertEqual(kinds, [("attempt.started", 1), ("assistant.delta", 1), ("approval.requested", 1),
+                                 ("approval.decided", 1), ("attempt.resumed", 1), ("tool.started", 1),
+                                 ("tool.completed", 1), ("assistant.delta", 1), ("assistant.completed", 1)])
+
+    def test_a_rejected_call_does_not_run_and_the_agent_is_told(self):
+        _, task_id, runtime = self.pause_for_approval()
+        [pending] = self.client.get("/approvals").json()
+        self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "reject"})
+        self.run_worker(runtime)
+        self.assertEqual(runtime.ran, [])
+        result = runtime.resumed_with[-1]["turn"][1]["content"][0]
+        self.assertTrue(result["error"])
+        self.assertIn("rejected", result["result"])
+        with self.sessions() as session:
+            self.assertEqual(session.get(WorkerTask, task_id).status, "done")
+
+    def test_stopping_a_waiting_run_keeps_its_turn_and_drops_the_approval(self):
+        _, task_id, _ = self.pause_for_approval()
+        [pending] = self.client.get("/approvals").json()
+        self.assertEqual(self.client.post(f"/worker-tasks/{task_id}/cancel").json()["status"], "cancelled")
+        self.assertEqual(self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "approve"}).status_code, 409)
+        self.assertEqual(self.client.get("/approvals?status=all").json()[0]["status"], "cancelled")
+        with self.sessions() as session:
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+            self.assertEqual((reply.content, reply.stopped, reply.turn), ("Let me check. ", True, AsksFirst.paused_turn()))
+
+    def test_approvals_are_owner_scoped(self):
+        self.pause_for_approval()
+        [pending] = self.client.get("/approvals").json()
+        with self.sessions.begin() as session:
+            other = User(display_name="Other", email=f"{secrets.token_hex(6)}@example.org", password_hash="x")
+            session.add(other)
+            session.flush()
+            other_id = other.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=other_id, display_name="Other", email="other@example.org", is_admin=False)
+        self.assertEqual(self.client.get("/approvals").json(), [])
+        self.assertEqual(self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "approve"}).status_code, 404)
+
+    def test_tool_policies_are_saved_per_user_and_loaded_for_runs(self):
+        tools = {tool["name"]: tool for tool in self.client.get("/tools").json()}
+        self.assertEqual(tools["sandbox_exec"]["policy"], "allow")
+        changed = self.client.put("/tools/sandbox_exec/policy", json={"policy": "ask"})
+        self.assertEqual(changed.json()["policy"], "ask", changed.text)
+        self.client.put("/tools/sandbox_exec/policy", json={"policy": "deny"})
+        self.assertEqual(self.client.put("/tools/nope/policy", json={"policy": "ask"}).status_code, 404)
+        self.assertEqual(self.client.put("/tools/sandbox_exec/policy", json={"policy": "maybe"}).status_code, 422)
+        from backend.approvals.catalog import user_policies
+        with self.sessions() as session:
+            self.assertEqual(user_policies(session, self.user_id)["sandbox_exec"], "deny")
+            self.assertEqual(user_policies(session, self.user_id)["update_memory"], "allow")
+
+
+class AsksFirst:
+    """A fake runtime: first it wants a command approved; resumed, it finishes the reply."""
+
+    @staticmethod
+    def paused_turn():
+        return [
+            {"role": "assistant", "content": [{"type": "text", "text": "Let me check. "},
+                                              {"type": "tool_use", "id": "c1", "name": "sandbox_exec",
+                                               "args": {"command": ["rm", "-rf", "build"]}}]},
+            {"role": "user", "content": [{"type": "tool_result", "id": "c1", "result": "Tool execution cancelled by user.", "error": True}]},
+        ]
+
+    def __init__(self):
+        self.ran, self.resumed_with, self.calls = [], [], 0
+
+    def policy(self, name):
+        return "ask"
+
+    async def run_tool(self, name, args):
+        self.ran.append((name, args))
+        return "removed", False
+
+    async def stream_events(self, history):
+        self.calls += 1
+        if self.calls == 1:
+            yield "Let me check. "
+            yield {"type": "approval.requested", "tool": "sandbox_exec", "call_id": "c1", "args": {"command": ["rm", "-rf", "build"]}}
+            return
+        self.resumed_with.append(history[-1])
+        yield "Cleaned."
+
+    def turn_messages(self):
+        return self.paused_turn() if self.calls == 1 else [{"role": "assistant", "content": "Cleaned."}]
 
 
 if __name__ == "__main__":

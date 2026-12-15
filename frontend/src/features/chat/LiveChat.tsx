@@ -21,6 +21,7 @@ import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
 const HINT = 'Agents can make mistakes. Sensitive actions always ask for approval.'
 const BUSY_HINT = 'Wait for the reply to finish, or stop it, before sending another message.'
+const APPROVAL_HINT = 'The agent is waiting for your approval above. Approve, reject, or stop it to send another message.'
 /** After this long without a worker picking the reply up, say so. */
 const SLOW_START_MS = 20_000
 
@@ -114,6 +115,8 @@ function statusText(reply: PendingReply, slow: boolean) {
       return `Attempt ${reply.attempt} failed. Retrying…`
     case 'streaming':
       return 'Writing…'
+    case 'approval':
+      return 'Waiting for your approval'
   }
 }
 
@@ -132,7 +135,11 @@ function PendingReplyView({ reply }: { reply: PendingReply }) {
   return (
     <div className="flex flex-col" aria-busy="true">
       <ReplyParts parts={reply.parts} streaming />
-      {reply.phase === 'retrying' || slow ? (
+      {reply.phase === 'approval' ? (
+        <p role="status" className="sr-only">
+          {status}
+        </p>
+      ) : reply.phase === 'retrying' || slow ? (
         <p role="status" className="flex items-center gap-2 py-1 text-xs text-warning">
           <AlertTriangle className="size-3.5 shrink-0" />
           {status}
@@ -271,7 +278,7 @@ function Conversation({ id }: { id: number }) {
         placeholder="Message your agent…"
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
-        busyHint={pending ? BUSY_HINT : noModel ? NO_MODEL_HINT : undefined}
+        busyHint={pending ? (pending.phase === 'approval' ? APPROVAL_HINT : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
         // Stopping needs the reply's task, which exists once the message was accepted.
         onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
         stopping={stopping}

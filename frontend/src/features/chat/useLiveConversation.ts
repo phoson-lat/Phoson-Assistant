@@ -21,6 +21,8 @@ export type ReplyPhase =
   | 'streaming'
   /** An attempt failed and the task will run again. */
   | 'retrying'
+  /** Paused until the user approves or rejects a tool call. */
+  | 'approval'
 
 /** The reply being generated: text and tool calls in the order they happened. */
 export type PendingReply = { phase: ReplyPhase; attempt: number; since: number; parts: ReplyPart[] }
@@ -41,6 +43,13 @@ function applyEvent(current: PendingReply | null, event: TaskEvent): PendingRepl
     case 'tool.started':
     case 'tool.completed':
       return { ...base, parts: applyPartEvent(base.parts, event) }
+    case 'approval.requested':
+      return { ...base, phase: 'approval', parts: applyPartEvent(base.parts, event) }
+    // Decided: the run continues the same reply, so nothing is cleared.
+    case 'approval.decided':
+      return { ...base, phase: 'waiting', parts: applyPartEvent(base.parts, event) }
+    case 'attempt.resumed':
+      return { ...base, phase: 'thinking', attempt: event.attempt }
     default:
       return base
   }
@@ -53,7 +62,7 @@ function applyEvent(current: PendingReply | null, event: TaskEvent): PendingRepl
  */
 function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
   if (replyText(parts) === content) return parts
-  return [...parts.filter(part => part.kind === 'tool'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
+  return [...parts.filter(part => part.kind !== 'text'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
 }
 
 

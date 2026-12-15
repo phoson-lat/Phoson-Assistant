@@ -82,5 +82,15 @@ class TurnTests(unittest.TestCase):
         self.assertIsNone(display_parts(None))
 
 
+    def test_refused_calls_read_as_the_user_should_see_them(self):
+        from backend.integrations.engine.approval import REJECTED_RESULT, denied_result
+        stored = serialize_turn([
+            Message(role="assistant", content=[ToolUseBlock("c1", "a", {}), ToolUseBlock("c2", "b", {})]),
+            Message(role="user", content=[ToolResultBlock("c1", REJECTED_RESULT, True)]),
+            Message(role="user", content=[ToolResultBlock("c2", denied_result("b"), True)]),
+        ])
+        self.assertEqual([part["tool"]["error"] for part in display_parts(stored)],
+                         ["Rejected by you", "Blocked by your tool policy"])
+
 if __name__ == "__main__":
     unittest.main()

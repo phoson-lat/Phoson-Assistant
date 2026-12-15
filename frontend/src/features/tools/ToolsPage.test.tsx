@@ -1,23 +1,50 @@
-import { fireEvent, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderAt } from '@/test/render'
 import ToolsPage from './ToolsPage'
 
+const tool = (name: string, label: string, group: string, policy = 'allow', locked = false) => ({
+  name, label, description: `${label}.`, group, policy, default: locked ? 'ask' : 'allow', locked,
+})
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function mockTools(putReply: () => Response) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`
+    if (key === 'GET /api/tools') {
+      return json([tool('sandbox_exec', 'Run commands', 'Sandbox'), tool('update_memory', 'Update memory', 'Memory'), tool('submit_review', 'Submit reviews', 'GitHub', 'ask', true)])
+    }
+    if (key === 'PUT /api/tools/sandbox_exec/policy') return putReply()
+    throw new Error(`Unexpected request: ${key}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 describe('ToolsPage', () => {
-  it('changes a tool policy for the session and says it is not saved', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('saves a tool policy', async () => {
+    const fetchMock = mockTools(() => json(tool('sandbox_exec', 'Run commands', 'Sandbox', 'ask')))
     renderAt('/tools', '/tools', <ToolsPage />)
-    const group = screen.getByRole('radiogroup', { name: 'Policy for Web search' })
-    fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }))
-    expect(within(group).getByRole('radio', { name: 'Deny' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('status')).toHaveTextContent(/not saved/)
+    const group = await screen.findByRole('radiogroup', { name: 'Policy for Run commands' })
+    fireEvent.click(within(group).getByRole('radio', { name: 'Ask' }))
+    expect(await screen.findByText(/Run commands: Ask/)).toBeInTheDocument()
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ policy: 'ask' })
+    expect(within(group).getByRole('radio', { name: 'Ask' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('keeps locked tools on approval and supports search', () => {
+  it('restores the policy when saving fails, and keeps locked tools on Ask', async () => {
+    mockTools(() => json({ detail: 'Nope' }, 500))
     renderAt('/tools', '/tools', <ToolsPage />)
-    expect(screen.queryByRole('radiogroup', { name: 'Policy for Make purchases' })).not.toBeInTheDocument()
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search tools' }), { target: { value: 'github' } })
-    expect(screen.getByText('Merge pull requests')).toBeInTheDocument()
-    expect(screen.queryByText('Web search')).not.toBeInTheDocument()
+    const group = await screen.findByRole('radiogroup', { name: 'Policy for Run commands' })
+    fireEvent.click(within(group).getByRole('radio', { name: 'Deny' }))
+    expect(await screen.findByText(/Could not save/)).toBeInTheDocument()
+    await waitFor(() => expect(within(group).getByRole('radio', { name: 'Allow' })).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.queryByRole('radiogroup', { name: 'Policy for Submit reviews' })).not.toBeInTheDocument()
+    expect(screen.getByText('Always asks')).toBeInTheDocument()
   })
 })

@@ -3,4 +3,5 @@
 # A worker task in one of these statuses never runs again.
 FINISHED = frozenset({"done", "failed", "cancelled"})
 # "cancelling": the user stopped a running run and its worker is saving what it produced.
-PENDING = ("queued", "running", "cancelling")
+# "waiting": paused until the user approves or rejects a tool call.
+PENDING = ("queued", "running", "cancelling", "waiting")

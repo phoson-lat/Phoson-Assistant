@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, exists, func, select, update
+from sqlalchemy import and_, case, exists, func, select, update
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.agents.memory import read_memory
@@ -29,6 +29,12 @@ from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import User, UserPreferencesRecord
 from backend.tasks.scheduling import next_run_at
+from backend.approvals.catalog import user_policies
+from backend.integrations.engine.approval import (
+    CANCELLED_TOOL_RESULT, DENIED_LABEL, REJECTED_LABEL, REJECTED_RESULT, denied_result,
+)
+from backend.integrations.engine.turns import clip_result
+from backend.models.approval import Approval
 from backend.tasks.cancel import finish_cancelled, streamed_text
 from backend.tasks.service import enqueue_message
 
@@ -107,14 +113,16 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
         task_id = session.scalar(candidate)
         if task_id is None:
             return None
+        # A run resuming after an approval continues its attempt rather than starting over.
         result = session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(
-            status="running", attempts=WorkerTask.attempts + 1, claim_token=token,
+            status="running", attempts=case((WorkerTask.resume.is_(None), WorkerTask.attempts + 1), else_=WorkerTask.attempts),
+            claim_token=token,
             lease_expires_at=func.now() + timedelta(seconds=lease_seconds), retry_after=None,
         ))
         if result.rowcount != 1:
             return None
         task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id).with_for_update())
-        _event(session, task_id, task.attempts, "attempt.started", {})
+        _event(session, task_id, task.attempts, "attempt.started" if task.resume is None else "attempt.resumed", {})
         return task_id, token
 
 
@@ -132,6 +140,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
         agent = _profile(owner, memory=read_memory(session, owner.id).content)
         agent_id = owner.id
+        tool_policies = user_policies(session, user_id)
         task_instructions = delegated.instructions if delegated else ""
         # Only the primary agent delegates, so only it needs to know the rest of the team.
         team = () if delegated else tuple(_profile(item) for item in list_agents(session, user_id) if item.id != owner.id)
@@ -153,7 +162,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
-                            allow_task_creation=delegated is None)
+                            allow_task_creation=delegated is None, tool_policies=tool_policies)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -169,7 +178,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         base_url=_safe_url(base_url, provider), context=context,
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
-                        allow_task_creation=delegated is None)
+                        allow_task_creation=delegated is None, tool_policies=tool_policies)
 
 
 def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection]:
@@ -290,6 +299,7 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
         session.add(Message(conversation_id=conversation_id, role="assistant", content=response, turn=turn or None))
         _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
         task.status = "done"
+        task.resume = None
         task.claim_token = None
         task.lease_expires_at = None
         return True
@@ -313,6 +323,98 @@ def _finish_stopped(task_id: int, token: str, text: str, turn: list | None) -> b
         return True
 
 
+def _resume_state(task_id: int, token: str) -> tuple[dict | None, dict | None]:
+    """A resuming run's saved turn and the decision it resumes after."""
+    with SessionLocal() as session:
+        task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
+        if task is None or task.resume is None:
+            return None, None
+        decided = session.scalar(select(Approval).where(
+            Approval.worker_task_id == task_id, Approval.status.in_(("approved", "rejected")),
+        ).order_by(Approval.decided_at.desc(), Approval.id.desc()).limit(1))
+        decision = None if decided is None else {"call_id": decided.call_id, "approved": decided.status == "approved"}
+        return dict(task.resume), decision
+
+
+MAX_APPROVAL_ARGS_CHARS = 20_000
+
+
+def _suspend(task_id: int, token: str, request: dict, turn: list, text: str, agent_id: int | None) -> bool:
+    """Pause the run until the user decides on the tool call it wants to make."""
+    with SessionLocal.begin() as session:
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
+        ).with_for_update())
+        if task is None:
+            return False
+        user_id = session.scalar(select(Conversation.user_id).where(Conversation.id == task.conversation_id))
+        args = request.get("args") if isinstance(request.get("args"), dict) else {}
+        if len(json.dumps(args, default=str)) > MAX_APPROVAL_ARGS_CHARS:
+            # The user still sees what was asked; the full call stays in the saved turn.
+            args = {"_preview": json.dumps(args, default=str)[:MAX_APPROVAL_ARGS_CHARS]}
+        approval = Approval(user_id=user_id, worker_task_id=task_id, agent_id=agent_id,
+                            tool_name=str(request.get("tool") or "")[:100], call_id=str(request.get("call_id") or "")[:128],
+                            args=args)
+        session.add(approval)
+        session.flush()
+        preview, truncated = _preview(args, TOOL_ARGS_PREVIEW_CHARS)
+        _event(session, task_id, task.attempts, "approval.requested", {
+            "approval_id": approval.id, "tool": approval.tool_name, "call_id": approval.call_id,
+            "args": preview, "args_truncated": truncated})
+        task.status = "waiting"
+        task.resume = {"turn": turn, "text": text}
+        task.claim_token = None
+        task.lease_expires_at = None
+        return True
+
+
+def _pending_calls(turn: list) -> list[tuple[dict, str, dict]]:
+    """The calls of the turn's last tool step still to run: (their result item, tool name, args)."""
+    step = next((i for i in range(len(turn) - 1, -1, -1) if turn[i].get("role") == "assistant"
+                 and isinstance(turn[i].get("content"), list)
+                 and any(item.get("type") == "tool_use" for item in turn[i]["content"])), None)
+    if step is None:
+        return []
+    calls = {item["id"]: item for item in turn[step]["content"] if item.get("type") == "tool_use"}
+    pending = []
+    for entry in turn[step + 1:]:
+        for item in entry.get("content") if isinstance(entry.get("content"), list) else []:
+            if (item.get("type") == "tool_result" and item.get("error") and item.get("result") == CANCELLED_TOOL_RESULT
+                    and item.get("id") in calls):
+                call = calls[item["id"]]
+                pending.append((item, call.get("name", ""), call.get("args") or {}))
+    return pending
+
+
+async def _settle(runtime: Any, turn: list, decision: dict | None, emit) -> dict | None:
+    """Run the calls a paused turn left pending, now that the user decided.
+
+    The decided call runs if approved and is refused if rejected; the others go through
+    the policies again, so a second call that needs approval pauses the run once more.
+    Results replace the pending ones in `turn`. Returns the next approval request, if any.
+    """
+    for item, name, args in _pending_calls(turn):
+        if decision is not None and item["id"] == decision["call_id"]:
+            level = "allow" if decision["approved"] else "rejected"
+        else:
+            level = runtime.policy(name)
+        if level == "ask":
+            return {"type": "approval.requested", "tool": name, "call_id": item["id"], "args": args}
+        event = {"tool": name, "call_id": item["id"], "index": 0}
+        await emit({**event, "type": "tool.started", "args": args})
+        started = datetime.now(timezone.utc)
+        if level == "allow":
+            result, error = await runtime.run_tool(name, args)
+        else:
+            result, error = (REJECTED_RESULT if level == "rejected" else denied_result(name)), True
+        duration = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
+        shown = REJECTED_LABEL if level == "rejected" else DENIED_LABEL if level == "deny" else result
+        await emit({**event, "type": "tool.completed", "success": not error, "duration_ms": duration,
+                    "result": None if error else result, "error": shown if error else None})
+        item["result"], item["error"] = clip_result(result), error
+    return None
+
+
 def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "error", retryable: bool = True) -> None:
     """Record a failed attempt; retry later unless retries are exhausted or the attempt must not repeat."""
     with SessionLocal.begin() as session:
@@ -331,6 +433,7 @@ def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "erro
             delay = RETRY_DELAYS[min(task.attempts, len(RETRY_DELAYS)) - 1] if RETRY_DELAYS else 0
             task.retry_after = func.now() + timedelta(seconds=delay)
         _event(session, task_id, task.attempts, "task.failed" if final else "attempt.failed", {"reason": reason, "detail": detail})
+        task.resume = None
         task.claim_token = None
         task.lease_expires_at = None
         logger.warning("WorkerTask execution failed task_id=%s attempt=%s final=%s reason=%s error_type=%s detail=%s",
@@ -393,6 +496,14 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             logger.info("WorkerTask claim became stale task_id=%s", task_id)
             return True
         conversation_id, history = snapshot
+        # A run resuming after an approval: its turn so far, and the text it had written.
+        resume, decision = await asyncio.to_thread(_resume_state, task_id, token)
+        settled: list = list(resume["turn"]) if resume else []
+        if resume:
+            tools_ran = True
+            if resume.get("text"):
+                chunks.append(resume["text"])
+        requested: list[dict] = []
         config = None
         if runtime is None:
             config = await asyncio.to_thread(_task_engine_config, task_id, token)
@@ -402,8 +513,19 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
         else:
             task_runtime = runtime
 
+        async def emit(event: dict) -> None:
+            if not await asyncio.to_thread(_tool_event, task_id, token, event):
+                raise RuntimeError("WorkerTask claim is stale")
+
         async def collect():
             nonlocal tools_ran
+            stream_history = history
+            if resume:
+                request = await _settle(task_runtime, settled, decision, emit)
+                if request is not None:
+                    requested.append(request)
+                    return
+                stream_history = [*history, {"role": "assistant", "content": "", "turn": settled, "stopped": False}]
             stream_method = getattr(task_runtime, "stream_events", None) or getattr(task_runtime, "stream")
             parameters = inspect.signature(stream_method).parameters
             accepts_context = "context" in parameters or any(
@@ -411,10 +533,13 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 for parameter in parameters.values()
             )
             if config is not None and accepts_context:
-                stream = stream_method(history, context=config.context)
+                stream = stream_method(stream_history, context=config.context)
             else:
-                stream = stream_method(history)
+                stream = stream_method(stream_history)
             async for delta in stream:
+                if isinstance(delta, dict) and delta.get("type") == "approval.requested":
+                    requested.append(delta)
+                    continue
                 if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
                     if delta["type"] == "tool.started":
                         tools_ran = True
@@ -460,7 +585,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             if not isinstance(exc, _Stopped) and await asyncio.to_thread(_cancel_requested, task_id, token):
                 exc = _Stopped()
             if isinstance(exc, _Stopped):
-                turn = _turn(task_runtime)
+                turn = settled + _turn(task_runtime)
                 if segment:
                     turn.append({"role": "assistant", "content": "".join(segment)})
                 if await asyncio.to_thread(_finish_stopped, task_id, token, "".join(chunks), turn):
@@ -472,7 +597,14 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             if runtime is None:
                 await task_runtime.aclose()
         response = "".join(chunks)
-        turn = _turn(task_runtime)
+        turn = settled + _turn(task_runtime)
+        if requested:
+            agent_id = config.agent_id if config is not None else None
+            if await asyncio.to_thread(_suspend, task_id, token, requested[0], turn, response, agent_id):
+                logger.info("WorkerTask waiting for approval task_id=%s tool=%s", task_id, requested[0].get("tool"))
+            elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):
+                logger.info("WorkerTask stopped by the user task_id=%s", task_id)
+            return True
         if await asyncio.to_thread(_complete, task_id, token, conversation_id, response, turn):
             logger.info("WorkerTask completed task_id=%s", task_id)
         elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):

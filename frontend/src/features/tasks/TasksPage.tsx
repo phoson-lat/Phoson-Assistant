@@ -21,6 +21,7 @@ import { AgentAvatar, AgentPulse, InstructAgent, RunTimeline } from './task-ui'
 const stateMeta: Record<DelegatedTaskStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
   running: { label: 'Running', tone: 'violet' },
+  waiting: { label: 'Needs approval', tone: 'warning' },
   completed: { label: 'Completed', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   cancelled: { label: 'Stopped', tone: 'muted' },
@@ -109,7 +110,7 @@ function TaskRow({
   const TriggerIcon = triggerIcon[task.trigger_kind]
   const times = taskTime(task)
   const detailsId = `task-${task.id}-details`
-  const working = task.status === 'running' || task.status === 'queued'
+  const working = task.status === 'running' || task.status === 'queued' || task.status === 'waiting'
 
   // Reload the runs when the task changes state, so a new or finished run shows without a click.
   useEffect(() => {
@@ -455,7 +456,7 @@ export default function TasksPage() {
     return () => abort.abort()
   }, [reloadKey])
 
-  const active = tasks.some(task => task.status === 'running' || task.status === 'queued')
+  const active = tasks.some(task => task.status === 'running' || task.status === 'queued' || task.status === 'waiting')
 
   // While an agent is working, refresh the list quietly so states move on their own.
   useEffect(() => {

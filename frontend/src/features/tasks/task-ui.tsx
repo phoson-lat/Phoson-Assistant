@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Ban, Bot, Check, Clock, Loader2, Send, Square, X } from 'lucide-react'
+import { Ban, Bot, Check, Clock, Loader2, Send, ShieldAlert, Square, X } from 'lucide-react'
 
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Button } from '@/components/ui/button'
@@ -17,7 +17,7 @@ import { ReplyParts } from '@/features/chat/tool-ui'
  * working, a run timeline, and the live trace of the run in progress.
  */
 
-const isWorking = (status: DelegatedTaskStatus) => status === 'running' || status === 'queued'
+const isWorking = (status: DelegatedTaskStatus) => status === 'running' || status === 'queued' || status === 'waiting'
 
 /** The task's agent: a tile that pulses while it works and tints when it failed. */
 export function AgentAvatar({ status, enabled }: { status: DelegatedTaskStatus; enabled: boolean }) {
@@ -79,6 +79,7 @@ const runIcon = {
   queued: { icon: Clock, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Queued' },
   running: { icon: Loader2, ring: 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-violet-soft', label: 'Running' },
   cancelling: { icon: Loader2, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopping…' },
+  waiting: { icon: ShieldAlert, ring: 'border-warning/40 text-warning', label: 'Needs your approval' },
   done: { icon: Check, ring: 'border-success/40 text-success', label: 'Completed' },
   failed: { icon: X, ring: 'border-danger/40 text-danger', label: 'Failed' },
   cancelled: { icon: Ban, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopped' },
@@ -228,7 +229,7 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
         const meta = runIcon[execution.status]
         const Icon = meta.icon
         const duration = runDuration(execution)
-        const active = execution.status === 'queued' || execution.status === 'running'
+        const active = execution.status === 'queued' || execution.status === 'running' || execution.status === 'waiting'
         const trace = traces[execution.id]
         return (
           <li key={execution.id} className="relative flex gap-3">

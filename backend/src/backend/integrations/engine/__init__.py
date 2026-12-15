@@ -18,11 +18,13 @@ from phoson_agent import (
     AgentDoneEvent, AgentEngine, AgentErrorEvent, AgentTokenEvent, AgentTool,
     AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent,
 )
+from phoson_agent._internals import to_result_text
 from phoson_llm import build_chat
 from phoson_llm.schemas.inputs import Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine.sandbox_tool import SANDBOX_PROMPT, create_sandbox_tool
+from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
 from backend.agents.tool import AGENT_CREATION_PROMPT, create_agent_tool
@@ -101,6 +103,8 @@ class EngineConfig:
     user_id: int | None = field(default=None, repr=False)
     conversation_id: int | None = field(default=None, repr=False)
     allow_task_creation: bool = field(default=True, repr=False)
+    # The user's tool policies by tool name ("allow", "ask" or "deny"); unlisted tools are allowed.
+    tool_policies: Mapping[str, str] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -138,9 +142,10 @@ class EngineRuntime:
     def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
                  agent: AgentProfile | None = None, task_instructions: str = "", team: tuple[AgentProfile, ...] = (),
                  sandbox_enabled: bool | None = None, task_tool_enabled: bool = False,
-                 memory_enabled: bool = False) -> None:
+                 memory_enabled: bool = False, policies: Mapping[str, str] | None = None) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._tools = tools or []
+        self._policies = PolicyMiddleware(policies or {})
         self._agent = agent
         self._task_instructions = task_instructions
         self._team = team
@@ -170,11 +175,16 @@ class EngineRuntime:
         memory_tool = update_memory_tool(user_id=config.user_id, agent_id=config.agent_id)
         if memory_tool is not None:
             tools.append(memory_tool)
-        tools = [_off_loop(tool) for tool in tools]
-        return cls(AgentEngine(chat=chat, tools=tools), chat, config.model, tools,
+        # A denied tool is left out, so the agent does not plan around it; the policy
+        # middleware still refuses it should the model call it anyway.
+        policies = dict(config.tool_policies)
+        tools = [_off_loop(tool) for tool in tools if policies.get(tool.name, "allow") != "deny"]
+        names = {tool.name for tool in tools}
+        return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)]), chat, config.model, tools,
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
-                   sandbox_enabled=sandbox_tool is not None, task_tool_enabled=task_tool is not None,
-                   memory_enabled=memory_tool is not None)
+                   sandbox_enabled=sandbox_tool is not None and sandbox_tool.name in names,
+                   task_tool_enabled=task_tool is not None and task_tool.name in names,
+                   memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies)
 
     @staticmethod
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
@@ -225,10 +235,14 @@ class EngineRuntime:
         if self._closed:
             raise RuntimeError("engine runtime is closed")
         conversation = stored_conversation(messages)
-        result = await self._engine.run(conversation, ModelConfig(
-            model=self._model,
-            system=self._prompt(context),
-        ))
+        try:
+            result = await self._engine.run(conversation, ModelConfig(
+                model=self._model,
+                system=self._prompt(context),
+            ))
+        except ApprovalNeeded as pending:
+            # Only the worker can pause a run for an approval.
+            raise RuntimeError(f"{pending.tool_name} needs the user's approval") from None
         return result.final_content
 
     async def stream(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None):
@@ -283,10 +297,32 @@ class EngineRuntime:
                         yield final
                     return
             raise RuntimeError("Engine stream ended without a completion event")
+        except ApprovalNeeded as pending:
+            # The last event: the run pauses here until the user decides.
+            yield {"type": "approval.requested", "tool": pending.tool_name, "call_id": pending.call_id, "args": pending.tool_args}
         finally:
             close = getattr(stream, "aclose", None)
             if close is not None:
                 await close()
+
+    def policy(self, tool_name: str) -> str:
+        return self._policies.policy(tool_name)
+
+    async def run_tool(self, tool_name: str, args: dict) -> tuple[str, bool]:
+        """Run one tool call outside the model loop, as when a paused run resumes.
+
+        Returns the result text and whether it is an error, like the engine records it.
+        """
+        tool = next((item for item in self._tools if getattr(item, "name", None) == tool_name), None)
+        if tool is None:
+            return f"Tool '{tool_name}' is not available.", True
+        try:
+            result = tool.handler(args, None)
+            if inspect.isawaitable(result):
+                result = await result
+        except Exception as exc:  # noqa: BLE001 - reported to the model, like the engine does
+            return str(exc), True
+        return to_result_text(result), False
 
     async def aclose(self) -> None:
         if self._closed:

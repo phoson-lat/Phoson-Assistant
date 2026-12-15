@@ -50,6 +50,14 @@
 - Synchronous tool handlers (the sandbox, memory and task tools) run in a thread, so a long command never blocks the worker loop, its lease renewal, or a stop. A stopped sandbox command still runs in the sandbox until it ends or times out; the agent just stops waiting for it.
 - If the worker is gone (its lease expired), the cancel endpoint or the next claim ends the run with the text its events recorded. Later messages in the conversation are not blocked by a stopped run.
 
+### Tool policies and approvals
+
+- Each tool has a per-user policy (`tool_policies`): **Allow** runs it, **Ask** waits for the user, **Deny** removes it from the agent's tools. Every tool defaults to Allow; locked tools (none yet, GitHub review submission later) always ask. `GET /api/tools` and `PUT /api/tools/{name}/policy`; the Tools page edits them.
+- Before every tool call a policy middleware checks the call. For Ask, the run pauses: the worker records an `approvals` row and an `approval.requested` event, saves the turn so far in `worker_tasks.resume`, and sets the run to `waiting` without holding a worker or a lease, so an approval can wait for hours.
+- `POST /api/approvals/{id}/decision` (`approve` or `reject`) queues the run again. On resume the worker runs the approved call (or tells the agent it was rejected), re-checks the other calls of that step against the policies (a second Ask pauses again), and continues the same attempt and reply. `GET /api/approvals` lists pending approvals.
+- Stopping a waiting run keeps its turn as a stopped reply and cancels the approval. A waiting run blocks new messages in its conversation until it is decided or stopped.
+- The chat and the task activity show an approval card with Approve and Reject; tasks waiting on one show "Needs approval".
+
 ### Conversation turns
 
 - Each assistant message keeps its turn's structured history in `messages.turn` (JSONB): text, tool calls, and tool results (each result capped at 20,000 characters). Later turns replay it to the model, so the agent knows which tools it already ran and what they returned. Stopped turns end with a note that the user stopped them.
@@ -84,7 +92,7 @@
 
 ### Database migrations
 
-`0001` through `0018` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0019` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -93,12 +101,13 @@
 - `0016_agent_model`: optional `provider_connection_id` (set to null when the provider is deleted) and `model` on `agents`.
 - `0017_agent_memory`: creates `agent_memories`, one versioned Markdown document per agent.
 - `0018_message_turns`: adds `messages.turn` (the structured turn) and `messages.stopped`.
+- `0019_approvals`: adds `tool_policies`, `approvals`, and `worker_tasks.resume`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **147 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **155 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **168 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **170 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

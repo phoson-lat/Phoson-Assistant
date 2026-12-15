@@ -21,4 +21,6 @@ class WorkerTask(Base):
     retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     claim_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    # A run paused for an approval keeps its turn so far here: {"turn": [...], "text": "..."}.
+    resume: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

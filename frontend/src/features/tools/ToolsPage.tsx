@@ -1,56 +1,52 @@
-import { useMemo, useState, type ComponentType } from 'react'
-import { Box, Brain, Globe, Lock, Plug, Search, Send, ShieldCheck } from 'lucide-react'
+import { useEffect, useState, type ComponentType } from 'react'
+import { Bot, Box, Brain, Lock, Plug, RefreshCw, ShieldCheck } from 'lucide-react'
 
-import { IconTile, Notice, Page, PageHeader, Panel, PreviewFootnote, SectionTitle, Segmented, useNotice } from '@/components/page'
-import { Input } from '@/components/ui/input'
-import { tools as sampleTools, type Policy, type Tool, type ToolGroup } from '@/lib/sample-data'
-import { cn } from '@/lib/utils'
+import { IconTile, Notice, Page, PageHeader, Panel, Segmented, useNotice } from '@/components/page'
+import { Button } from '@/components/ui/button'
+import { listTools, setToolPolicy, type AgentTool, type ToolPolicy } from '@/lib/api'
 
-const groups: { id: ToolGroup; icon: ComponentType<{ className?: string }>; hint: string }[] = [
-  { id: 'Sandbox', icon: Box, hint: 'Runs in an isolated Docker worker, never directly on the host.' },
-  { id: 'Web', icon: Globe, hint: 'Public web access through the browser worker.' },
-  { id: 'Communication', icon: Send, hint: 'Messages that leave the assistant.' },
-  { id: 'Memory', icon: Brain, hint: 'Shared and per-agent memory.' },
-  { id: 'Integrations', icon: Plug, hint: 'Tools provided by connected third-party services.' },
-]
+/*
+ * The tools agents can use and the user's rule for each: run it, ask first, or never.
+ * "Ask" pauses the run until the user approves or rejects the call in the chat or the
+ * task's activity.
+ */
 
-const policyOptions: { value: Policy; label: string; tone: string }[] = [
+const groupMeta: Record<string, { icon: ComponentType<{ className?: string }>; hint: string }> = {
+  Sandbox: { icon: Box, hint: 'Runs in an isolated sandbox, never directly on the host.' },
+  Agents: { icon: Bot, hint: 'Delegation: new tasks and new agents.' },
+  Memory: { icon: Brain, hint: 'Each agent’s persistent notes.' },
+}
+const fallbackGroup = { icon: Plug, hint: 'Tools provided by connected services.' }
+
+const policyOptions: { value: ToolPolicy; label: string; tone: string }[] = [
   { value: 'allow', label: 'Allow', tone: 'text-success' },
   { value: 'ask', label: 'Ask', tone: 'text-warning' },
   { value: 'deny', label: 'Deny', tone: 'text-danger' },
 ]
 
-const sandboxLimits = [
-  { label: 'CPU', value: '1 core' },
-  { label: 'Memory', value: '512 MB' },
-  { label: 'Network', value: 'Allowlist only' },
-  { label: 'Timeout', value: '5 min' },
-]
+const policyName: Record<ToolPolicy, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' }
 
-function ToolRow({ tool, onChange }: { tool: Tool; onChange: (policy: Policy) => void }) {
+function ToolRow({ tool, saving, onChange }: { tool: AgentTool; saving: boolean; onChange: (policy: ToolPolicy) => void }) {
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[0.8125rem] font-medium">{tool.name}</span>
-          {tool.source && (
-            <span data-slot="badge" className="py-0.5 text-[0.65rem]">
-              {tool.source}
-            </span>
-          )}
+          <span className="text-[0.8125rem] font-medium">{tool.label}</span>
+          <code className="text-[0.65rem] text-muted-foreground">{tool.name}</code>
           {tool.locked && (
             <span className="flex items-center gap-1 text-[0.65rem] text-muted-foreground" title="Always requires approval">
               <Lock className="size-3" />
               Always asks
             </span>
           )}
+          {saving && <RefreshCw aria-label="Saving" className="size-3 animate-spin text-muted-foreground" />}
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">{tool.description}</p>
       </div>
       {tool.locked ? (
         <span className="self-start rounded-lg border border-[var(--phoson-hairline)] px-2.5 py-1 text-xs text-warning sm:self-auto">Ask</span>
       ) : (
-        <Segmented<Policy> label={`Policy for ${tool.name}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" />
+        <Segmented<ToolPolicy> label={`Policy for ${tool.label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" />
       )}
     </li>
   )
@@ -58,29 +54,66 @@ function ToolRow({ tool, onChange }: { tool: Tool; onChange: (policy: Policy) =>
 
 export default function ToolsPage() {
   const { notice, setNotice, clear } = useNotice()
-  const [tools, setTools] = useState(sampleTools)
-  const [query, setQuery] = useState('')
+  const [tools, setTools] = useState<AgentTool[]>([])
+  const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [saving, setSaving] = useState<Set<string>>(new Set())
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return q ? tools.filter(tool => `${tool.name} ${tool.description} ${tool.source ?? ''}`.toLowerCase().includes(q)) : tools
-  }, [tools, query])
+  useEffect(() => {
+    let current = true
+    setLoad('loading')
+    listTools()
+      .then(list => {
+        if (!current) return
+        setTools(list)
+        setLoad('ready')
+      })
+      .catch(error => {
+        if (!current) return
+        setLoadError(error instanceof Error ? error.message : 'Could not load tools.')
+        setLoad('error')
+      })
+    return () => {
+      current = false
+    }
+  }, [reloadKey])
 
-  const setPolicy = (id: string, policy: Policy) => {
-    setTools(list => list.map(tool => (tool.id === id ? { ...tool, policy } : tool)))
-    setNotice('Policy changed for this session only; it is not saved in the preview.')
+  async function changePolicy(tool: AgentTool, policy: ToolPolicy) {
+    // Shown at once; restored if the server refuses it.
+    setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy } : item)))
+    setSaving(current => new Set(current).add(tool.name))
+    try {
+      const saved = await setToolPolicy(tool.name, policy)
+      setTools(list => list.map(item => (item.name === saved.name ? saved : item)))
+      setNotice(`${tool.label}: ${policyName[saved.policy]}. Applies from the next step any agent takes.`)
+    } catch (error) {
+      setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy: tool.policy } : item)))
+      setNotice(error instanceof Error ? `Could not save: ${error.message}` : 'Could not save the policy.')
+    } finally {
+      setSaving(current => {
+        const next = new Set(current)
+        next.delete(tool.name)
+        return next
+      })
+    }
   }
 
-  const counts = (policy: Policy) => tools.filter(tool => tool.policy === policy).length
+  const count = (policy: ToolPolicy) => tools.filter(tool => tool.policy === policy).length
+  const groups = [...new Set(tools.map(tool => tool.group))]
 
   return (
     <Page labelledBy="page-title">
       <PageHeader
         eyebrow={
-          <>
-            {tools.length} tools <span className="mx-1 opacity-40">·</span> {counts('allow')} allowed <span className="mx-1 opacity-40">·</span> {counts('ask')} ask{' '}
-            <span className="mx-1 opacity-40">·</span> {counts('deny')} denied
-          </>
+          load === 'ready' ? (
+            <>
+              {tools.length} tools <span className="mx-1 opacity-40">·</span> {count('allow')} allowed <span className="mx-1 opacity-40">·</span> {count('ask')} ask{' '}
+              <span className="mx-1 opacity-40">·</span> {count('deny')} denied
+            </>
+          ) : (
+            'Tools'
+          )
         }
         title="Tools"
         subtitle="What agents can do, and when they must ask you first."
@@ -90,68 +123,56 @@ export default function ToolsPage() {
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-violet-soft" />
           <div className="min-w-0 flex-1 text-[0.8125rem]">
-            <p className="font-medium">Policies are checked before every action</p>
+            <p className="font-medium">Checked before every tool call, for every agent</p>
             <p className="mt-0.5 text-muted-foreground">
-              A model classifies each action's risk, and that classification can be wrong. These explicit policies always apply on top of it: <span className="text-success">Allow</span>{' '}
-              runs immediately, <span className="text-warning">Ask</span> waits for your approval, <span className="text-danger">Deny</span> is blocked.
+              <span className="text-success">Allow</span> runs immediately. <span className="text-warning">Ask</span> pauses the agent until you approve or reject the call in the chat
+              or the task’s activity. <span className="text-danger">Deny</span> takes the tool away from agents.
             </p>
           </div>
         </div>
       </Panel>
 
-      <div className="mt-10">
-        <SectionTitle title="Execution environment" hint="Commands and file changes run in a Docker sandbox worker." />
-        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {sandboxLimits.map(limit => (
-            <Panel key={limit.label} className="px-4 py-3">
-              <div className="text-[0.72rem] text-muted-foreground">{limit.label}</div>
-              <div className="mt-1 text-sm font-medium">{limit.value}</div>
-            </Panel>
-          ))}
-        </div>
-      </div>
+      <Notice message={notice} onDismiss={clear} className="mt-6" />
 
-      <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 className="text-base font-medium">Permissions</h2>
-          <p className="text-[0.8125rem] text-muted-foreground">Applies to every agent unless an agent narrows it further.</p>
-        </div>
-        <label className="relative sm:w-56">
-          <span className="sr-only">Search tools</span>
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tools..." className="h-8 pl-8 text-xs md:text-xs" />
-        </label>
-      </div>
-
-      <Notice message={notice} onDismiss={clear} className="mt-4" />
-
-      <div className="mt-4 space-y-4">
-        {groups.map(group => {
-          const items = filtered.filter(tool => tool.group === group.id)
-          if (items.length === 0) return null
-          return (
-            <Panel key={group.id} className="overflow-hidden">
-              <div className="flex items-center gap-3 border-b border-[var(--phoson-hairline)] px-4 py-3">
-                <IconTile icon={group.icon} />
-                <div>
-                  <h3 className="text-sm font-medium">{group.id}</h3>
-                  <p className="text-xs text-muted-foreground">{group.hint}</p>
+      {load === 'loading' && (
+        <Panel className="mt-8 flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <RefreshCw className="size-4 animate-spin" />
+          Loading tools…
+        </Panel>
+      )}
+      {load === 'error' && (
+        <Panel className="mt-8 flex min-h-40 flex-col items-center justify-center gap-2 text-center">
+          <p role="alert" className="text-sm text-danger">{loadError}</p>
+          <Button variant="outline" size="sm" onClick={() => setReloadKey(key => key + 1)}>
+            Try again
+          </Button>
+        </Panel>
+      )}
+      {load === 'ready' && (
+        <div className="mt-8 space-y-4">
+          {groups.map(group => {
+            const meta = groupMeta[group] ?? fallbackGroup
+            return (
+              <Panel key={group} className="overflow-hidden">
+                <div className="flex items-center gap-3 border-b border-[var(--phoson-hairline)] px-4 py-3">
+                  <IconTile icon={meta.icon} />
+                  <div>
+                    <h2 className="text-sm font-medium">{group}</h2>
+                    <p className="text-xs text-muted-foreground">{meta.hint}</p>
+                  </div>
                 </div>
-              </div>
-              <ul className={cn('divide-y divide-[var(--phoson-hairline)]')}>
-                {items.map(tool => (
-                  <ToolRow key={tool.id} tool={tool} onChange={policy => setPolicy(tool.id, policy)} />
-                ))}
-              </ul>
-            </Panel>
-          )
-        })}
-        {filtered.length === 0 && (
-          <Panel className="flex min-h-32 items-center justify-center text-sm text-muted-foreground">No tools match “{query}”.</Panel>
-        )}
-      </div>
-
-      <PreviewFootnote />
+                <ul className="divide-y divide-[var(--phoson-hairline)]">
+                  {tools
+                    .filter(tool => tool.group === group)
+                    .map(tool => (
+                      <ToolRow key={tool.name} tool={tool} saving={saving.has(tool.name)} onChange={policy => void changePolicy(tool, policy)} />
+                    ))}
+                </ul>
+              </Panel>
+            )
+          })}
+        </div>
+      )}
     </Page>
   )
 }

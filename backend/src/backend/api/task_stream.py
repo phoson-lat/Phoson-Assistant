@@ -14,11 +14,12 @@ from backend.models.conversation import Conversation
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
-from backend.tasks.cancel import finish_cancelled, streamed_text
+from backend.tasks.cancel import finish_cancelled, stop_waiting, streamed_text
 from backend.worker_status import FINISHED
 
 router = APIRouter(tags=["task events"])
 MAX_CURSOR = 2**63 - 1
+WAITING_POLL_SECONDS = 1.0
 _CURSOR_RE = re.compile(r"(?:0|[1-9][0-9]{0,18})\Z")
 
 
@@ -61,7 +62,8 @@ def _events(task_id: int, cursor: int, user_id: int) -> AsyncIterator[str]:
                 return
             if not events:
                 yield ": keep-alive\n\n"
-                await asyncio.sleep(0.1)
+                # A run paused for an approval can wait for hours: check less often.
+                await asyncio.sleep(WAITING_POLL_SECONDS if status == "waiting" else 0.1)
     return generate()
 
 
@@ -94,8 +96,11 @@ def cancel_task(task_id: int, user: CurrentUser = Depends(current_user)):
             raise HTTPException(status_code=404, detail="Task not found")
         if task.status in FINISHED:
             raise HTTPException(status_code=409, detail="This run already finished")
-        if task.status == "queued":
+        if task.status == "queued" and task.resume is None:
             finish_cancelled(session, task, text="", turn=None, was_running=False)
+        elif task.status in ("waiting", "queued"):
+            # Paused for an approval, or approved and not yet resumed: keep the turn so far.
+            stop_waiting(session, task)
         elif task.status == "running":
             abandoned = session.scalar(select(WorkerTask.lease_expires_at < func.now()).where(WorkerTask.id == task.id))
             if abandoned:

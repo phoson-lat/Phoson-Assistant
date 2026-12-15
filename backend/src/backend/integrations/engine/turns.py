@@ -17,7 +17,7 @@ MAX_STORED_RESULT_CHARS = 20_000
 STOPPED_NOTE = "[The user stopped this reply here. Anything not shown above was not done.]"
 
 
-def _clip(text: str) -> str:
+def clip_result(text: str) -> str:
     if len(text) <= MAX_STORED_RESULT_CHARS:
         return text
     return text[:MAX_STORED_RESULT_CHARS] + f"\n[... {len(text) - MAX_STORED_RESULT_CHARS} characters omitted]"
@@ -29,7 +29,7 @@ def _block_to_dict(block: Any) -> dict | None:
     if isinstance(block, ToolUseBlock):
         return {"type": "tool_use", "id": block.tool_call_id, "name": block.tool_name, "args": block.args}
     if isinstance(block, ToolResultBlock):
-        return {"type": "tool_result", "id": block.tool_call_id, "result": _clip(block.result), "error": block.error}
+        return {"type": "tool_result", "id": block.tool_call_id, "result": clip_result(block.result), "error": block.error}
     # Media blocks are not produced by this app's tools; keep a marker rather than the bytes.
     return {"type": "text", "text": f"[{type(block).__name__} omitted]"}
 
@@ -114,6 +114,16 @@ def _preview(text: str) -> tuple[str, bool]:
     return (text, False) if len(text) <= DISPLAY_PREVIEW_CHARS else (text[:DISPLAY_PREVIEW_CHARS], True)
 
 
+def _shown_error(text: str) -> str:
+    """A refused call's error as the user should read it, not the model's instructions."""
+    from backend.integrations.engine.approval import DENIED_LABEL, REJECTED_LABEL, REJECTED_RESULT
+    if text == REJECTED_RESULT:
+        return REJECTED_LABEL
+    if text.startswith("The user's policy does not allow "):
+        return DENIED_LABEL
+    return text
+
+
 def display_parts(turn: Sequence[Mapping[str, Any]] | None) -> list[dict] | None:
     """The turn as the chat shows it: text and tool calls in order, with their outcome.
 
@@ -144,7 +154,7 @@ def display_parts(turn: Sequence[Mapping[str, Any]] | None) -> list[dict] | None
                 call = calls[str(item["id"])]
                 text, truncated = _preview(str(item.get("result", "")))
                 if item.get("error"):
-                    call.update(status="failed", error=text)
+                    call.update(status="failed", error=_shown_error(text))
                 else:
                     call.update(status="completed", result=text, resultTruncated=truncated)
     if not calls:

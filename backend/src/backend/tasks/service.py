@@ -121,6 +121,8 @@ def worker_tasks_for_conversation(session: Session, conversation_id: int) -> lis
 
 def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
     statuses = [item.status for item in worker_tasks]
+    if any(status == "waiting" for status in statuses):
+        return "waiting"
     if any(status in ("running", "cancelling") for status in statuses):
         return "running"
     if any(status == "queued" for status in statuses):
