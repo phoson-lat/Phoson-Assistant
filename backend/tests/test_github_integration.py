@@ -1,0 +1,227 @@
+"""PostgreSQL integration tests for connecting the GitHub App and receiving its webhooks."""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
+from backend.models.user import Base, User
+
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+KEY = {"PHOSON_CREDENTIAL_KEY": "wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs="}
+WEBHOOK_SECRET = "whsec-test"
+
+
+def _pem() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                             serialization.NoEncryption()).decode()
+
+
+@unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
+@patch.dict("os.environ", KEY)
+class PostgreSQLGitHubTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = make_url(TEST_DATABASE_URL)
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg")
+        cls.admin_engine = create_engine(url, pool_pre_ping=True)
+        cls.schema = "github_test_" + secrets.token_hex(8)
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{cls.schema}"')
+        from backend.main import app
+        cls.engine = create_engine(url, pool_pre_ping=True, connect_args={"options": f"-csearch_path={cls.schema}"})
+        Base.metadata.create_all(cls.engine)
+        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        from backend.api import github as github_api
+        from backend.api.auth import current_user
+        from backend.schemas.auth import CurrentUser
+        cls.module = github_api
+        cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
+        cls.client = TestClient(app)
+        cls.pem = _pem()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+        cls.engine.dispose()
+        with cls.admin_engine.begin() as connection:
+            connection.exec_driver_sql(f'DROP SCHEMA "{cls.schema}" CASCADE')
+        cls.admin_engine.dispose()
+
+    def setUp(self):
+        with self.sessions.begin() as session:
+            for model in (GitHubDelivery, GitHubInstallation, GitHubApp, User):
+                session.execute(delete(model))
+            user = User(display_name="GitHub test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
+            session.add(user)
+            session.flush()
+            self.user_id = user.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id, display_name="GitHub test", email="github@example.org", is_admin=True)
+        self.session_patch = patch.object(self.module, "SessionLocal", self.sessions)
+        self.session_patch.start()
+
+    def tearDown(self):
+        self.session_patch.stop()
+        self.app.dependency_overrides.pop(self.current_user, None)
+
+    # ── Helpers ──
+
+    def start(self, **body):
+        return self.client.post("/github/manifest", json={
+            "origin": "https://phoson.example.com", "webhook_url": "https://smee.io/test", **body})
+
+    def connect(self):
+        state = self.module.github_app.sign_state(self.user_id)
+        created = {"id": 4242, "slug": "phoson-abc", "name": "Phoson abc", "html_url": "https://github.com/apps/phoson-abc",
+                   "owner": {"login": "octo"}, "client_id": "Iv1.x", "client_secret": "client-secret",
+                   "webhook_secret": WEBHOOK_SECRET, "pem": self.pem, "hook_attributes": {"url": "https://smee.io/test"}}
+        with patch.object(self.module.github, "convert_manifest", return_value=created) as convert:
+            response = self.client.post("/github/manifest/complete", json={"code": "abc123", "state": state})
+        return response, convert
+
+    def deliver(self, event, payload, delivery_id=None, secret=WEBHOOK_SECRET):
+        body = json.dumps(payload).encode()
+        signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+        return self.client.post("/webhooks/github", content=body, headers={
+            "X-GitHub-Event": event, "X-GitHub-Delivery": delivery_id or secrets.token_hex(8),
+            "X-Hub-Signature-256": signature, "Content-Type": "application/json"})
+
+    # ── Tests ──
+
+    def test_starting_the_manifest_flow_returns_a_signed_form_for_github(self):
+        response = self.start(organization="phoson-lat")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["action"].startswith("https://github.com/organizations/phoson-lat/settings/apps/new?state="))
+        self.assertEqual(json.loads(body["manifest"])["hook_attributes"]["url"], "https://smee.io/test")
+        self.assertIsNone(body["warning"])
+        local = self.start(webhook_url="http://127.0.0.1:8080/api/webhooks/github").json()
+        self.assertIn("cannot reach", local["warning"])
+        self.assertEqual(self.start(origin="ftp://x").status_code, 422)
+
+    def test_completing_stores_the_app_with_its_secrets_encrypted(self):
+        response, convert = self.connect()
+        self.assertEqual(response.status_code, 200, response.text)
+        convert.assert_called_once_with("abc123")
+        app = response.json()["app"]
+        self.assertEqual((app["app_id"], app["slug"], app["owner_login"]), (4242, "phoson-abc", "octo"))
+        self.assertEqual(app["install_url"], "https://github.com/apps/phoson-abc/installations/new")
+        self.assertNotIn("secret", json.dumps(response.json()).replace("webhook_url", ""))
+        with self.sessions() as session:
+            row = session.scalar(select(GitHubApp))
+        for column in ("client_secret_encrypted", "webhook_secret_encrypted", "private_key_encrypted"):
+            self.assertNotIn("secret", getattr(row, column))
+            self.assertNotIn("PRIVATE KEY", getattr(row, column))
+        # A second app for the same user is refused.
+        self.assertEqual(self.connect()[0].status_code, 409)
+        self.assertEqual(self.start().status_code, 409)
+
+    def test_a_foreign_or_expired_state_is_refused_without_calling_github(self):
+        other = self.module.github_app.sign_state(self.user_id + 1)
+        with patch.object(self.module.github, "convert_manifest") as convert:
+            response = self.client.post("/github/manifest/complete", json={"code": "abc", "state": other})
+        self.assertEqual(response.status_code, 400)
+        convert.assert_not_called()
+
+    def test_github_failure_to_convert_is_a_bad_gateway(self):
+        state = self.module.github_app.sign_state(self.user_id)
+        with patch.object(self.module.github, "convert_manifest", side_effect=self.module.github.GitHubError(404, "gone")):
+            response = self.client.post("/github/manifest/complete", json={"code": "abc", "state": state})
+        self.assertEqual(response.status_code, 502)
+        with self.sessions() as session:
+            self.assertIsNone(session.scalar(select(GitHubApp)))
+
+    def test_syncing_an_installation_confirms_it_with_github(self):
+        self.connect()
+        installation = {"id": 77, "account": {"login": "octo-org", "type": "Organization"}, "target_type": "Organization",
+                        "repository_selection": "selected", "suspended_at": None}
+        with patch.object(self.module.github, "get_installation", return_value=installation) as fetch:
+            response = self.client.post("/github/installations/77/sync")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(fetch.call_args.args[0].app_id, 4242)
+        self.assertIn("BEGIN RSA PRIVATE KEY", fetch.call_args.args[0].private_key_pem)
+        [item] = response.json()["installations"]
+        self.assertEqual((item["id"], item["account_login"], item["repository_selection"]), (77, "octo-org", "selected"))
+        self.assertEqual(item["settings_url"], "https://github.com/organizations/octo-org/settings/installations/77")
+        with patch.object(self.module.github, "get_installation", side_effect=self.module.github.GitHubError(404, "nope")):
+            self.assertEqual(self.client.post("/github/installations/78/sync").status_code, 404)
+
+    def test_repositories_are_listed_only_for_known_installations(self):
+        self.connect()
+        self.assertEqual(self.client.get("/github/installations/77/repositories").status_code, 404)
+        with self.sessions.begin() as session:
+            app_row = session.scalar(select(GitHubApp))
+            session.add(GitHubInstallation(id=77, github_app_id=app_row.id, account_login="octo", account_type="User",
+                                           repository_selection="all"))
+        repos = [{"full_name": "octo/api", "private": True, "default_branch": "main", "html_url": "https://github.com/octo/api"}]
+        with patch.object(self.module.github, "installation_repositories", return_value=repos):
+            response = self.client.get("/github/installations/77/repositories")
+        self.assertEqual(response.json(), [{"full_name": "octo/api", "private": True, "default_branch": "main",
+                                            "html_url": "https://github.com/octo/api"}])
+
+    def test_signed_webhooks_are_recorded_and_unsigned_ones_refused(self):
+        self.connect()
+        self.assertEqual(self.deliver("ping", {"zen": "hi"}, secret="wrong").status_code, 401)
+        self.assertEqual(self.deliver("ping", {"zen": "hi"}, delivery_id="d-1").status_code, 202)
+        unsigned = self.client.post("/webhooks/github", content=b"{}", headers={"X-GitHub-Event": "ping", "X-GitHub-Delivery": "d-2"})
+        self.assertEqual(unsigned.status_code, 401)
+        self.assertEqual(self.client.post("/webhooks/github", content=b"{}").status_code, 400)
+        pr = {"action": "opened", "installation": {"id": 77}, "repository": {"full_name": "octo/api"}, "pull_request": {"number": 1}}
+        self.assertEqual(self.deliver("pull_request", pr, delivery_id="d-3").json(), {"outcome": "received"})
+        deliveries = self.client.get("/github").json()["deliveries"]
+        self.assertEqual([(d["delivery_id"], d["event"], d["action"], d["repository"], d["outcome"]) for d in deliveries],
+                         [("d-3", "pull_request", "opened", "octo/api", "received"), ("d-1", "ping", None, None, "ping")])
+
+    def test_installation_webhooks_keep_installations_in_step(self):
+        self.connect()
+        installation = {"id": 90, "account": {"login": "octo", "type": "User"}, "repository_selection": "all", "suspended_at": None}
+        self.assertEqual(self.deliver("installation", {"action": "created", "installation": installation}).json(), {"outcome": "synced"})
+        self.assertEqual([i["id"] for i in self.client.get("/github").json()["installations"]], [90])
+        suspended = {**installation, "suspended_at": "2026-12-15T00:00:00Z"}
+        self.deliver("installation", {"action": "suspend", "installation": suspended})
+        self.assertTrue(self.client.get("/github").json()["installations"][0]["suspended"])
+        self.deliver("installation", {"action": "deleted", "installation": installation})
+        self.assertEqual(self.client.get("/github").json()["installations"], [])
+
+    def test_a_redelivery_changes_nothing(self):
+        self.connect()
+        installation = {"id": 91, "account": {"login": "octo", "type": "User"}, "repository_selection": "all", "suspended_at": None}
+        self.deliver("installation", {"action": "created", "installation": installation}, delivery_id="same")
+        self.deliver("installation", {"action": "deleted", "installation": installation}, delivery_id="del")
+        # GitHub redelivers the creation: the installation must stay deleted.
+        self.assertEqual(self.deliver("installation", {"action": "created", "installation": installation},
+                                      delivery_id="same").json(), {"duplicate": True})
+        self.assertEqual(self.client.get("/github").json()["installations"], [])
+
+    def test_disconnecting_forgets_the_app_and_its_installations(self):
+        self.connect()
+        self.deliver("installation", {"action": "created", "installation": {"id": 92, "account": {"login": "octo"},
+                                                                            "repository_selection": "all"}})
+        self.assertEqual(self.client.delete("/github").status_code, 204)
+        self.assertEqual(self.client.get("/github").json(), {"app": None, "installations": [], "deliveries": []})
+        with self.sessions() as session:
+            self.assertEqual(session.scalars(select(GitHubInstallation)).all(), [])
+        self.assertEqual(self.client.delete("/github").status_code, 404)
+        # Its webhooks are no longer accepted.
+        self.assertEqual(self.deliver("ping", {}).status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

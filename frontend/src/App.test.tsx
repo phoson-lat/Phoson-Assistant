@@ -24,7 +24,7 @@ describe('App shell', () => {
   })
 
   it('marks only the sections still showing sample data as a preview', () => {
-    renderApp('/integrations', <App />, PREVIEW)
+    renderApp('/channels', <App />, PREVIEW)
     expect(screen.getByText('Preview', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
   })
 

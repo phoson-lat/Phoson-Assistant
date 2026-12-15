@@ -566,3 +566,56 @@ export type VersionInfo = {
 export const getVersion = () => request<VersionInfo>('/version')
 
 export const forceVersionCheck = () => request<VersionInfo>('/version/check', { method: 'POST' })
+
+/* ── GitHub App ──────────────────────────────────────────────────────────── */
+
+export type GitHubApp = {
+  app_id: number
+  slug: string
+  name: string
+  html_url: string
+  owner_login: string
+  webhook_url: string
+  install_url: string
+  created_at: string
+}
+
+export type GitHubInstallation = {
+  id: number
+  account_login: string
+  account_type: string
+  repository_selection: 'all' | 'selected' | string
+  suspended: boolean
+  settings_url: string
+}
+
+export type GitHubDelivery = {
+  delivery_id: string
+  event: string
+  action: string | null
+  repository: string | null
+  outcome: string
+  received_at: string
+}
+
+export type GitHubStatus = { app: GitHubApp | null; installations: GitHubInstallation[]; deliveries: GitHubDelivery[] }
+
+export type GitHubRepository = { full_name: string; private: boolean; default_branch: string | null; html_url: string }
+
+export type GitHubManifestStart = { action: string; manifest: string; warning: string | null }
+
+export const getGitHub = (signal?: AbortSignal) => request<GitHubStatus>('/github', { signal })
+
+export const startGitHubManifest = (payload: { origin: string; webhook_url: string; organization?: string | null; name?: string | null }) =>
+  request<GitHubManifestStart>('/github/manifest', { method: 'POST', body: JSON.stringify(payload) })
+
+export const completeGitHubManifest = (code: string, state: string) =>
+  request<GitHubStatus>('/github/manifest/complete', { method: 'POST', body: JSON.stringify({ code, state }) })
+
+export const syncGitHubInstallation = (installationId: number) =>
+  request<GitHubStatus>(`/github/installations/${installationId}/sync`, { method: 'POST' })
+
+export const listGitHubRepositories = (installationId: number, signal?: AbortSignal) =>
+  request<GitHubRepository[]>(`/github/installations/${installationId}/repositories`, { signal })
+
+export const disconnectGitHub = () => request<null>('/github', { method: 'DELETE' })

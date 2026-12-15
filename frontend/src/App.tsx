@@ -65,7 +65,7 @@ function useCollapsedNav() {
 }
 
 /** Sections still showing sample data; the rest work against the server. */
-const PREVIEW_SECTIONS = new Set(['channels', 'integrations'])
+const PREVIEW_SECTIONS = new Set(['channels'])
 
 function Layout() {
   const mobile = useIsMobile()
@@ -106,7 +106,7 @@ function Layout() {
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
-            <Route path="/integrations" element={<IntegrationsPage />} />
+            <Route path="/integrations/*" element={<IntegrationsPage />} />
             <Route path="/settings" element={<SettingsRedirect />} />
             <Route path="/settings/:section" element={<SettingsRedirect />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />

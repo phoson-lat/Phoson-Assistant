@@ -58,6 +58,14 @@
 - Stopping a waiting run keeps its turn as a stopped reply and cancels the approval. A waiting run blocks new messages in its conversation until it is decided or stopped.
 - The chat and the task activity show an approval card with Approve and Reject; tasks waiting on one show "Needs approval".
 
+### GitHub App
+
+- Each installation of Phoson creates its own private GitHub App with GitHub's manifest flow, from the Integrations page: Phoson builds the manifest (permissions: metadata and contents read, pull requests and issues write; events: pull requests, reviews, review comments, issue comments), the browser posts it to GitHub, and GitHub sends the browser back to `/integrations/github/created` with a one-time code. `POST /api/github/manifest/complete` trades the code for the app's id, private key, client secret, and webhook secret, encrypted with `PHOSON_CREDENTIAL_KEY`. A signed, user-bound state token that expires after an hour protects the return.
+- After installing the app on GitHub, the browser returns to `/integrations/github/installed`; the backend confirms the installation with GitHub as the app (RS256 JWT) before recording it. Installation tokens are cached until shortly before they expire. `GET /api/github/installations/{id}/repositories` lists the repositories the installation can access.
+- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events", but do not start runs yet.
+- `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
+- In development GitHub cannot reach `127.0.0.1`: use a smee.io channel as the webhook URL and forward it with `npx smee-client -u <url> -t http://127.0.0.1:8080/api/webhooks/github`.
+
 ### Conversation turns
 
 - Each assistant message keeps its turn's structured history in `messages.turn` (JSONB): text, tool calls, and tool results (each result capped at 20,000 characters). Later turns replay it to the model, so the agent knows which tools it already ran and what they returned. Stopped turns end with a note that the user stopped them.
@@ -92,7 +100,7 @@
 
 ### Database migrations
 
-`0001` through `0019` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0020` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -102,18 +110,19 @@
 - `0017_agent_memory`: creates `agent_memories`, one versioned Markdown document per agent.
 - `0018_message_turns`: adds `messages.turn` (the structured turn) and `messages.stopped`.
 - `0019_approvals`: adds `tool_policies`, `approvals`, and `worker_tasks.resume`.
+- `0020_github_app`: adds `github_apps`, `github_installations`, and `github_deliveries`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **157 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **176 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **172 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **176 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
 
-- No approvals yet, and no editing of task instructions or schedule after creation.
-- Stopping a run takes effect at the agent's next step: a tool call already in progress (for example a sandbox command) finishes first, and its result is discarded.
+- No editing of task instructions or schedule after creation.
+- GitHub events are received and recorded, but no agent acts on them yet: event filters, the relevance decision, and pull request review tools come next.
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.
