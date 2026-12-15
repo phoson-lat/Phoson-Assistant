@@ -291,7 +291,7 @@ export const openTaskEvents = (taskId: number, lastEventId: string | undefined, 
 
 /* Delegated tasks */
 
-export type TaskTriggerKind = 'manual' | 'schedule' | 'webhook'
+export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'
 export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'scheduled' | 'listening' | 'paused'
 
 export type TaskExecution = {
@@ -335,6 +335,8 @@ export type DelegatedTaskCreate = {
   trigger_kind: TaskTriggerKind
   schedule_cron?: string | null
   schedule_timezone?: string | null
+  /** One-time run for `once` tasks; without an offset the server reads it in the profile timezone. */
+  run_at?: string | null
 }
 
 export const listTasks = (signal?: AbortSignal) => request<DelegatedTask[]>('/tasks', { signal })

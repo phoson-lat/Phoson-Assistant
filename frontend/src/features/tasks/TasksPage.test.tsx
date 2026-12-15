@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DelegatedTask, DelegatedTaskDetail } from '@/lib/api'
 import { renderAt } from '@/test/render'
+import { openSseResponse, sse, sseResponse } from '@/test/sse'
 import TasksPage from './TasksPage'
 
 type Reply = { status: number; body: unknown }
@@ -46,6 +47,10 @@ const failedTask: DelegatedTask = {
   status: 'failed',
   conversation_id: 13,
 }
+
+/** Same format as the task row, in the machine's locale, so tests pass anywhere. */
+const inZone = (iso: string, timeZone: string) =>
+  new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(iso))
 
 const detail: DelegatedTaskDetail = {
   ...baseTask,
@@ -92,8 +97,105 @@ describe('TasksPage', () => {
     renderAt('/tasks', '/tasks', <TasksPage />)
     await screen.findByText('Review pull requests')
     fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
-    expect(await screen.findByText('Review the open pull requests.')).toBeInTheDocument()
+    const timeline = await screen.findByRole('list', { name: 'Run timeline' })
+    expect(within(timeline).getByText('Run #1')).toBeInTheDocument()
+    expect(within(timeline).getByText('Review the open pull requests.')).toBeInTheDocument()
+    expect(screen.getByText('Mission')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open conversation' })).toBeInTheDocument()
+  })
+
+  it('shows how many agents are working', async () => {
+    const runningTask: DelegatedTask = { ...baseTask, id: 7, title: 'Triage inbox', status: 'running', conversation_id: 17 }
+    mockServer({ 'GET /api/tasks': { status: 200, body: [runningTask, baseTask] } })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    expect(await screen.findByText('1 agent working')).toBeInTheDocument()
+    expect(screen.getByText('Working…')).toBeInTheDocument()
+  })
+
+  it('streams the live activity of a running execution and keeps it when the run ends', async () => {
+    const runningTask: DelegatedTask = { ...baseTask, status: 'running' }
+    const stream = openSseResponse()
+    let finished = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/tasks') return Response.json([finished ? baseTask : runningTask])
+      if (url === '/api/tasks/1') {
+        const status = finished ? 'done' : 'running'
+        return Response.json({ ...(finished ? baseTask : runningTask), executions: [{ id: 42, status, attempts: 1, created_at: at, finished_at: finished ? at : null, prompt_preview: 'Review the open pull requests.' }] })
+      }
+      if (url === '/api/worker-tasks/42/events') return stream.response
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('Review pull requests')
+    fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
+    const live = await screen.findByLabelText('Live agent activity')
+    expect(within(live).getByText('Agent is working')).toBeInTheDocument()
+
+    stream.push(sse(1, 'attempt.started', { attempt: 1 }) + sse(2, 'assistant.delta', { attempt: 1, content: 'Found 3 open pull requests.' }))
+    expect(await within(live).findByText('Found 3 open pull requests.')).toBeInTheDocument()
+
+    finished = true
+    stream.push(sse(3, 'assistant.completed', { attempt: 1, content: 'Found 3 open pull requests.' }))
+    const kept = await screen.findByLabelText('Agent activity')
+    expect(within(kept).getByText('Found 3 open pull requests.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Live agent activity')).not.toBeInTheDocument()
+    // The row leaves the running state without waiting for the next poll.
+    await waitFor(() => expect(screen.queryByText('Working…')).not.toBeInTheDocument())
+    expect(screen.getAllByText('Completed').length).toBeGreaterThan(0)
+  })
+
+  it('replays the trace of a finished run on demand', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/tasks') return Response.json([baseTask])
+      if (url === '/api/tasks/1') return Response.json(detail)
+      if (url === '/api/worker-tasks/41/events') {
+        return sseResponse(
+          sse(1, 'attempt.started', { attempt: 1 }),
+          sse(2, 'tool.started', { attempt: 1, tool: 'sandbox_exec', call_id: 'c1', args: '{"command":"gh pr list"}' }),
+          sse(3, 'tool.completed', { attempt: 1, tool: 'sandbox_exec', call_id: 'c1', success: true, duration_ms: 12 }),
+          sse(4, 'assistant.completed', { attempt: 1, content: 'Two pull requests need review.' }),
+        )
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('Review pull requests')
+    fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show trace' }))
+    // The replay panel is swapped for the kept trace once the stream ends; query it afresh.
+    await waitFor(() => expect(within(screen.getByLabelText('Agent activity')).getByText(/gh pr list/)).toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledWith('/api/worker-tasks/41/events', expect.anything())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide trace' }))
+    expect(screen.queryByLabelText('Agent activity')).not.toBeInTheDocument()
+  })
+
+  it('says how many agents are queued when none is running', async () => {
+    mockServer({ 'GET /api/tasks': { status: 200, body: [{ ...baseTask, status: 'queued' }] } })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    expect(await screen.findByText('1 agent queued')).toBeInTheDocument()
+  })
+
+  it('sends a follow-up instruction to the task agent', async () => {
+    const fetchMock = mockServer({
+      'GET /api/tasks': { status: 200, body: [baseTask] },
+      'GET /api/tasks/1': { status: 200, body: detail },
+      'POST /api/tasks/1/messages': { status: 202, body: { id: 90, conversation_id: 11, role: 'user', content: 'Also check drafts.', created_at: at } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('Review pull requests')
+    fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
+    fireEvent.change(await screen.findByLabelText('Instruction for the agent'), { target: { value: 'Also check drafts.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Instruction sent to Task assistant.'))
+    const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks/1/messages')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ content: 'Also check drafts.' })
+    expect(screen.getByLabelText('Instruction for the agent')).toHaveValue('')
   })
 
   it('creates a manual task and prepends it to the list', async () => {
@@ -113,6 +215,74 @@ describe('TasksPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Task "New research task" created.')
     const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks')
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title: 'New research task', trigger_kind: 'manual' })
+  })
+
+  it('creates a one-time task for a date and time', async () => {
+    const created: DelegatedTask = {
+      ...baseTask, id: 8, title: 'Check the deploy', trigger_kind: 'once', conversation_id: 18, status: 'scheduled',
+      schedule_timezone: 'America/Mexico_City', next_run_at: '2099-12-24T15:00:00Z', last_run_at: null,
+    }
+    const fetchMock = mockServer({
+      'GET /api/tasks': { status: 200, body: [] },
+      'POST /api/tasks': { status: 201, body: { ...created, webhook_token: null, webhook_path: null } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('No tasks yet')
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Check the deploy' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Check the deploy status.' } })
+    fireEvent.change(screen.getByLabelText('Trigger'), { target: { value: 'once' } })
+    fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2099-12-24T09:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+
+    await waitFor(() => expect(screen.getByText('Check the deploy')).toBeInTheDocument())
+    const call = fetchMock.mock.calls.find(([input, init]) => init?.method === 'POST' && String(input) === '/api/tasks')
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ trigger_kind: 'once', run_at: '2099-12-24T09:00', schedule_cron: null })
+    expect(screen.getByText(`Once · ${inZone('2099-12-24T15:00:00Z', 'America/Mexico_City')} (America/Mexico_City)`)).toBeInTheDocument()
+    expect(screen.getByText(/^Next: in \d+ days$/)).toBeInTheDocument()
+  })
+
+  it('asks for a future time before creating a one-time task', async () => {
+    const fetchMock = mockServer({ 'GET /api/tasks': { status: 200, body: [] } })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('No tasks yet')
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Too late' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Something.' } })
+    fireEvent.change(screen.getByLabelText('Trigger'), { target: { value: 'once' } })
+    fireEvent.change(screen.getByLabelText('Run at'), { target: { value: '2020-01-01T09:00' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Create task' }).closest('form')!)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pick a time in the future.')
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
+  it('asks for a date before creating a one-time task without one', async () => {
+    const fetchMock = mockServer({ 'GET /api/tasks': { status: 200, body: [] } })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('No tasks yet')
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'No date' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Something.' } })
+    fireEvent.change(screen.getByLabelText('Trigger'), { target: { value: 'once' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Create task' }).closest('form')!)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pick a date and time.')
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
+  it('hides pause for a one-time task that already ran', async () => {
+    const ran: DelegatedTask = { ...baseTask, trigger_kind: 'once', schedule_timezone: 'UTC', next_run_at: null, status: 'completed' }
+    mockServer({
+      'GET /api/tasks': { status: 200, body: [ran] },
+      'GET /api/tasks/1': { status: 200, body: { ...ran, executions: [] } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('Review pull requests')
+    expect(screen.getByText(`Once · ${inZone(at, 'UTC')} (UTC)`)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
+    await screen.findByText('No executions yet.')
+    expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
   })
 
   it('creates a webhook task and shows the one-time URL', async () => {

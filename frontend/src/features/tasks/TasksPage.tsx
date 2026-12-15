@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ComponentType, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { CalendarClock, ChevronRight, Hand, ListChecks, Pause, Play, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react'
+import { Activity, AlarmClock, CalendarClock, ChevronRight, Hand, ListChecks, Pause, Play, Plus, RefreshCw, Target, Trash2, Webhook } from 'lucide-react'
 
+import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, Segmented, Stat, StatusBadge, useNotice, type Tone } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,12 +10,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ApiError, createTask, deleteTask as removeTask, getTask, listTasks, updateTask,
+  ApiError, createTask, deleteTask as removeTask, getTask, listTasks, postTaskMessage, updateTask,
   type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
-  type TaskExecution, type TaskTriggerKind,
+  type TaskTriggerKind,
 } from '@/lib/api'
 import { useConversations, relativeTime } from '@/lib/conversations'
 import { cn } from '@/lib/utils'
+import { AgentAvatar, AgentPulse, InstructAgent, RunTimeline } from './task-ui'
 
 const stateMeta: Record<DelegatedTaskStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
@@ -29,27 +31,49 @@ const stateMeta: Record<DelegatedTaskStatus, { label: string; tone: Tone }> = {
 const triggerIcon: Record<TaskTriggerKind, ComponentType<{ className?: string }>> = {
   manual: Hand,
   schedule: CalendarClock,
+  once: AlarmClock,
   webhook: Webhook,
 }
 
-const executionMeta: Record<TaskExecution['status'], { label: string; tone: Tone }> = {
-  queued: { label: 'Queued', tone: 'muted' },
-  running: { label: 'Running', tone: 'violet' },
-  done: { label: 'Completed', tone: 'success' },
-  failed: { label: 'Failed', tone: 'danger' },
+/** A date and time as the task's timezone sees it, e.g. "Dec 24, 09:00". */
+function formatInZone(iso: string, timeZone: string | null) {
+  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  try {
+    return new Intl.DateTimeFormat([], { ...options, timeZone: timeZone ?? 'UTC' }).format(new Date(iso))
+  } catch {
+    return new Intl.DateTimeFormat([], options).format(new Date(iso))
+  }
+}
+
+/** How long until a future time: "in 5 min", "in 3 h", "in 2 days". */
+function untilTime(iso: string, now = new Date()) {
+  const minutes = Math.round((new Date(iso).getTime() - now.getTime()) / 60_000)
+  if (minutes < 1) return 'any moment'
+  if (minutes < 60) return `in ${minutes} min`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `in ${hours} h`
+  const days = Math.round(hours / 24)
+  return `in ${days} ${days === 1 ? 'day' : 'days'}`
 }
 
 function triggerLabel(task: DelegatedTask): string {
   if (task.trigger_kind === 'schedule') return `${task.schedule_cron ?? ''} (${task.schedule_timezone ?? 'UTC'})`
+  if (task.trigger_kind === 'once') {
+    // Once it ran, the time it fired is the one worth showing.
+    const at = task.next_run_at ?? task.last_run_at
+    return at ? `Once · ${formatInZone(at, task.schedule_timezone)} (${task.schedule_timezone ?? 'UTC'})` : 'Once'
+  }
   if (task.trigger_kind === 'webhook') return 'Webhook endpoint'
   return 'Manual'
 }
 
 function taskTime(task: DelegatedTask) {
   if (!task.enabled) return { last: task.last_run_at ? relativeTime(task.last_run_at) : 'Not run yet', next: 'Paused' }
-  if (task.next_run_at) return { last: task.last_run_at ? `Last: ${relativeTime(task.last_run_at)}` : 'Not run yet', next: `Next: ${relativeTime(task.next_run_at)}` }
+  if (task.next_run_at) return { last: task.last_run_at ? `Last: ${relativeTime(task.last_run_at)}` : 'Not run yet', next: `Next: ${untilTime(task.next_run_at)}` }
   return { last: task.last_run_at ? relativeTime(task.last_run_at) : 'Not run yet', next: '' }
 }
+
+const POLL_MS = 4000
 
 type Filter = 'all' | 'active' | 'scheduled' | 'done'
 const filterMatch: Record<Filter, (task: DelegatedTask) => boolean> = {
@@ -64,22 +88,29 @@ function TaskRow({
   onOpen,
   onToggle,
   onDelete,
+  onInstruct,
+  onRunSettled,
 }: {
   task: DelegatedTask
   onOpen: (task: DelegatedTask) => void
   onToggle: (task: DelegatedTask) => Promise<void>
   onDelete: (task: DelegatedTask) => Promise<void>
+  onInstruct: (task: DelegatedTask, content: string) => Promise<void>
+  onRunSettled: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<DelegatedTaskDetail | null>(null)
   const [detailError, setDetailError] = useState('')
+  const [detailKey, setDetailKey] = useState(0)
   const [acting, setActing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const meta = stateMeta[task.status]
   const TriggerIcon = triggerIcon[task.trigger_kind]
   const times = taskTime(task)
   const detailsId = `task-${task.id}-details`
+  const working = task.status === 'running' || task.status === 'queued'
 
+  // Reload the runs when the task changes state, so a new or finished run shows without a click.
   useEffect(() => {
     if (!open) return
     const abort = new AbortController()
@@ -91,7 +122,7 @@ function TaskRow({
         setDetailError(error instanceof Error ? error.message : 'Could not load executions.')
       })
     return () => abort.abort()
-  }, [open, task.id])
+  }, [open, task.id, task.status, task.last_run_at, detailKey])
 
   async function toggle() {
     setActing(true)
@@ -112,8 +143,19 @@ function TaskRow({
     }
   }
 
+  async function instruct(content: string) {
+    await onInstruct(task, content)
+    setDetailKey(key => key + 1)
+  }
+
   return (
-    <li className="border-b border-[var(--phoson-hairline)] last:border-b-0">
+    <li
+      className={cn(
+        'relative border-b border-[var(--phoson-hairline)] last:border-b-0',
+        // A violet edge marks agents that are working right now.
+        working && 'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-violet',
+      )}
+    >
       <button
         type="button"
         onClick={() => setOpen(value => !value)}
@@ -121,32 +163,45 @@ function TaskRow({
         aria-controls={detailsId}
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors dashboard-hover"
       >
-        <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <AgentAvatar status={task.status} enabled={task.enabled} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-[0.8125rem] font-medium">{task.title}</span>
             <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-            <span>{task.subagent_name}</span>
+            <span className="font-medium text-foreground/80">{task.subagent_name}</span>
             <span className="flex items-center gap-1">
               <TriggerIcon className="size-3" />
               {triggerLabel(task)}
             </span>
+            {task.status === 'running' && (
+              <span className="font-medium text-violet-soft" style={shimmerTextStyle}>
+                Working…
+              </span>
+            )}
           </div>
         </div>
         <div className="hidden shrink-0 text-right text-xs sm:block">
           <div>{times.last}</div>
           <div className="text-muted-foreground">{times.next || '—'}</div>
         </div>
+        <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
       </button>
 
       {open && (
-        <div id={detailsId} className="phoson-step-in border-t border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-4 py-3 sm:pl-10">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium text-muted-foreground">Executions</p>
+        <div id={detailsId} className="phoson-step-in border-t border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-4 py-4 sm:pl-16">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+                <Target className="size-3" />
+                Mission
+              </p>
+              <p className="mt-1 line-clamp-3 text-xs whitespace-pre-wrap">{task.instructions}</p>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {task.trigger_kind !== 'manual' && (
+              {/* A one-time task that already ran has nothing left to pause. */}
+              {task.trigger_kind !== 'manual' && !(task.trigger_kind === 'once' && !task.next_run_at) && (
                 <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void toggle()} disabled={acting}>
                   {task.enabled ? <Pause /> : <Play />}
                   {task.enabled ? 'Pause' : 'Resume'}
@@ -179,27 +234,32 @@ function TaskRow({
               </Button>
             </div>
           </div>
+
+          <p className="mt-4 flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+            <Activity className="size-3" />
+            Runs
+          </p>
           {detailError && <p role="alert" className="mt-2 text-xs text-danger">{detailError}</p>}
           {!detail && !detailError && <p className="mt-2 text-xs text-muted-foreground">Loading executions…</p>}
           {detail && detail.executions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">No executions yet.</p>}
           {detail && detail.executions.length > 0 && (
-            <ol className="mt-2 space-y-1.5">
-              {detail.executions.map(execution => (
-                <li key={execution.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-                  <StatusBadge tone={executionMeta[execution.status].tone} className="text-[0.65rem]">
-                    {executionMeta[execution.status].label}
-                  </StatusBadge>
-                  <span className="text-muted-foreground">{relativeTime(execution.created_at)}</span>
-                  <span className="min-w-0 flex-1">{execution.prompt_preview || 'Task instructions'}</span>
-                  {execution.attempts > 1 && <span className="font-mono text-[0.7rem] text-muted-foreground">Attempts {execution.attempts}</span>}
-                </li>
-              ))}
-            </ol>
+            <RunTimeline executions={detail.executions} onRunSettled={() => {
+              setDetailKey(key => key + 1)
+              onRunSettled()
+            }} />
           )}
+
+          <InstructAgent agentName={task.subagent_name} onSend={instruct} />
         </div>
       )}
     </li>
   )
+}
+
+/** A date in the browser's local time as a `datetime-local` input value (YYYY-MM-DDTHH:mm). */
+function localInputValue(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 function CreateTaskDialog({
@@ -216,11 +276,24 @@ function CreateTaskDialog({
   const [subagentName, setSubagentName] = useState('Task assistant')
   const [trigger, setTrigger] = useState<TaskTriggerKind>('manual')
   const [cron, setCron] = useState('')
+  const [runAt, setRunAt] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    // The browser's clock is close enough to catch an obvious mistake; the server has the final say.
+    if (trigger === 'once') {
+      const when = new Date(runAt).getTime()
+      if (Number.isNaN(when)) {
+        setError('Pick a date and time.')
+        return
+      }
+      if (when <= Date.now()) {
+        setError('Pick a time in the future.')
+        return
+      }
+    }
     setSaving(true)
     setError('')
     try {
@@ -230,6 +303,7 @@ function CreateTaskDialog({
         subagent_name: subagentName || undefined,
         trigger_kind: trigger,
         schedule_cron: trigger === 'schedule' ? cron : null,
+        run_at: trigger === 'once' ? runAt : null,
       })
       onCreated(created)
       setTitle('')
@@ -237,6 +311,7 @@ function CreateTaskDialog({
       setSubagentName('Task assistant')
       setTrigger('manual')
       setCron('')
+      setRunAt('')
       onOpenChange(false)
     } catch (failure) {
       if (failure instanceof ApiError && Object.keys(failure.fields).length > 0) {
@@ -278,6 +353,7 @@ function CreateTaskDialog({
               className="border-input dark:bg-input/30 h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
             >
               <option value="manual">Manual</option>
+              <option value="once">Once (date &amp; time)</option>
               <option value="schedule">Schedule (cron)</option>
               <option value="webhook">Webhook</option>
             </select>
@@ -287,6 +363,13 @@ function CreateTaskDialog({
               <Label htmlFor="task-cron">Cron expression</Label>
               <Input id="task-cron" value={cron} onChange={event => setCron(event.target.value)} placeholder="0 8 * * 1-5" maxLength={120} required />
               <p className="text-xs text-muted-foreground">Uses your profile timezone (UTC by default).</p>
+            </div>
+          )}
+          {trigger === 'once' && (
+            <div className="space-y-1.5">
+              <Label htmlFor="task-run-at">Run at</Label>
+              <Input id="task-run-at" type="datetime-local" value={runAt} onChange={event => setRunAt(event.target.value)} min={localInputValue(new Date())} required />
+              <p className="text-xs text-muted-foreground">Runs once at this time in your profile timezone (UTC by default).</p>
             </div>
           )}
           {trigger === 'webhook' && (
@@ -334,6 +417,26 @@ export default function TasksPage() {
     return () => abort.abort()
   }, [reloadKey])
 
+  const active = tasks.some(task => task.status === 'running' || task.status === 'queued')
+
+  // While an agent is working, refresh the list quietly so states move on their own.
+  useEffect(() => {
+    if (!active || load !== 'ready') return
+    const abort = new AbortController()
+    const timer = setInterval(() => {
+      listTasks(abort.signal).then(setTasks).catch(() => {})
+    }, POLL_MS)
+    return () => {
+      clearInterval(timer)
+      abort.abort()
+    }
+  }, [active, load])
+
+  /** Reloads the list without the loading state, for updates the user did not ask for. */
+  function refreshQuietly() {
+    listTasks().then(setTasks).catch(() => {})
+  }
+
   const visible = useMemo(() => tasks.filter(filterMatch[filter]), [tasks, filter])
   const count = (predicate: (task: DelegatedTask) => boolean) => tasks.filter(predicate).length
 
@@ -368,6 +471,17 @@ export default function TasksPage() {
     }
   }
 
+  async function instructAgent(task: DelegatedTask, content: string) {
+    try {
+      await postTaskMessage(task.id, content)
+      setNotice(`Instruction sent to ${task.subagent_name}.`)
+      setTasks(current => current.map(item => (item.id === task.id ? { ...item, status: 'queued' } : item)))
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not send the instruction.')
+      throw error
+    }
+  }
+
   function openConversation(task: DelegatedTask) {
     rememberConversation({
       id: task.conversation_id,
@@ -381,9 +495,9 @@ export default function TasksPage() {
   return (
     <Page labelledBy="page-title">
       <PageHeader
-        eyebrow="Work your agents do on their own"
+        eyebrow={<AgentPulse running={count(task => task.status === 'running')} queued={count(task => task.status === 'queued')} />}
         title="Tasks"
-        subtitle="Durable manual, scheduled and webhook-triggered tasks, with every execution recorded."
+        subtitle="Missions your agents run on their own: right away, at a set time, on a schedule or from a webhook, with every run traced."
         action={
           <div className="flex items-center gap-2">
             <Button variant="outline" size="icon" onClick={() => setReloadKey(key => key + 1)} aria-label="Refresh tasks" title="Refresh tasks">
@@ -407,7 +521,7 @@ export default function TasksPage() {
       <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 className="text-base font-medium">All tasks</h2>
-          <p className="text-[0.8125rem] text-muted-foreground">Expand a task to see its executions; open its conversation to follow it up.</p>
+          <p className="text-[0.8125rem] text-muted-foreground">Expand a task to watch its runs live, steer its agent, or open the full conversation.</p>
         </div>
         <Segmented<Filter>
           label="Filter tasks"
@@ -440,14 +554,14 @@ export default function TasksPage() {
         {load === 'ready' && (visible.length > 0 ? (
           <ul className="phoson-stagger">
             {visible.map(task => (
-              <TaskRow key={task.id} task={task} onOpen={openConversation} onToggle={toggleTask} onDelete={deleteTaskAction} />
+              <TaskRow key={task.id} task={task} onOpen={openConversation} onToggle={toggleTask} onDelete={deleteTaskAction} onInstruct={instructAgent} onRunSettled={refreshQuietly} />
             ))}
           </ul>
         ) : (
           <div className="flex min-h-40 flex-col items-center justify-center gap-1.5 text-center">
             <ListChecks className="size-5 text-muted-foreground" />
             <p className="text-sm font-medium">{tasks.length === 0 ? 'No tasks yet' : 'No tasks here'}</p>
-            {tasks.length === 0 && <p className="text-xs text-muted-foreground">Create a task to start your agent on real work.</p>}
+            {tasks.length === 0 && <p className="text-xs text-muted-foreground">Give an agent a mission, or ask your assistant in chat to delegate one.</p>}
           </div>
         ))}
       </Panel>
