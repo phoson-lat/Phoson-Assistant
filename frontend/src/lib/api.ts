@@ -1,3 +1,4 @@
+import type { ReplyPart } from '@/features/chat/reply-parts'
 /*
  * Minimal client for the Phoson server API. Requests go to `/api`, which Vite
  * proxies in development and the reverse proxy serves in production.
@@ -259,9 +260,14 @@ export type ServerMessage = {
   role: 'user' | 'assistant' | string
   content: string
   created_at: string
+  /** The user stopped this reply; it keeps what the agent did and wrote until then. */
+  stopped?: boolean
+  /** For replies that used tools: text and tool calls in order. */
+  parts?: ReplyPart[] | null
 }
 
-export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+/** "cancelling": the user stopped it and its worker is saving what it produced. */
+export type TaskStatus = 'queued' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled'
 
 export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
 

@@ -115,14 +115,22 @@ describe('LiveChat', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled())
   })
 
-  it('stops a reply that is being generated', async () => {
+  it('stops a reply where it is and keeps what it did and wrote', async () => {
     rememberConversation()
     const stream = openSseResponse()
+    const stoppedReply = {
+      ...agentMessage(12, 'Once upon'),
+      stopped: true,
+      parts: [
+        { kind: 'tool', tool: { callId: 'c1', tool: 'sandbox_exec', status: 'failed', args: '{"command":["ls","-la"]}', error: 'Tool execution cancelled by user.' } },
+        { kind: 'text', text: 'Once upon' },
+      ],
+    }
     const fetchMock = mockServer({
-      'GET /api/conversations/7/messages': ok([userMessage(11, 'Write a long essay')]),
+      'GET /api/conversations/7/messages': [ok([userMessage(11, 'Write a long essay')]), ok([userMessage(11, 'Write a long essay'), stoppedReply])],
       'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
       'GET /api/worker-tasks/5/events': stream.response,
-      'POST /api/worker-tasks/5/cancel': ok({ id: 5, status: 'cancelled' }),
+      'POST /api/worker-tasks/5/cancel': ok({ id: 5, status: 'cancelling' }),
     })
     renderChat('/chat/7')
     await act(async () => stream.push(sse(1, 'assistant.delta', { attempt: 1, content: 'Once upon' })))
@@ -135,10 +143,48 @@ describe('LiveChat', () => {
       stream.close()
     })
 
-    expect(await screen.findByText('You stopped this reply. Send a message to continue.')).toBeInTheDocument()
-    expect(screen.queryByText(/Once upon/)).not.toBeInTheDocument()
+    // The reply stays, marked as stopped, with the tool call it had started.
+    expect(await screen.findByText('Stopped')).toBeInTheDocument()
+    expect(screen.getByText('Once upon')).toBeInTheDocument()
+    expect(screen.getByText('· ls -la')).toBeInTheDocument()
+    expect(screen.queryByText('You stopped this reply. Send a message to continue.')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Shorter, please' } })
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it('says a reply was stopped before it started', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Write a long essay')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/worker-tasks/5/events': stream.response,
+      'POST /api/worker-tasks/5/cancel': ok({ id: 5, status: 'cancelled' }),
+    })
+    renderChat('/chat/7')
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }))
+    await act(async () => {
+      stream.push(sse(1, 'task.cancelled', { attempt: 0, was_running: false }))
+      stream.close()
+    })
+    expect(await screen.findByText('You stopped this reply. Send a message to continue.')).toBeInTheDocument()
+  })
+
+  it('shows the tool calls of earlier replies after a reload', async () => {
+    rememberConversation()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([
+        userMessage(11, 'List the files'),
+        { ...agentMessage(12, 'There are two.'), parts: [
+          { kind: 'tool', tool: { callId: 'c1', tool: 'sandbox_exec', status: 'completed', args: '{"command":["ls","-la"]}', result: '{"stdout":"a b","stderr":"","returncode":0}' } },
+          { kind: 'text', text: 'There are two.' },
+        ] },
+      ]),
+    })
+    renderChat('/chat/7')
+    expect(await screen.findByText('There are two.')).toBeInTheDocument()
+    expect(screen.getByText('· ls -la')).toBeInTheDocument()
+    expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
   })
 
   it('says a reply was stopped when reopening its conversation', async () => {

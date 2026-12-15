@@ -33,7 +33,7 @@ const titleFrom = (text: string) => {
 
 function toChatMessage(message: ServerMessage): ChatMessage {
   return message.role === 'assistant'
-    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at) }
+    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at), stopped: message.stopped }
     : { id: String(message.id), role: 'user', text: message.content, time: timeLabel(message.created_at) }
 }
 
@@ -247,7 +247,7 @@ function Conversation({ id }: { id: number }) {
             </div>
           )}
           {messages.map((message, i) => {
-            const parts = message.role === 'assistant' ? partsFor(turnParts, messages, i) : undefined
+            const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
             return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} />
           })}
           {pending && <PendingReplyView reply={pending} />}

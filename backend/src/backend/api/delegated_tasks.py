@@ -8,6 +8,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 
+from backend.worker_status import PENDING
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.conversation import Conversation, Message
@@ -96,7 +97,7 @@ def delete_task(task_id: int, user: CurrentUser = Depends(current_user)):
             raise HTTPException(status_code=404, detail="Task not found")
         pending = session.scalar(select(WorkerTask.id).where(
             WorkerTask.conversation_id == task.conversation_id,
-            WorkerTask.status.in_(("queued", "running")),
+            WorkerTask.status.in_(PENDING),
         ).limit(1))
         if pending is not None:
             raise HTTPException(status_code=409, detail="Task has a pending execution")

@@ -138,3 +138,94 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             chat.aclose.assert_awaited_once()
             with self.assertRaises(RuntimeError):
                 await runtime.run([])
+
+
+class StoppedTurnTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_turn_cancelled_mid_tool_keeps_the_call_with_a_cancelled_result(self):
+        """With the real engine: stopping during a tool call leaves a well-formed turn to store."""
+        import asyncio
+
+        from phoson_agent import AgentEngine, AgentTool
+        from phoson_llm.chats.base import BaseLLMChat
+        from phoson_llm.schemas.outputs import LLMDoneEvent, LLMStartEvent, TokenEvent, ToolCallEvent, UsageEvent
+
+        class OneToolCall(BaseLLMChat):
+            async def stream(self, messages, config, tools=None):
+                yield LLMStartEvent()
+                yield TokenEvent(content="Checking. ")
+                yield ToolCallEvent(index=0, tool_call_id="c1", tool_name="slow", args={})
+                yield UsageEvent()
+                yield LLMDoneEvent(content="Checking. ", has_tool_calls=True)
+
+        async def slow(args, context=None):
+            await asyncio.sleep(60)
+            return "never"
+
+        tool = AgentTool(name="slow", description="Slow.", parameters={"type": "object", "properties": {}}, handler=slow)
+        runtime = EngineRuntime(AgentEngine(chat=OneToolCall(), tools=[tool]), None, "m", [tool])
+        started = asyncio.Event()
+
+        async def consume():
+            async for event in runtime.stream_events([{"role": "user", "content": "go"}]):
+                if isinstance(event, dict) and event["type"] == "tool.started":
+                    started.set()
+
+        work = asyncio.create_task(consume())
+        await asyncio.wait_for(started.wait(), 5)
+        work.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await work
+        turn = runtime.turn_messages()
+        self.assertEqual(turn[0]["role"], "assistant")
+        self.assertIn({"type": "tool_use", "id": "c1", "name": "slow", "args": {}}, turn[0]["content"])
+        self.assertEqual(turn[1]["role"], "user")
+        [result] = turn[1]["content"]
+        self.assertEqual((result["type"], result["id"]), ("tool_result", "c1"))
+        self.assertIn("cancelled", result["result"])
+
+    async def test_a_blocking_sync_tool_does_not_freeze_the_loop_or_the_stop(self):
+        """The sandbox handler is synchronous; run inline it would block every other task."""
+        import asyncio
+        import threading
+        import time
+
+        from phoson_agent import AgentEngine, AgentTool
+        from phoson_llm.chats.base import BaseLLMChat
+        from phoson_llm.schemas.outputs import LLMDoneEvent, LLMStartEvent, ToolCallEvent, UsageEvent
+
+        from backend.integrations.engine import _off_loop
+
+        class OneToolCall(BaseLLMChat):
+            async def stream(self, messages, config, tools=None):
+                yield LLMStartEvent()
+                yield ToolCallEvent(index=0, tool_call_id="c1", tool_name="blocking", args={})
+                yield UsageEvent()
+                yield LLMDoneEvent(has_tool_calls=True)
+
+        release = threading.Event()
+
+        def blocking(args, context=None):
+            release.wait(10)
+            return "late"
+
+        blocking.close = Mock()
+        tool = _off_loop(AgentTool(name="blocking", description="Blocks.", parameters={"type": "object", "properties": {}}, handler=blocking))
+        runtime = EngineRuntime(AgentEngine(chat=OneToolCall(), tools=[tool]), None, "m", [tool])
+        started = asyncio.Event()
+
+        async def consume():
+            async for event in runtime.stream_events([{"role": "user", "content": "go"}]):
+                if isinstance(event, dict) and event["type"] == "tool.started":
+                    started.set()
+
+        work = asyncio.create_task(consume())
+        await asyncio.wait_for(started.wait(), 5)
+        begin = time.monotonic()
+        work.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await work
+        self.assertLess(time.monotonic() - begin, 2)
+        release.set()
+        self.assertIn("cancelled", runtime.turn_messages()[1]["content"][0]["result"])
+        await runtime.aclose()
+        blocking.close.assert_called_once()

@@ -63,8 +63,12 @@ class AgentActivity:
     queued_count: int = 0
 
 
-def _pending(conversation_id, status: str):
-    return exists(select(WorkerTask.id).where(WorkerTask.conversation_id == conversation_id, WorkerTask.status == status))
+# A run being stopped is still working until its worker saves what it produced.
+WORKING = ("running", "cancelling")
+
+
+def _pending(conversation_id, *statuses: str):
+    return exists(select(WorkerTask.id).where(WorkerTask.conversation_id == conversation_id, WorkerTask.status.in_(statuses)))
 
 
 def agent_activity(session: Session, user_id: int) -> dict[int, AgentActivity]:
@@ -72,7 +76,7 @@ def agent_activity(session: Session, user_id: int) -> dict[int, AgentActivity]:
 
     The primary agent also counts its own chat conversations as work in progress.
     """
-    running = _pending(DelegatedTask.conversation_id, "running")
+    running = _pending(DelegatedTask.conversation_id, *WORKING)
     queued = _pending(DelegatedTask.conversation_id, "queued")
     rows = session.execute(
         select(
@@ -89,7 +93,7 @@ def agent_activity(session: Session, user_id: int) -> dict[int, AgentActivity]:
         is_task = exists(select(DelegatedTask.id).where(DelegatedTask.conversation_id == Conversation.id))
         chats = select(Conversation.id).where(Conversation.user_id == user_id, ~is_task)
         chat_running = session.scalar(select(func.count()).select_from(WorkerTask).where(
-            WorkerTask.conversation_id.in_(chats), WorkerTask.status == "running")) or 0
+            WorkerTask.conversation_id.in_(chats), WorkerTask.status.in_(WORKING))) or 0
         chat_queued = session.scalar(select(func.count()).select_from(WorkerTask).where(
             WorkerTask.conversation_id.in_(chats), WorkerTask.status == "queued")) or 0
         own = activity.get(primary, AgentActivity())

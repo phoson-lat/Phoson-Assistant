@@ -78,6 +78,7 @@ export function AgentPulse({ running, queued }: { running: number; queued: numbe
 const runIcon = {
   queued: { icon: Clock, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Queued' },
   running: { icon: Loader2, ring: 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-violet-soft', label: 'Running' },
+  cancelling: { icon: Loader2, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopping…' },
   done: { icon: Check, ring: 'border-success/40 text-success', label: 'Completed' },
   failed: { icon: X, ring: 'border-danger/40 text-danger', label: 'Failed' },
   cancelled: { icon: Ban, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopped' },
@@ -232,7 +233,7 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
         return (
           <li key={execution.id} className="relative flex gap-3">
             <span className={cn('relative z-10 grid size-6 shrink-0 place-items-center rounded-full border bg-[var(--phoson-surface)]', meta.ring)}>
-              <Icon className={cn('size-3', execution.status === 'running' && 'motion-safe:animate-spin')} />
+              <Icon className={cn('size-3', (execution.status === 'running' || execution.status === 'cancelling') && 'motion-safe:animate-spin')} />
             </span>
             <div className="min-w-0 flex-1 pt-0.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">

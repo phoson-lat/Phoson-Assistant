@@ -71,8 +71,8 @@ export function useLiveConversation(conversationId: number) {
   const [notice, setNotice] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   /**
-   * Tool activity of finished replies, by the id of the user message they answer.
-   * The server keeps only the final text, so this lasts until the page reloads.
+   * Tool activity of replies finished in this session, by the id of the user message
+   * they answer, for replies the server returned without their parts.
    */
   const [turnParts, setTurnParts] = useState<Record<number, ReplyPart[]>>({})
   const controller = useRef<AbortController | null>(null)
@@ -103,8 +103,12 @@ export function useLiveConversation(conversationId: number) {
       try {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
         if (outcome.status === 'cancelled') {
+          // The server kept what the reply had done and written; show it as stopped.
+          const history = await listMessages(conversationId, signal).catch(() => null)
+          if (history) setMessages(history)
           setReply(null)
-          setNotice(STOPPED)
+          if (history?.at(-1)?.role !== 'assistant') setNotice(STOPPED)
+          touch(conversationId)
           return
         }
         if (outcome.status === 'failed') {

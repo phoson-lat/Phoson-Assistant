@@ -45,8 +45,15 @@
 
 ### Stopping runs
 
-- `POST /api/worker-tasks/{id}/cancel` stops a queued or running execution of the user's (404 for others, 409 once finished). It sets the terminal `cancelled` status and records a `task.cancelled` event, locking the row like every worker write.
-- A queued run is never claimed; a running one fails its next fenced write (text, tool event, or completion), so the worker stops at the next step and stores no reply. Later messages in the conversation are not blocked by a cancelled run.
+- `POST /api/worker-tasks/{id}/cancel` stops a queued or running execution of the user's (404 for others, 409 once finished), locking the row like every worker write. A queued run ends at once as `cancelled`; a running one becomes `cancelling`.
+- The worker checks for `cancelling` every 0.25 s and interrupts the agent where it is, mid-sentence or mid-tool, like Esc in phoson-cli. The engine answers an interrupted tool call with a cancelled result, so nothing is left half-written. The worker then stores the partial reply as an assistant message marked `stopped`, with the turn's tool calls, and ends the run as `cancelled` with a `task.cancelled` event.
+- Synchronous tool handlers (the sandbox, memory and task tools) run in a thread, so a long command never blocks the worker loop, its lease renewal, or a stop. A stopped sandbox command still runs in the sandbox until it ends or times out; the agent just stops waiting for it.
+- If the worker is gone (its lease expired), the cancel endpoint or the next claim ends the run with the text its events recorded. Later messages in the conversation are not blocked by a stopped run.
+
+### Conversation turns
+
+- Each assistant message keeps its turn's structured history in `messages.turn` (JSONB): text, tool calls, and tool results (each result capped at 20,000 characters). Later turns replay it to the model, so the agent knows which tools it already ran and what they returned. Stopped turns end with a note that the user stopped them.
+- `GET /api/conversations/{id}/messages` returns `stopped` and, for replies that used tools, `parts` (text and tool calls in order), so the chat shows tool activity after a reload. Replies stored before migration `0018` have neither.
 - The chat composer shows **Stop** instead of Send while the agent answers; the Tasks run timeline has **Stop run** for queued and running runs and shows stopped runs as "Stopped".
 
 ### Delegated Tasks
@@ -77,7 +84,7 @@
 
 ### Database migrations
 
-`0001` through `0017` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0018` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -85,12 +92,13 @@
 - `0015_agents`: creates `agents` with a primary agent per user, turns each distinct task subagent name into an agent, and replaces `delegated_tasks.subagent_name` with `agent_id`.
 - `0016_agent_model`: optional `provider_connection_id` (set to null when the provider is deleted) and `model` on `agents`.
 - `0017_agent_memory`: creates `agent_memories`, one versioned Markdown document per agent.
+- `0018_message_turns`: adds `messages.turn` (the structured turn) and `messages.stopped`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **134 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **147 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **166 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **168 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

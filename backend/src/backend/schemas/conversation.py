@@ -23,4 +23,7 @@ class MessageResult(BaseModel):
     conversation_id: int
     role: str
     content: str
+    stopped: bool = False
     created_at: datetime
+    # For assistant replies that used tools: the reply's text and tool calls in order.
+    parts: list[dict] | None = None

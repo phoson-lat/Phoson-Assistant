@@ -43,11 +43,12 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             connection.exec_driver_sql(f'CREATE SCHEMA "{cls.schema}"')
         cls.engine = create_engine(url, pool_pre_ping=True,
                                    connect_args={"options": f"-csearch_path={cls.schema}"})
-        Base.metadata.create_all(cls.engine)
-        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        # Importing the app registers every model before the tables are created.
         from backend.api import conversations, task_stream
         from backend.api.auth import current_user
         from backend.main import app
+        Base.metadata.create_all(cls.engine)
+        cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         from backend.schemas.auth import CurrentUser
         cls.conversations = conversations
         cls.task_stream = task_stream
@@ -170,7 +171,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         runtime = Runtime()
         with patch("backend.worker.SessionLocal", self.sessions):
             self.assertTrue(asyncio.run(__import__("backend.worker", fromlist=["process_one"]).process_one(runtime)))
-            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello"})
+            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello", "turn": None, "stopped": False})
             with self.sessions() as session:
                 task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("done", 1))
@@ -305,28 +306,122 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         stream = self.client.get(f"/worker-tasks/{first}/events")
         self.assertIn("event: task.cancelled", stream.text)
 
-    def test_cancelling_a_running_run_stops_it_at_its_next_step(self):
+    def test_stopping_a_running_run_interrupts_it_at_once_and_keeps_its_progress(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id, "long job")
         [task_id] = self.task_ids()
         client = self.client
+        tool_call = {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "sandbox_exec", "args": {"command": ["sleep", "60"]}}]}
+        tool_result = {"role": "user", "content": [{"type": "tool_result", "id": "c1", "result": "Tool execution cancelled by user.", "error": True}]}
 
-        class CancelledMidway:
-            async def stream(self, history):
-                yield "partial "
+        class LongTool:
+            def __init__(self):
+                self.interrupted = False
+
+            async def stream_events(self, history):
+                yield "Let me check. "
+                yield {"type": "tool.started", "tool": "sandbox_exec", "call_id": "c1", "index": 0, "args": {}}
                 response = await asyncio.to_thread(client.post, f"/worker-tasks/{task_id}/cancel")
-                assert response.status_code == 200, response.text
-                yield "never stored"
+                assert response.json()["status"] == "cancelling", response.text
+                try:
+                    await asyncio.sleep(60)  # A long tool call: the stop must not wait for it.
+                except asyncio.CancelledError:
+                    self.interrupted = True
+                    raise
+
+            def turn_messages(self):
+                return [tool_call, tool_result]
+
+        runtime = LongTool()
         from backend import worker
-        with patch.object(worker, "SessionLocal", self.sessions):
-            self.assertTrue(asyncio.run(worker.process_one(CancelledMidway())))
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "CANCEL_POLL_SECONDS", 0.05):
+            loop = asyncio.new_event_loop()
+            try:
+                begin = loop.time()
+                self.assertTrue(loop.run_until_complete(worker.process_one(runtime)))
+                elapsed = loop.time() - begin
+            finally:
+                loop.close()
+        self.assertTrue(runtime.interrupted)
+        self.assertLess(elapsed, 5)
         with self.sessions() as session:
             task = session.get(WorkerTask, task_id)
             self.assertEqual((task.status, task.claim_token), ("cancelled", None))
             types = [event.type for event in session.scalars(select(WorkerTaskEvent).where(
                 WorkerTaskEvent.worker_task_id == task_id).order_by(WorkerTaskEvent.sequence))]
-            self.assertEqual(types, ["attempt.started", "assistant.delta", "task.cancelled"])
-            self.assertIsNone(session.scalar(select(Message).where(Message.role == "assistant")))
+            self.assertEqual(types, ["attempt.started", "assistant.delta", "tool.started", "task.cancelled"])
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+            self.assertEqual((reply.content, reply.stopped), ("Let me check. ", True))
+            self.assertEqual(reply.turn, [tool_call, tool_result])
+        # The chat gets the stopped reply with its tool call, interrupted.
+        shown = self.client.get(f"/conversations/{conversation_id}/messages").json()[-1]
+        self.assertTrue(shown["stopped"])
+        self.assertEqual([part["tool"]["status"] for part in shown["parts"]], ["failed"])
+
+        # The next turn remembers the stopped one, tool call and all, and it is answered.
+        class Remembers:
+            async def stream(self, history):
+                self.history = history
+                yield "Resuming."
+        follow_up = Remembers()
+        self.post_message(conversation_id, "go on")
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(follow_up)))
+        stopped = follow_up.history[1]
+        self.assertEqual((stopped["role"], stopped["stopped"], stopped["turn"]), ("assistant", True, [tool_call, tool_result]))
+
+    def test_stopping_mid_sentence_keeps_the_streamed_text(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "write")
+        [task_id] = self.task_ids()
+        client = self.client
+
+        class Writes:
+            async def stream(self, history):
+                yield "Once upon "
+                await asyncio.to_thread(client.post, f"/worker-tasks/{task_id}/cancel")
+                yield "a time"  # Refused: the run is being stopped.
+
+            def turn_messages(self):
+                return []
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(Writes())))
+        with self.sessions() as session:
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+            self.assertEqual((reply.content, reply.stopped), ("Once upon ", True))
+            self.assertEqual(reply.turn, [{"role": "assistant", "content": "Once upon "}])
+
+    def test_stopping_a_run_whose_worker_is_gone_ends_it_with_its_recorded_text(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        [task_id] = self.task_ids()
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            claimed = worker._claim()
+            worker._delta(task_id, claimed[1], "Half an answer")
+        with self.sessions.begin() as session:
+            session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(lease_expires_at=func.now() - timedelta(seconds=1)))
+        self.assertEqual(self.client.post(f"/worker-tasks/{task_id}/cancel").json()["status"], "cancelled")
+        with self.sessions() as session:
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+            self.assertEqual((reply.content, reply.stopped, reply.turn), ("Half an answer", True, None))
+
+    def test_a_stop_abandoned_by_a_dead_worker_is_finished_by_the_next_claim(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        [task_id] = self.task_ids()
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            claimed = worker._claim()
+            worker._delta(task_id, claimed[1], "Started")
+            self.assertEqual(self.client.post(f"/worker-tasks/{task_id}/cancel").json()["status"], "cancelling")
+            with self.sessions.begin() as session:
+                session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(lease_expires_at=func.now() - timedelta(seconds=1)))
+            self.assertIsNone(worker._claim())
+        with self.sessions() as session:
+            self.assertEqual(session.get(WorkerTask, task_id).status, "cancelled")
+            self.assertEqual(session.scalar(select(Message.content).where(Message.role == "assistant")), "Started")
 
     def test_cancel_is_owner_scoped(self):
         conversation_id = self.create_conversation()

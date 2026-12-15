@@ -14,6 +14,7 @@ from backend.models.conversation import Conversation
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
+from backend.tasks.cancel import finish_cancelled, streamed_text
 from backend.worker_status import FINISHED
 
 router = APIRouter(tags=["task events"])
@@ -79,8 +80,12 @@ def task_events(task_id: int, last_event_id: str | None = Header(None, alias="La
 
 @router.post("/worker-tasks/{task_id}/cancel")
 def cancel_task(task_id: int, user: CurrentUser = Depends(current_user)):
-    """Cancel a queued or running execution. A running agent stops at its next step;
-    a tool call already in progress finishes first, but its result is discarded."""
+    """Stop a queued or running execution.
+
+    A queued run ends at once. A running one becomes "cancelling": its worker interrupts
+    the agent where it is, saves what it produced, and ends the run. If no worker holds
+    the run anymore, it ends here with the text its events recorded.
+    """
     with SessionLocal.begin() as session:
         # Locking the row serializes this with the worker, which locks it for every write.
         task = session.scalar(select(WorkerTask).join(Conversation).where(
@@ -89,13 +94,12 @@ def cancel_task(task_id: int, user: CurrentUser = Depends(current_user)):
             raise HTTPException(status_code=404, detail="Task not found")
         if task.status in FINISHED:
             raise HTTPException(status_code=409, detail="This run already finished")
-        was_running = task.status == "running"
-        task.status = "cancelled"
-        task.claim_token = None
-        task.lease_expires_at = None
-        task.retry_after = None
-        sequence = (session.scalar(select(func.coalesce(func.max(WorkerTaskEvent.sequence), 0)).where(
-            WorkerTaskEvent.worker_task_id == task_id)) or 0) + 1
-        session.add(WorkerTaskEvent(worker_task_id=task_id, sequence=sequence, attempt=task.attempts,
-                                    type="task.cancelled", data={"was_running": was_running}))
+        if task.status == "queued":
+            finish_cancelled(session, task, text="", turn=None, was_running=False)
+        elif task.status == "running":
+            abandoned = session.scalar(select(WorkerTask.lease_expires_at < func.now()).where(WorkerTask.id == task.id))
+            if abandoned:
+                finish_cancelled(session, task, text=streamed_text(session, task), turn=None, was_running=True)
+            else:
+                task.status = "cancelling"
         return {"id": task.id, "status": task.status}

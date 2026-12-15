@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend.worker_status import PENDING
 from backend.agents.service import find_agent_by_name, list_agents
 from backend.models.conversation import Conversation
 from backend.models.delegated_task import DelegatedTask
@@ -73,7 +74,7 @@ def _active_task_count(session, user_id: int) -> int:
     pending_ids = set(session.scalars(
         select(WorkerTask.conversation_id)
         .join(Conversation, WorkerTask.conversation_id == Conversation.id)
-        .where(Conversation.user_id == user_id, WorkerTask.status.in_(("queued", "running")))
+        .where(Conversation.user_id == user_id, WorkerTask.status.in_(PENDING))
         .distinct()
     ))
     tasks = session.scalars(select(DelegatedTask).where(DelegatedTask.user_id == user_id)).all()

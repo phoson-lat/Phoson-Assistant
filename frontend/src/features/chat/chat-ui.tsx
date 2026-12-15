@@ -187,6 +187,12 @@ export function Message({
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
+        {message.stopped && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--dashboard-border)] px-1.5 py-px text-[0.62rem] text-muted-foreground">
+            <Square className="size-2 fill-current" aria-hidden />
+            Stopped
+          </span>
+        )}
         <div className={ACTIONS_ROW}>
           <CopyAction text={message.text} label="Copy response" />
         </div>

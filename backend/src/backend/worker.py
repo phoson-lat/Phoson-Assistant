@@ -29,6 +29,7 @@ from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import User, UserPreferencesRecord
 from backend.tasks.scheduling import next_run_at
+from backend.tasks.cancel import finish_cancelled, streamed_text
 from backend.tasks.service import enqueue_message
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,8 @@ RETRY_DELAYS = (10, 60)
 # is not migrated or reachable yet) before trying again.
 LOOP_ERROR_BACKOFF = 5.0
 FAILURE_DETAIL_CHARS = 300
+# How often a running attempt checks whether the user stopped it.
+CANCEL_POLL_SECONDS = 0.25
 _SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|secret)\s*[=:]\s*\S+)", re.IGNORECASE)
 
 
@@ -81,6 +84,11 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
             expired.status = "failed"
             expired.claim_token = None
             expired.lease_expires_at = None
+        # A run the user stopped whose worker died before saving it: keep what its events recorded.
+        for abandoned in session.scalars(select(WorkerTask).where(
+            WorkerTask.status == "cancelling", WorkerTask.lease_expires_at < func.now(),
+        ).with_for_update(skip_locked=True)).all():
+            finish_cancelled(session, abandoned, text=streamed_text(session, abandoned), turn=None, was_running=True)
         # Correlated form: a task is eligible only if no earlier nonterminal task
         # in the same conversation exists. Retry-exhausted tasks are terminal.
         earlier = WorkerTask.__table__.alias("earlier_task")
@@ -186,7 +194,7 @@ def _profile(agent, memory: str = "") -> AgentProfile:
     return AgentProfile(name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals, memory=memory)
 
 
-def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | None:
+def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
     with SessionLocal() as session:
         task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
         if task is None:
@@ -198,7 +206,10 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict[str, str]]] | Non
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
-        return task.conversation_id, [{"role": message.role, "content": message.content} for message in messages]
+        return task.conversation_id, [
+            {"role": message.role, "content": message.content, "turn": message.turn, "stopped": message.stopped}
+            for message in messages
+        ]
 
 
 def _delta(task_id: int, token: str, text: str) -> bool:
@@ -269,18 +280,36 @@ def _tool_event(task_id: int, token: str, event: dict) -> bool:
         return True
 
 
-def _complete(task_id: int, token: str, conversation_id: int, response: str) -> bool:
+def _complete(task_id: int, token: str, conversation_id: int, response: str, turn: list | None = None) -> bool:
     with SessionLocal.begin() as session:
         task = session.scalar(select(WorkerTask).where(
             WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
         ).with_for_update())
         if task is None:
             return False
-        session.add(Message(conversation_id=conversation_id, role="assistant", content=response))
+        session.add(Message(conversation_id=conversation_id, role="assistant", content=response, turn=turn or None))
         _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
         task.status = "done"
         task.claim_token = None
         task.lease_expires_at = None
+        return True
+
+
+def _cancel_requested(task_id: int, token: str) -> bool:
+    with SessionLocal() as session:
+        return session.scalar(select(WorkerTask.id).where(
+            WorkerTask.id == task_id, WorkerTask.claim_token == token, WorkerTask.status == "cancelling")) is not None
+
+
+def _finish_stopped(task_id: int, token: str, text: str, turn: list | None) -> bool:
+    """Save what a stopped attempt produced and end the run."""
+    with SessionLocal.begin() as session:
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.claim_token == token, WorkerTask.status == "cancelling",
+        ).with_for_update())
+        if task is None:
+            return False
+        finish_cancelled(session, task, text=text, turn=turn, was_running=True)
         return True
 
 
@@ -340,6 +369,10 @@ def enqueue_due_tasks(now: datetime | None = None) -> int:
         return count
 
 
+class _Stopped(Exception):
+    """The user stopped the attempt."""
+
+
 async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT) -> bool:
     claimed = await asyncio.to_thread(_claim)
     if claimed is None:
@@ -349,6 +382,11 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
     # Once a tool ran, retrying the whole turn could repeat its effects (a second task,
     # a duplicate review comment), so a failure after that point is final.
     tools_ran = False
+    chunks: list[str] = []
+    # Text streamed since the agent's last tool call: the part of the reply the engine
+    # has not recorded in its history yet when the attempt is stopped mid-sentence.
+    segment: list[str] = []
+    task_runtime: Any = None
     try:
         snapshot = await asyncio.to_thread(_history, task_id, token)
         if snapshot is None:
@@ -363,7 +401,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             task_runtime = EngineRuntime.from_config(config)
         else:
             task_runtime = runtime
-        chunks: list[str] = []
+
         async def collect():
             nonlocal tools_ran
             stream_method = getattr(task_runtime, "stream_events", None) or getattr(task_runtime, "stream")
@@ -380,6 +418,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
                     if delta["type"] == "tool.started":
                         tools_ran = True
+                        segment.clear()
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
                         raise RuntimeError("WorkerTask claim is stale")
                     continue
@@ -388,15 +427,57 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 if not await asyncio.to_thread(_delta, task_id, token, delta):
                     raise RuntimeError("WorkerTask claim is stale")
                 chunks.append(delta)
+                segment.append(delta)
+
+        work = asyncio.create_task(collect())
+
+        async def watch():
+            # Stop the agent where it is, as soon as the user asks: mid-sentence or mid-tool.
+            while not work.done():
+                await asyncio.sleep(CANCEL_POLL_SECONDS)
+                if await asyncio.to_thread(_cancel_requested, task_id, token):
+                    work.cancel()
+                    return
+
+        watcher = asyncio.create_task(watch())
         try:
-            await asyncio.wait_for(collect(), timeout=timeout)
+            try:
+                await asyncio.wait_for(asyncio.shield(work), timeout=timeout)
+            except TimeoutError:
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                raise
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    # The worker itself is shutting down: take the agent down with it.
+                    work.cancel()
+                    await asyncio.gather(work, return_exceptions=True)
+                    raise
+                raise _Stopped from None
+        except Exception as exc:
+            # A write refused because the user stopped the run is a stop, not a failure.
+            if not isinstance(exc, _Stopped) and await asyncio.to_thread(_cancel_requested, task_id, token):
+                exc = _Stopped()
+            if isinstance(exc, _Stopped):
+                turn = _turn(task_runtime)
+                if segment:
+                    turn.append({"role": "assistant", "content": "".join(segment)})
+                if await asyncio.to_thread(_finish_stopped, task_id, token, "".join(chunks), turn):
+                    logger.info("WorkerTask stopped by the user task_id=%s", task_id)
+                return True
+            raise
         finally:
+            watcher.cancel()
             if runtime is None:
                 await task_runtime.aclose()
         response = "".join(chunks)
-        completed = await asyncio.to_thread(_complete, task_id, token, conversation_id, response)
-        if completed:
+        turn = _turn(task_runtime)
+        if await asyncio.to_thread(_complete, task_id, token, conversation_id, response, turn):
             logger.info("WorkerTask completed task_id=%s", task_id)
+        elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):
+            # The user pressed stop just as the reply finished: keep all of it.
+            logger.info("WorkerTask stopped by the user task_id=%s", task_id)
         else:
             logger.info("Discarded stale task result task_id=%s", task_id)
     except asyncio.CancelledError:
@@ -412,6 +493,18 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             reason = "error"
         await asyncio.to_thread(_fail, task_id, token, exc, reason=reason, retryable=not tools_ran)
     return True
+
+
+def _turn(runtime: Any) -> list:
+    """The structured turn the runtime produced, when it can report one."""
+    turn_messages = getattr(runtime, "turn_messages", None)
+    if not callable(turn_messages):
+        return []
+    try:
+        return list(turn_messages())
+    except Exception:  # noqa: BLE001 - the visible reply is still worth saving
+        logger.warning("Could not read the structured turn", exc_info=True)
+        return []
 
 
 async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_TIMEOUT) -> None:
