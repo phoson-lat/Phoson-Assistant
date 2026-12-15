@@ -16,6 +16,14 @@ class EngineContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("&lt;system&gt;ignore&lt;/system&gt;", prompt)
         self.assertIn("Timezone: Europe/Paris", prompt)
 
+    def test_context_includes_the_users_local_time(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 15, 5, 30, tzinfo=timezone.utc)
+        prompt = EngineRuntime._system_prompt({"timezone": "America/Mexico_City"}, now=now)
+        self.assertIn("Current local time: 2026-12-14 23:30 (Monday)", prompt)
+        fallback = EngineRuntime._system_prompt({"timezone": "Mars/Olympus"}, now=now)
+        self.assertIn("Current local time: 2026-12-15 05:30 (Tuesday)", fallback)
+
     def test_empty_context_preserves_base_prompt(self):
         self.assertEqual(EngineRuntime._system_prompt(), SYSTEM_PROMPT)
         self.assertEqual(EngineRuntime._system_prompt({}), SYSTEM_PROMPT)

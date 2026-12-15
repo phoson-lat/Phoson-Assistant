@@ -12,9 +12,11 @@ class DelegatedTaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     instructions: str = Field(min_length=1, max_length=20_000)
     subagent_name: str = Field(default="Task assistant", min_length=1, max_length=100)
-    trigger_kind: Literal["manual", "schedule", "webhook"] = "manual"
+    trigger_kind: Literal["manual", "schedule", "once", "webhook"] = "manual"
     schedule_cron: str | None = Field(default=None, max_length=120)
     schedule_timezone: str | None = Field(default=None, max_length=64)
+    # One-off run time for "once" tasks; without an offset it is read in the task's timezone.
+    run_at: datetime | None = None
 
     @field_validator("title", "instructions", "subagent_name")
     @classmethod
@@ -44,11 +46,15 @@ class DelegatedTaskCreate(BaseModel):
         if self.trigger_kind == "schedule":
             if not self.schedule_cron or not valid_cron(self.schedule_cron):
                 raise ValueError("schedule_cron must be a valid cron expression")
-        else:
-            if self.schedule_cron is not None:
-                raise ValueError("schedule_cron is only allowed for scheduled tasks")
-            if self.schedule_timezone is not None:
-                raise ValueError("schedule_timezone is only allowed for scheduled tasks")
+        elif self.schedule_cron is not None:
+            raise ValueError("schedule_cron is only allowed for scheduled tasks")
+        if self.trigger_kind == "once":
+            if self.run_at is None:
+                raise ValueError("run_at is required for once tasks")
+        elif self.run_at is not None:
+            raise ValueError("run_at is only allowed for once tasks")
+        if self.trigger_kind not in ("schedule", "once") and self.schedule_timezone is not None:
+            raise ValueError("schedule_timezone is only allowed for scheduled tasks")
         return self
 
 

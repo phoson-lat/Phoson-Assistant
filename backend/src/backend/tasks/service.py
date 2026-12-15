@@ -14,7 +14,7 @@ from backend.models.user import UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.delegated_task import DelegatedTaskCreate, DelegatedTaskCreateResult, DelegatedTaskDetailView, TaskExecutionView
-from backend.tasks.scheduling import next_run_at, normalize_timezone
+from backend.tasks.scheduling import next_run_at, normalize_timezone, resolve_run_at
 
 
 def token_digest(token: str) -> str:
@@ -52,6 +52,14 @@ def create_delegated_task(
             next_run = next_run_at(payload.schedule_cron or "", timezone_name, after=now)
         except ValueError as exc:
             raise ValueError("Invalid schedule or timezone") from exc
+    if payload.trigger_kind == "once":
+        timezone_name = timezone_name or user_timezone(session, user_id)
+        try:
+            next_run = resolve_run_at(payload.run_at, timezone_name)
+        except ValueError as exc:
+            raise ValueError("Invalid schedule or timezone") from exc
+        if next_run <= now:
+            raise ValueError("run_at must be in the future")
     if payload.trigger_kind == "webhook":
         webhook_token = secrets.token_urlsafe(32)
         webhook_path = f"/api/webhooks/tasks/{webhook_token}"
@@ -66,7 +74,7 @@ def create_delegated_task(
         subagent_name=payload.subagent_name,
         trigger_kind=payload.trigger_kind,
         schedule_cron=payload.schedule_cron if payload.trigger_kind == "schedule" else None,
-        schedule_timezone=timezone_name if payload.trigger_kind == "schedule" else None,
+        schedule_timezone=timezone_name if payload.trigger_kind in ("schedule", "once") else None,
         next_run_at=next_run,
         webhook_token_digest=token_digest(webhook_token) if webhook_token else None,
     )
@@ -118,6 +126,8 @@ def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
     if latest == "failed":
         return "failed"
     if task.trigger_kind == "schedule":
+        return "scheduled"
+    if task.trigger_kind == "once" and task.next_run_at is not None:
         return "scheduled"
     if task.trigger_kind == "webhook":
         return "listening"

@@ -251,11 +251,11 @@ SCHEDULER_BATCH = 20
 
 
 def enqueue_due_tasks(now: datetime | None = None) -> int:
-    """Create one queued run for each scheduled task whose next_run_at is due."""
+    """Create one queued run for each scheduled or one-time task whose next_run_at is due."""
     now = now or datetime.now(timezone.utc)
     with SessionLocal.begin() as session:
         due = session.scalars(select(DelegatedTask).where(
-            DelegatedTask.trigger_kind == "schedule",
+            DelegatedTask.trigger_kind.in_(("schedule", "once")),
             DelegatedTask.enabled.is_(True),
             DelegatedTask.next_run_at.is_not(None),
             DelegatedTask.next_run_at <= now,
@@ -263,12 +263,16 @@ def enqueue_due_tasks(now: datetime | None = None) -> int:
          .with_for_update(skip_locked=True).limit(SCHEDULER_BATCH)).all()
         count = 0
         for task in due:
-            try:
-                upcoming = next_run_at(task.schedule_cron or "", task.schedule_timezone or "UTC", after=now)
-            except Exception:
-                logger.warning("Scheduled task has an invalid cron expression task_id=%s", task.id)
-                continue
-            enqueue_message(session, task.conversation_id, task.instructions, {"trigger": "schedule"})
+            if task.trigger_kind == "once":
+                # Fires once, then has nothing left to schedule.
+                upcoming = None
+            else:
+                try:
+                    upcoming = next_run_at(task.schedule_cron or "", task.schedule_timezone or "UTC", after=now)
+                except Exception:
+                    logger.warning("Scheduled task has an invalid cron expression task_id=%s", task.id)
+                    continue
+            enqueue_message(session, task.conversation_id, task.instructions, {"trigger": task.trigger_kind})
             task.next_run_at = upcoming
             task.last_run_at = now
             count += 1

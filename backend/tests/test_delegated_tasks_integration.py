@@ -180,6 +180,68 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
         self.assertEqual(detail["status"], "queued")
         self.assertEqual(len(detail["executions"]), 1)
 
+    def test_once_task_runs_a_single_time_at_its_date(self):
+        run_at = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
+        response = self.create_task(trigger_kind="once", run_at=run_at.isoformat())
+        self.assertEqual(response.status_code, 201, response.text)
+        data = response.json()
+        self.assertEqual(data["trigger_kind"], "once")
+        self.assertEqual(data["status"], "scheduled")
+        self.assertEqual(datetime.fromisoformat(data["next_run_at"]), run_at)
+        self.assertIsNotNone(data["schedule_timezone"])
+        self.assertIsNone(data["last_run_at"])
+
+        # Not due yet.
+        self.assertEqual(self.worker.enqueue_due_tasks(now=datetime.now(timezone.utc)), 0)
+        later = run_at + timedelta(seconds=1)
+        self.assertEqual(self.worker.enqueue_due_tasks(now=later), 1)
+        self.assertEqual(self.worker.enqueue_due_tasks(now=later + timedelta(days=1)), 0)
+        with self.sessions.begin() as session:
+            task = session.get(DelegatedTask, data["id"])
+            self.assertIsNone(task.next_run_at)
+            self.assertEqual(task.last_run_at, later)
+            worker_tasks = list(session.scalars(select(WorkerTask).where(WorkerTask.conversation_id == task.conversation_id)))
+            self.assertEqual([item.payload for item in worker_tasks], [{"trigger": "once"}])
+            worker_tasks[0].status = "done"
+        self.assertEqual(self.client.get(f"/tasks/{data['id']}").json()["status"], "completed")
+        # Nothing left to pause once it ran.
+        self.assertEqual(self.client.patch(f"/tasks/{data['id']}", json={"enabled": False}).status_code, 409)
+
+    def test_once_task_rejects_past_times_and_reads_naive_times_in_its_timezone(self):
+        past = self.create_task(trigger_kind="once", run_at="2020-01-01T09:00")
+        self.assertEqual(past.status_code, 422)
+        self.assertEqual(past.json()["detail"], "run_at must be in the future")
+        self.assertEqual(self.create_task(trigger_kind="once").status_code, 422)
+
+        local = self.create_task(trigger_kind="once", run_at="2099-12-24T09:00", schedule_timezone="America/Mexico_City")
+        self.assertEqual(local.status_code, 201, local.text)
+        self.assertEqual(datetime.fromisoformat(local.json()["next_run_at"]),
+                         datetime(2099, 12, 24, 15, 0, tzinfo=timezone.utc))
+        self.assertEqual(local.json()["schedule_timezone"], "America/Mexico_City")
+
+    def test_pause_and_resume_once_task(self):
+        run_at = datetime.now(timezone.utc) + timedelta(hours=2)
+        data = self.create_task(trigger_kind="once", run_at=run_at.isoformat()).json()
+        task_id = data["id"]
+
+        paused = self.client.patch(f"/tasks/{task_id}", json={"enabled": False})
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()["status"], "paused")
+        # The run time is kept while paused, and a paused task never fires.
+        self.assertIsNotNone(paused.json()["next_run_at"])
+        self.assertEqual(self.worker.enqueue_due_tasks(now=run_at + timedelta(seconds=1)), 0)
+
+        resumed = self.client.patch(f"/tasks/{task_id}", json={"enabled": True})
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["status"], "scheduled")
+
+        self.client.patch(f"/tasks/{task_id}", json={"enabled": False})
+        with self.sessions.begin() as session:
+            session.get(DelegatedTask, task_id).next_run_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        late = self.client.patch(f"/tasks/{task_id}", json={"enabled": True})
+        self.assertEqual(late.status_code, 409)
+        self.assertIn("passed", late.json()["detail"])
+
     def test_webhook_is_hashed_and_triggers_runs(self):
         response = self.create_task(trigger_kind="webhook")
         self.assertEqual(response.status_code, 201, response.text)
@@ -414,6 +476,17 @@ class PostgreSQLTaskToolTests(unittest.TestCase):
             task = session.get(DelegatedTask, scheduled["id"])
             self.assertEqual(task.subagent_name, "Brief writer")
             self.assertEqual(task.next_run_at.isoformat(), scheduled["next_run_at"])
+
+    def test_tool_creates_a_one_time_task(self):
+        tool = self.tool(self.primary_conversation_id())
+        self.assertIn("once", tool.parameters["properties"]["trigger_kind"]["enum"])
+        once = tool.handler({"title": "Check the deploy", "instructions": "Check the deploy status.",
+                             "trigger_kind": "once", "run_at": "2099-01-02T09:00", "schedule_timezone": "UTC"})
+        self.assertEqual(once["trigger_kind"], "once")
+        self.assertEqual(once["status"], "scheduled")
+        self.assertEqual(once["next_run_at"], "2099-01-02T09:00:00+00:00")
+        with self.assertRaisesRegex(ValueError, "future"):
+            tool.handler({"title": "Too late", "instructions": "x", "trigger_kind": "once", "run_at": "2020-01-01T09:00"})
 
     def test_tool_rejects_webhooks_invalid_args_subagent_context_and_limit(self):
         conversation_id = self.primary_conversation_id()
