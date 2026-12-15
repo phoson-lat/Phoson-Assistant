@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
-import { followTask, type TaskEvent } from '@/lib/task-stream'
+import { describeFailure, followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
 
 /*
@@ -26,8 +26,6 @@ export type ReplyPhase =
 export type PendingReply = { phase: ReplyPhase; attempt: number; since: number; parts: ReplyPart[] }
 
 export type LoadState = 'loading' | 'ready' | 'not-found' | 'error'
-
-const MAX_ATTEMPTS = 3
 
 function applyEvent(current: PendingReply | null, event: TaskEvent): PendingReply | null {
   const base: PendingReply = current ?? { phase: 'waiting', attempt: 0, since: Date.now(), parts: [] }
@@ -58,10 +56,6 @@ function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
   return [...parts.filter(part => part.kind === 'tool'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
 }
 
-function failureMessage(reason?: string) {
-  if (reason === 'lease_expired') return 'The agent stopped responding before finishing. Send your message again to retry.'
-  return `The agent could not answer after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
-}
 
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
@@ -104,7 +98,7 @@ export function useLiveConversation(conversationId: number) {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
         if (outcome.status === 'failed') {
           setReply(null)
-          setFailure(failureMessage(outcome.reason))
+          setFailure(describeFailure(outcome.reason, outcome.detail))
           return
         }
         // Keep the tool activity with the finished reply, in order.
@@ -144,7 +138,7 @@ export function useLiveConversation(conversationId: number) {
         const last = history.at(-1)
         if (last?.role !== 'user') return
         const task = await getMessageTask(conversationId, last.id, abort.signal)
-        if (task.status === 'failed') setFailure(failureMessage())
+        if (task.status === 'failed') setFailure(describeFailure())
         else if (task.status === 'done') setMessages(await listMessages(conversationId, abort.signal))
         else await follow(task.id, last.id, abort.signal)
       } catch (error) {

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import inspect
 import json
+import re
 import signal
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -31,6 +32,19 @@ logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 300
 DEFAULT_RUN_TIMEOUT = 240
+# Seconds to wait before the second and third attempts; later attempts reuse the last delay.
+RETRY_DELAYS = (10, 60)
+# How long the worker loop waits after an unexpected error (for example, the database
+# is not migrated or reachable yet) before trying again.
+LOOP_ERROR_BACKOFF = 5.0
+FAILURE_DETAIL_CHARS = 300
+_SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|secret)\s*[=:]\s*\S+)", re.IGNORECASE)
+
+
+def _failure_detail(error: BaseException) -> str:
+    """A short, secret-redacted description of a failure for logs and the owner's event log."""
+    text = " ".join(str(error).split()) or type(error).__name__
+    return _SECRET_RE.sub("[redacted]", text)[:FAILURE_DETAIL_CHARS]
 
 
 def _next_sequence(session: Any, task_id: int) -> int:
@@ -46,13 +60,21 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
     """Atomically claim the oldest eligible task, preserving conversation order."""
     token = uuid.uuid4().hex
     with SessionLocal.begin() as session:
-        # A crash during the final attempt must not leave a task running forever.
+        # A crash during the final attempt must not leave a task running forever, and an
+        # attempt that already ran tools must not be repeated: their effects are unknown.
+        ran_tools = exists(select(WorkerTaskEvent.id).where(
+            WorkerTaskEvent.worker_task_id == WorkerTask.id,
+            WorkerTaskEvent.attempt == WorkerTask.attempts,
+            WorkerTaskEvent.type == "tool.started",
+        ))
         expired_final = session.scalars(select(WorkerTask).where(
             WorkerTask.status == "running", WorkerTask.lease_expires_at < func.now(),
-            WorkerTask.attempts >= MAX_ATTEMPTS,
+            (WorkerTask.attempts >= MAX_ATTEMPTS) | ran_tools,
         ).with_for_update(skip_locked=True)).all()
         for expired in expired_final:
-            _event(session, expired.id, expired.attempts, "task.failed", {"reason": "lease_expired"})
+            reason = "lease_expired" if expired.attempts >= MAX_ATTEMPTS else "interrupted_after_tools"
+            _event(session, expired.id, expired.attempts, "task.failed", {"reason": reason})
+            logger.warning("WorkerTask lease expired task_id=%s attempt=%s reason=%s", expired.id, expired.attempts, reason)
             expired.status = "failed"
             expired.claim_token = None
             expired.lease_expires_at = None
@@ -62,11 +84,12 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
         earlier_pending = exists(select(earlier.c.id).where(
             earlier.c.conversation_id == WorkerTask.conversation_id,
             earlier.c.message_id < WorkerTask.message_id,
-            earlier.c.status != "done",
+            earlier.c.status.notin_(("done", "failed")),
             earlier.c.attempts < MAX_ATTEMPTS,
         ))
         candidate = select(WorkerTask.id).where(
-            ((WorkerTask.status == "queued") | ((WorkerTask.status == "running") & (WorkerTask.lease_expires_at < func.now()))),
+            (((WorkerTask.status == "queued") & (WorkerTask.retry_after.is_(None) | (WorkerTask.retry_after <= func.now())))
+             | ((WorkerTask.status == "running") & (WorkerTask.lease_expires_at < func.now()))),
             WorkerTask.attempts < MAX_ATTEMPTS,
             ~earlier_pending,
         ).order_by(WorkerTask.created_at, WorkerTask.id).with_for_update(skip_locked=True).limit(1)
@@ -75,7 +98,7 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
             return None
         result = session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(
             status="running", attempts=WorkerTask.attempts + 1, claim_token=token,
-            lease_expires_at=func.now() + timedelta(seconds=lease_seconds),
+            lease_expires_at=func.now() + timedelta(seconds=lease_seconds), retry_after=None,
         ))
         if result.rowcount != 1:
             return None
@@ -232,7 +255,8 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str) -> 
         return True
 
 
-def _fail(task_id: int, token: str, error: BaseException) -> None:
+def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "error", retryable: bool = True) -> None:
+    """Record a failed attempt; retry later unless retries are exhausted or the attempt must not repeat."""
     with SessionLocal.begin() as session:
         task = session.scalar(select(WorkerTask).where(
             WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
@@ -240,11 +264,19 @@ def _fail(task_id: int, token: str, error: BaseException) -> None:
         if task is None:
             logger.info("WorkerTask claim is stale; ignoring failure task_id=%s", task_id)
             return
-        task.status = "failed" if task.attempts >= MAX_ATTEMPTS else "queued"
-        _event(session, task_id, task.attempts, "task.failed" if task.status == "failed" else "attempt.failed", {})
+        final = not retryable or task.attempts >= MAX_ATTEMPTS
+        detail = _failure_detail(error)
+        task.status = "failed" if final else "queued"
+        if final:
+            task.retry_after = None
+        else:
+            delay = RETRY_DELAYS[min(task.attempts, len(RETRY_DELAYS)) - 1] if RETRY_DELAYS else 0
+            task.retry_after = func.now() + timedelta(seconds=delay)
+        _event(session, task_id, task.attempts, "task.failed" if final else "attempt.failed", {"reason": reason, "detail": detail})
         task.claim_token = None
         task.lease_expires_at = None
-        logger.warning("WorkerTask execution failed task_id=%s attempt=%s error_type=%s", task_id, task.attempts, type(error).__name__)
+        logger.warning("WorkerTask execution failed task_id=%s attempt=%s final=%s reason=%s error_type=%s detail=%s",
+                       task_id, task.attempts, final, reason, type(error).__name__, detail)
 
 
 SCHEDULER_BATCH = 20
@@ -285,6 +317,9 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
         return False
     task_id, token = claimed
     logger.info("WorkerTask claimed task_id=%s", task_id)
+    # Once a tool ran, retrying the whole turn could repeat its effects (a second task,
+    # a duplicate review comment), so a failure after that point is final.
+    tools_ran = False
     try:
         snapshot = await asyncio.to_thread(_history, task_id, token)
         if snapshot is None:
@@ -301,6 +336,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             task_runtime = runtime
         chunks: list[str] = []
         async def collect():
+            nonlocal tools_ran
             stream_method = getattr(task_runtime, "stream_events", None) or getattr(task_runtime, "stream")
             parameters = inspect.signature(stream_method).parameters
             accepts_context = "context" in parameters or any(
@@ -313,6 +349,8 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 stream = stream_method(history)
             async for delta in stream:
                 if isinstance(delta, dict) and delta.get("type") in TOOL_EVENTS:
+                    if delta["type"] == "tool.started":
+                        tools_ran = True
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
                         raise RuntimeError("WorkerTask claim is stale")
                     continue
@@ -333,10 +371,17 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
         else:
             logger.info("Discarded stale task result task_id=%s", task_id)
     except asyncio.CancelledError:
-        await asyncio.to_thread(_fail, task_id, token, RuntimeError("worker shutting down"))
+        await asyncio.to_thread(_fail, task_id, token, RuntimeError("worker shutting down"),
+                                reason="stopped_after_tools" if tools_ran else "worker_shutdown", retryable=not tools_ran)
         raise
     except Exception as exc:
-        await asyncio.to_thread(_fail, task_id, token, exc)
+        if tools_ran:
+            reason = "stopped_after_tools"
+        elif isinstance(exc, TimeoutError):
+            reason = "timeout"
+        else:
+            reason = "error"
+        await asyncio.to_thread(_fail, task_id, token, exc, reason=reason, retryable=not tools_ran)
     return True
 
 
@@ -356,9 +401,17 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 logger.info("Enqueued scheduled task runs count=%s", scheduled)
         except Exception:
             logger.exception("Scheduler tick failed")
-        if not await process_one(timeout=timeout):
+        try:
+            worked = await process_one(timeout=timeout)
+            wait = poll_interval
+        except Exception:
+            # Claiming can fail before any task is held, for example while the database is
+            # not migrated or reachable yet; keep the worker alive and try again later.
+            logger.exception("Worker loop failed; retrying in %ss", LOOP_ERROR_BACKOFF)
+            worked, wait = False, LOOP_ERROR_BACKOFF
+        if not worked:
             try:
-                await asyncio.wait_for(stopping.wait(), timeout=poll_interval)
+                await asyncio.wait_for(stopping.wait(), timeout=wait)
             except TimeoutError:
                 pass
 

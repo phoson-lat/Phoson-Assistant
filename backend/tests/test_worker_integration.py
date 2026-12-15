@@ -213,12 +213,84 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 raise RuntimeError("transient")
                 yield ""
         from backend import worker
-        with patch.object(worker, "SessionLocal", self.sessions):
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "RETRY_DELAYS", (0,)):
             for attempt in range(worker.MAX_ATTEMPTS):
                 self.assertTrue(asyncio.run(worker.process_one(BrokenRuntime())))
             with self.sessions() as session:
                 task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("failed", worker.MAX_ATTEMPTS))
+                final = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.failed")).one()
+                self.assertEqual(final.data, {"reason": "error", "detail": "transient"})
+
+    def test_failed_attempt_waits_before_retry_and_records_a_redacted_reason(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        class RateLimited:
+            async def stream(self, history):
+                raise RuntimeError("429 rate limited for key sk-abcdef1234567890")
+                yield ""
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(RateLimited())))
+            # The retry is not claimable until its backoff has passed.
+            self.assertIsNone(worker._claim())
+            with self.sessions.begin() as session:
+                task = session.scalar(select(WorkerTask))
+                self.assertEqual((task.status, task.attempts), ("queued", 1))
+                self.assertIsNotNone(task.retry_after)
+                event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "attempt.failed")).one()
+                self.assertEqual(event.data["reason"], "error")
+                self.assertIn("429 rate limited", event.data["detail"])
+                self.assertNotIn("sk-abcdef", event.data["detail"])
+                task.retry_after = func.now() - timedelta(seconds=1)
+            claimed = worker._claim()
+            self.assertIsNotNone(claimed)
+            with self.sessions() as session:
+                self.assertIsNone(session.get(WorkerTask, claimed[0]).retry_after)
+
+    def test_failure_after_a_tool_ran_is_final_and_does_not_block_the_conversation(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "create the task")
+        class FailsAfterTool:
+            async def stream_events(self, history):
+                yield {"type": "tool.started", "tool": "create_task", "call_id": "call-1", "index": 0, "args": {}}
+                yield {"type": "tool.completed", "tool": "create_task", "call_id": "call-1", "index": 0,
+                       "success": True, "result": "{}"}
+                raise RuntimeError("upstream error")
+        class Answers:
+            async def stream(self, history):
+                yield "ok"
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(FailsAfterTool())))
+            with self.sessions() as session:
+                task = session.scalar(select(WorkerTask))
+                self.assertEqual((task.status, task.attempts), ("failed", 1))
+                event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.failed")).one()
+                self.assertEqual(event.data, {"reason": "stopped_after_tools", "detail": "upstream error"})
+            # A later message in the same conversation is still answered.
+            self.post_message(conversation_id, "are you there?")
+            self.assertTrue(asyncio.run(worker.process_one(Answers())))
+            with self.sessions() as session:
+                self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "ok")
+
+    def test_expired_attempt_that_ran_tools_is_not_reclaimed(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            task_id, token = worker._claim()
+            self.assertTrue(worker._tool_event(task_id, token, {"type": "tool.started", "tool": "sandbox_exec",
+                                                                 "call_id": "call-1", "index": 0, "args": {}}))
+            with self.sessions.begin() as session:
+                session.execute(update(WorkerTask).where(WorkerTask.id == task_id)
+                                .values(lease_expires_at=func.now() - timedelta(seconds=1)))
+            self.assertIsNone(worker._claim())
+            with self.sessions() as session:
+                task = session.get(WorkerTask, task_id)
+                self.assertEqual((task.status, task.attempts), ("failed", 1))
+                event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.failed")).one()
+                self.assertEqual(event.data, {"reason": "interrupted_after_tools"})
 
     def test_expired_claim_is_reclaimed_and_stale_token_is_fenced(self):
         conversation_id = self.create_conversation()

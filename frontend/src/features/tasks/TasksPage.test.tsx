@@ -174,6 +174,23 @@ describe('TasksPage', () => {
     expect(screen.queryByLabelText('Agent activity')).not.toBeInTheDocument()
   })
 
+  it('shows why a finished run failed', async () => {
+    const failedDetail = { ...detail, status: 'failed', executions: [{ ...detail.executions[0], status: 'failed' }] }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/tasks') return Response.json([failedTask])
+      if (url === '/api/tasks/3') return Response.json({ ...failedDetail, id: 3 })
+      if (url === '/api/worker-tasks/41/events') {
+        return sseResponse(sse(1, 'attempt.started', { attempt: 1 }), sse(2, 'task.failed', { attempt: 1, reason: 'error', detail: '429 rate limited' }))
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Weekly metrics report/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show trace' }))
+    await waitFor(() => expect(within(screen.getByLabelText('Agent activity')).getByRole('alert')).toHaveTextContent('Last error: 429 rate limited'))
+  })
+
   it('says how many agents are queued when none is running', async () => {
     mockServer({ 'GET /api/tasks': { status: 200, body: [{ ...baseTask, status: 'queued' }] } })
     renderAt('/tasks', '/tasks', <TasksPage />)

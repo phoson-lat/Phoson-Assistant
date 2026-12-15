@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { DelegatedTaskStatus, TaskExecution } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
-import { followTask } from '@/lib/task-stream'
+import { describeFailure, followTask } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
 import { applyPartEvent, type ReplyPart } from '@/features/chat/reply-parts'
 import { formatDurationMs } from '@/features/chat/tool-labels'
@@ -93,11 +93,14 @@ function runDuration(execution: TaskExecution) {
  * replays every event from the start and holds the stream open until the run ends, so the
  * same view follows a queued or running run live and replays a finished one.
  */
+/** What a run left behind: the agent's activity and, if it failed, why. */
+type Trace = { parts: ReplyPart[]; failure?: string }
+
 function RunTrace({ executionId, live, waiting, onSettled }: {
   executionId: number
   live: boolean
   waiting?: boolean
-  onSettled: (parts: ReplyPart[]) => void
+  onSettled: (trace: Trace) => void
 }) {
   const [parts, setParts] = useState<ReplyPart[]>([])
   const [error, setError] = useState('')
@@ -121,7 +124,12 @@ function RunTrace({ executionId, live, waiting, onSettled }: {
       },
       abort.signal,
     )
-      .then(() => settled.current(latest.current))
+      .then(outcome => {
+        settled.current({
+          parts: latest.current,
+          failure: outcome.status === 'failed' ? describeFailure(outcome.reason, outcome.detail) : undefined,
+        })
+      })
       .catch(failure => {
         if (abort.signal.aborted) return
         setError(failure instanceof Error ? failure.message : 'Could not load the activity of this run.')
@@ -136,6 +144,16 @@ function RunTrace({ executionId, live, waiting, onSettled }: {
         : <p className="text-xs text-muted-foreground">Loading activity…</p>)}
       {parts.length > 0 && <ReplyParts parts={parts} streaming={live} />}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </TracePanel>
+  )
+}
+
+function TraceView({ trace }: { trace: Trace }) {
+  return (
+    <TracePanel label="Agent activity">
+      {trace.parts.length > 0 && <ReplyParts parts={trace.parts} />}
+      {trace.failure && <p role="alert" className={cn('text-xs text-danger', trace.parts.length > 0 && 'mt-2')}>{trace.failure}</p>}
+      {trace.parts.length === 0 && !trace.failure && <p className="text-xs text-muted-foreground">No recorded activity.</p>}
     </TracePanel>
   )
 }
@@ -159,11 +177,11 @@ function TracePanel({ label, live, children }: { label: string; live?: boolean; 
  * a finished run shows its trace on demand, and one watched to its end keeps it in view.
  */
 export function RunTimeline({ executions, onRunSettled }: { executions: TaskExecution[]; onRunSettled: () => void }) {
-  const [traces, setTraces] = useState<Record<number, ReplyPart[]>>({})
+  const [traces, setTraces] = useState<Record<number, Trace>>({})
   const [shown, setShown] = useState<Set<number>>(() => new Set())
   const total = executions.length
 
-  const keep = (id: number, parts: ReplyPart[]) => setTraces(current => ({ ...current, [id]: parts }))
+  const keep = (id: number, trace: Trace) => setTraces(current => ({ ...current, [id]: trace }))
   const toggle = (id: number) =>
     setShown(current => {
       const next = new Set(current)
@@ -216,20 +234,16 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
                   executionId={execution.id}
                   live
                   waiting={execution.status === 'queued'}
-                  onSettled={parts => {
-                    keep(execution.id, parts)
+                  onSettled={settledTrace => {
+                    keep(execution.id, settledTrace)
                     setShown(current => new Set(current).add(execution.id))
                     onRunSettled()
                   }}
                 />
               )}
               {!active && shown.has(execution.id) && (trace
-                ? (
-                  <TracePanel label="Agent activity">
-                    {trace.length > 0 ? <ReplyParts parts={trace} /> : <p className="text-xs text-muted-foreground">No recorded activity.</p>}
-                  </TracePanel>
-                )
-                : <RunTrace executionId={execution.id} live={false} onSettled={parts => keep(execution.id, parts)} />)}
+                ? <TraceView trace={trace} />
+                : <RunTrace executionId={execution.id} live={false} onSettled={settledTrace => keep(execution.id, settledTrace)} />)}
             </div>
           </li>
         )

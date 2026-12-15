@@ -12,7 +12,8 @@ export type TaskEvent =
   | { type: 'assistant.delta'; attempt: number; content: string }
   | { type: 'assistant.completed'; attempt: number; content: string }
   | { type: 'attempt.failed'; attempt: number }
-  | { type: 'task.failed'; attempt: number; reason?: string }
+  /** `reason` is a code from the worker; `detail` is a short, redacted error message. */
+  | { type: 'task.failed'; attempt: number; reason?: string; detail?: string }
   /** The model is still generating a tool call; `index` identifies it within the model turn. */
   | { type: 'tool.composing'; attempt: number; tool: string; index: number }
   | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean }
@@ -30,7 +31,21 @@ export type TaskEvent =
       error?: string
     }
 
-export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string }
+export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string; detail?: string }
+
+const MAX_ATTEMPTS = 3
+
+/** What a failed run means for the user, from the worker's failure reason code and error detail. */
+export function describeFailure(reason?: string, detail?: string) {
+  const notRepeated = 'It was not retried so its actions are not repeated. Check what it did, then send your message again if needed.'
+  const message =
+    reason === 'lease_expired' ? 'The agent stopped responding before finishing. Send your message again to retry.'
+    : reason === 'stopped_after_tools' ? `The agent failed after using tools. ${notRepeated}`
+    : reason === 'interrupted_after_tools' ? `The agent was interrupted after using tools. ${notRepeated}`
+    : reason === 'timeout' ? `The agent timed out after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
+    : `The agent could not answer after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
+  return detail ? `${message} Last error: ${detail}` : message
+}
 
 const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'tool.composing', 'tool.started', 'tool.completed'])
 
@@ -62,8 +77,9 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     const attempt = typeof payload.attempt === 'number' ? payload.attempt : 0
     const content = typeof payload.content === 'string' ? payload.content : ''
     const reason = typeof payload.reason === 'string' ? payload.reason : undefined
+    const detail = typeof payload.detail === 'string' && payload.detail ? payload.detail : undefined
     if (type === 'assistant.delta' || type === 'assistant.completed') return { type, attempt, content }
-    if (type === 'task.failed') return { type, attempt, reason }
+    if (type === 'task.failed') return { type, attempt, reason, detail }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null
       return { type, attempt, tool: payload.tool, index: payload.index }
@@ -120,7 +136,7 @@ export async function followTask(taskId: number, onEvent: (event: TaskEvent) => 
         failures = 0
         onEvent(event)
         if (event.type === 'assistant.completed') outcome = { status: 'completed', content: event.content }
-        if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason }
+        if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason, detail: event.detail }
       })
       for (;;) {
         const { value, done } = await reader.read()
