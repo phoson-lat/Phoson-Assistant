@@ -32,7 +32,7 @@ docker compose -f docker-compose.dev.yml exec server alembic upgrade head
 docker compose -f docker-compose.dev.yml --profile agent up -d --build worker
 ```
 
-Authenticated clients can create a conversation with `POST /api/conversations`, send a message using `POST /api/conversations/{id}/messages`, and poll `GET /api/conversations/{id}/messages` for the response. A message and its task are committed together. Use `GET /api/conversations/{id}/messages/{message_id}/task` to inspect task status. Only one response can be pending per conversation; failures are retried up to three times. Processing is at-least-once: retries may incur duplicate model calls. The worker runs without agent tools, and its container is not a security sandbox. The in-memory EventManager is not involved in this persistent path.
+Authenticated clients can create a conversation with `POST /api/conversations`, send a message using `POST /api/conversations/{id}/messages`, and poll `GET /api/conversations/{id}/messages` for the response. A message and its task are committed together. Use `GET /api/conversations/{id}/messages/{message_id}/task` to inspect task status. Only one response can be pending per conversation; failures are retried up to three times. Processing is at-least-once: retries may incur duplicate model calls. The worker has no agent tools unless the sandbox is enabled; the development Compose stack starts the sandbox by default and enables `sandbox_exec` for the worker. The worker container itself is not a security sandbox. The in-memory EventManager is not involved in this persistent path.
 
 ## Provider connections
 

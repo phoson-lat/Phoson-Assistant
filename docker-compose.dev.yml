@@ -17,7 +17,8 @@ services:
       dockerfile: Dockerfile.dev
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
-      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      # Development-only key; set PHOSON_CREDENTIAL_KEY in .env to override it.
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs=}
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
@@ -36,13 +37,15 @@ services:
     command: ["python", "-m", "backend.worker"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
-      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      # Development-only key; set PHOSON_CREDENTIAL_KEY in .env to override it.
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs=}
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
-      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-false}
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
-      SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
+      # Development-only secret shared with the sandbox service.
+      SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
     volumes:
       - ./backend/src:/app/src
     networks:
@@ -50,6 +53,8 @@ services:
       - sandbox_internal
     depends_on:
       db:
+        condition: service_healthy
+      sandbox:
         condition: service_healthy
 
   web:
@@ -61,10 +66,10 @@ services:
       - /app/node_modules
 
   sandbox:
-    profiles: ["sandbox-experimental"]
     build: ./sandbox
     environment:
-      SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-}
+      # Development-only secret shared with the worker; override via .env.
+      SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
     expose:
       - "8765"
     volumes:
@@ -81,6 +86,11 @@ services:
     cpus: 1.0
     networks:
       - sandbox_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 1).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   db:
