@@ -23,6 +23,7 @@ const stateMeta: Record<DelegatedTaskStatus, { label: string; tone: Tone }> = {
   running: { label: 'Running', tone: 'violet' },
   completed: { label: 'Completed', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Stopped', tone: 'muted' },
   scheduled: { label: 'Scheduled', tone: 'muted' },
   listening: { label: 'Listening', tone: 'muted' },
   paused: { label: 'Paused', tone: 'muted' },
@@ -80,7 +81,7 @@ const filterMatch: Record<Filter, (task: DelegatedTask) => boolean> = {
   all: () => true,
   active: task => task.status === 'queued' || task.status === 'running',
   scheduled: task => task.status === 'scheduled' || task.status === 'listening' || task.status === 'paused',
-  done: task => task.status === 'completed' || task.status === 'failed',
+  done: task => task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled',
 }
 
 function TaskRow({

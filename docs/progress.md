@@ -43,6 +43,12 @@
 - Agent memory: one Markdown document per agent (`agent_memories`, at most 12,000 characters) shown in every conversation the agent runs, delimited as untrusted data. The `update_memory` tool appends a note, replaces an exact passage, or rewrites the document; writes lock the row so concurrent runs do not lose edits. `GET/PUT /api/agents/{id}/memory` lets the user read and edit it; saves carry the version they started from and return 409 if the agent changed it meanwhile. Disable with `AGENT_MEMORY_ENABLED=false`. Tool calls appear in chat as "updating memory".
 - Frontend Agents page: team cards with live working state, model and a memory editor, the primary agent highlighted, task counts linking to `/tasks?agent=ID`, and create/edit/delete with a provider and a searchable model field.
 
+### Stopping runs
+
+- `POST /api/worker-tasks/{id}/cancel` stops a queued or running execution of the user's (404 for others, 409 once finished). It sets the terminal `cancelled` status and records a `task.cancelled` event, locking the row like every worker write.
+- A queued run is never claimed; a running one fails its next fenced write (text, tool event, or completion), so the worker stops at the next step and stores no reply. Later messages in the conversation are not blocked by a cancelled run.
+- The chat composer shows **Stop** instead of Send while the agent answers; the Tasks run timeline has **Stop run** for queued and running runs and shows stopped runs as "Stopped".
+
 ### Delegated Tasks
 
 - `DelegatedTask` model (`delegated_tasks`) with a one-to-one linked conversation, title, instructions, owning agent (`agent_id`), trigger kind, cron schedule/timezone, next/last run timestamps, enabled flag, and hashed webhook capability token.
@@ -52,7 +58,7 @@
   - `GET/POST /api/tasks/{id}/messages` (follow-ups queue after the current turn)
   - `GET /api/tasks/{id}` includes execution history derived from worker jobs
   - `POST /api/webhooks/tasks/{token}` capability URL, bounded JSON payload marked as untrusted
-- Derived task statuses: `queued`, `running`, `completed`, `failed`, `paused`, `scheduled`, `listening`.
+- Derived task statuses: `queued`, `running`, `completed`, `failed`, `cancelled` (a manual task whose last run was stopped), `paused`, `scheduled`, `listening`.
 - Worker loop also acts as the scheduler: cron tasks use `croniter` and the user's profile timezone; one-time (`once`) tasks run a single time at their `run_at` and then clear `next_run_at`. Paused tasks are ignored.
 - One-time tasks reject past run times, keep their run time while paused, cannot be resumed after it passed, and cannot be paused after they ran.
 - Pausing blocks scheduled runs, webhook triggers (410), and new task-conversation messages (409). Resuming a schedule recomputes `next_run_at` from now.
@@ -82,14 +88,15 @@
 
 ## Verification
 
-- Backend tests with PostgreSQL: **131 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **134 passed, 32 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **163 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **166 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
 
-- No actions for cancelling an in-flight execution, approvals, or editing task instructions/schedule after creation.
+- No approvals yet, and no editing of task instructions or schedule after creation.
+- Stopping a run takes effect at the agent's next step: a tool call already in progress (for example a sandbox command) finishes first, and its result is discarded.
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.

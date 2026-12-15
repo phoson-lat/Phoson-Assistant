@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, cancelWorkerTask, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
 import { describeFailure, followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
@@ -57,6 +57,8 @@ function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
 }
 
 
+const STOPPED = 'You stopped this reply. Send a message to continue.'
+
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
 export function useLiveConversation(conversationId: number) {
@@ -82,6 +84,9 @@ export function useLiveConversation(conversationId: number) {
   const replyRef = useRef<PendingReply | null>(null)
   // Mirrors `pending` for event handlers that must not wait for a re-render.
   const busy = useRef(false)
+  /** The worker task being followed, so the reply can be stopped. */
+  const followed = useRef<number | null>(null)
+  const [stopping, setStopping] = useState(false)
 
   const setReply = useCallback((next: PendingReply | null | ((current: PendingReply | null) => PendingReply | null)) => {
     const value = typeof next === 'function' ? next(replyRef.current) : next
@@ -94,8 +99,14 @@ export function useLiveConversation(conversationId: number) {
   const follow = useCallback(
     async (taskId: number, userMessageId: number, signal: AbortSignal) => {
       setReply(current => ({ phase: 'waiting', attempt: 0, since: current?.since ?? Date.now(), parts: [] }))
+      followed.current = taskId
       try {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
+        if (outcome.status === 'cancelled') {
+          setReply(null)
+          setNotice(STOPPED)
+          return
+        }
         if (outcome.status === 'failed') {
           setReply(null)
           setFailure(describeFailure(outcome.reason, outcome.detail))
@@ -115,6 +126,9 @@ export function useLiveConversation(conversationId: number) {
         if (signal.aborted || isAbort(error)) return
         setReply(null)
         setFailure(error instanceof Error ? error.message : 'Lost track of the reply. Reload to check for it.')
+      } finally {
+        if (followed.current === taskId) followed.current = null
+        setStopping(false)
       }
     },
     [conversationId, setReply, touch],
@@ -139,6 +153,7 @@ export function useLiveConversation(conversationId: number) {
         if (last?.role !== 'user') return
         const task = await getMessageTask(conversationId, last.id, abort.signal)
         if (task.status === 'failed') setFailure(describeFailure())
+        else if (task.status === 'cancelled') setNotice(STOPPED)
         else if (task.status === 'done') setMessages(await listMessages(conversationId, abort.signal))
         else await follow(task.id, last.id, abort.signal)
       } catch (error) {
@@ -199,5 +214,22 @@ export function useLiveConversation(conversationId: number) {
     [conversationId, follow, setReply, touch],
   )
 
-  return { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, reload: () => setReloadKey(key => key + 1) }
+  /** Stops the reply being generated; the stream then ends with the cancellation. */
+  const stop = useCallback(async () => {
+    const taskId = followed.current
+    if (taskId === null) return
+    setStopping(true)
+    try {
+      await cancelWorkerTask(taskId)
+    } catch (error) {
+      setStopping(false)
+      // 409: it finished on its own meanwhile, and the stream shows the result.
+      if (!(error instanceof ApiError && error.status === 409)) setNotice(error instanceof Error ? error.message : 'Could not stop the reply.')
+    }
+  }, [])
+
+  return {
+    messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send,
+    reload: () => setReloadKey(key => key + 1), stop, stopping,
+  }
 }

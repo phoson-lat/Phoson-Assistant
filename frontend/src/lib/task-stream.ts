@@ -14,6 +14,8 @@ export type TaskEvent =
   | { type: 'attempt.failed'; attempt: number }
   /** `reason` is a code from the worker; `detail` is a short, redacted error message. */
   | { type: 'task.failed'; attempt: number; reason?: string; detail?: string }
+  /** The user stopped the run. */
+  | { type: 'task.cancelled'; attempt: number }
   /** The model is still generating a tool call; `index` identifies it within the model turn. */
   | { type: 'tool.composing'; attempt: number; tool: string; index: number }
   | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean }
@@ -31,7 +33,7 @@ export type TaskEvent =
       error?: string
     }
 
-export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string; detail?: string }
+export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string; detail?: string } | { status: 'cancelled' }
 
 const MAX_ATTEMPTS = 3
 
@@ -47,7 +49,7 @@ export function describeFailure(reason?: string, detail?: string) {
   return detail ? `${message} Last error: ${detail}` : message
 }
 
-const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'tool.composing', 'tool.started', 'tool.completed'])
+const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'task.cancelled', 'tool.composing', 'tool.started', 'tool.completed'])
 
 /** Waits before reconnecting; consecutive failures without new events back off up to the last delay. */
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000]
@@ -80,6 +82,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     const detail = typeof payload.detail === 'string' && payload.detail ? payload.detail : undefined
     if (type === 'assistant.delta' || type === 'assistant.completed') return { type, attempt, content }
     if (type === 'task.failed') return { type, attempt, reason, detail }
+    if (type === 'task.cancelled') return { type, attempt }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null
       return { type, attempt, tool: payload.tool, index: payload.index }
@@ -137,6 +140,7 @@ export async function followTask(taskId: number, onEvent: (event: TaskEvent) => 
         onEvent(event)
         if (event.type === 'assistant.completed') outcome = { status: 'completed', content: event.content }
         if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason, detail: event.detail }
+        if (event.type === 'task.cancelled') outcome = { status: 'cancelled' }
       })
       for (;;) {
         const { value, done } = await reader.read()

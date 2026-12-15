@@ -261,7 +261,7 @@ export type ServerMessage = {
   created_at: string
 }
 
-export type TaskStatus = 'queued' | 'running' | 'done' | 'failed'
+export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
 
@@ -279,6 +279,10 @@ export const postMessage = (conversationId: number, content: string) =>
   request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
 
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
+/** Stops a queued or running execution; 409 when it already finished. */
+export const cancelWorkerTask = (taskId: number) =>
+  request<{ id: number; status: TaskStatus }>(`/worker-tasks/${taskId}/cancel`, { method: 'POST' })
+
 export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>
   request<TaskInfo>(`/conversations/${conversationId}/messages/${messageId}/task`, { signal })
 
@@ -342,7 +346,7 @@ export const saveAgentMemory = (agentId: number, content: string, version: numbe
 /* Delegated tasks */
 
 export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'
-export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'scheduled' | 'listening' | 'paused'
+export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'scheduled' | 'listening' | 'paused'
 
 export type TaskExecution = {
   id: number

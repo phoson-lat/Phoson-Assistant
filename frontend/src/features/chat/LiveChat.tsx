@@ -20,7 +20,7 @@ import { useLiveConversation, type PendingReply } from './useLiveConversation'
 /* The chat backed by the server: conversations, queued replies and their live stream. */
 
 const HINT = 'Agents can make mistakes. Sensitive actions always ask for approval.'
-const BUSY_HINT = 'Wait for the reply to finish before sending another message.'
+const BUSY_HINT = 'Wait for the reply to finish, or stop it, before sending another message.'
 /** After this long without a worker picking the reply up, say so. */
 const SLOW_START_MS = 20_000
 
@@ -195,7 +195,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
 
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
-  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
+  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -272,6 +272,9 @@ function Conversation({ id }: { id: number }) {
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
         busyHint={pending ? BUSY_HINT : noModel ? NO_MODEL_HINT : undefined}
+        // Stopping needs the reply's task, which exists once the message was accepted.
+        onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
+        stopping={stopping}
       />
     </div>
   )

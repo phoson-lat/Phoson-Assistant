@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Bot, Check, Clock, Loader2, Send, X } from 'lucide-react'
+import { Ban, Bot, Check, Clock, Loader2, Send, Square, X } from 'lucide-react'
 
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { DelegatedTaskStatus, TaskExecution } from '@/lib/api'
+import { ApiError, cancelWorkerTask, type DelegatedTaskStatus, type TaskExecution } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
 import { describeFailure, followTask } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
@@ -80,6 +80,7 @@ const runIcon = {
   running: { icon: Loader2, ring: 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-violet-soft', label: 'Running' },
   done: { icon: Check, ring: 'border-success/40 text-success', label: 'Completed' },
   failed: { icon: X, ring: 'border-danger/40 text-danger', label: 'Failed' },
+  cancelled: { icon: Ban, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopped' },
 } as const
 
 function runDuration(execution: TaskExecution) {
@@ -94,7 +95,9 @@ function runDuration(execution: TaskExecution) {
  * same view follows a queued or running run live and replays a finished one.
  */
 /** What a run left behind: the agent's activity and, if it failed, why. */
-type Trace = { parts: ReplyPart[]; failure?: string }
+type Trace = { parts: ReplyPart[]; failure?: string; stopped?: boolean }
+
+const STOPPED_NOTE = 'You stopped this run. Anything it did before stopping is kept.'
 
 function RunTrace({ executionId, live, waiting, onSettled }: {
   executionId: number
@@ -128,6 +131,7 @@ function RunTrace({ executionId, live, waiting, onSettled }: {
         settled.current({
           parts: latest.current,
           failure: outcome.status === 'failed' ? describeFailure(outcome.reason, outcome.detail) : undefined,
+          stopped: outcome.status === 'cancelled',
         })
       })
       .catch(failure => {
@@ -153,7 +157,8 @@ function TraceView({ trace }: { trace: Trace }) {
     <TracePanel label="Agent activity">
       {trace.parts.length > 0 && <ReplyParts parts={trace.parts} />}
       {trace.failure && <p role="alert" className={cn('text-xs text-danger', trace.parts.length > 0 && 'mt-2')}>{trace.failure}</p>}
-      {trace.parts.length === 0 && !trace.failure && <p className="text-xs text-muted-foreground">No recorded activity.</p>}
+      {trace.stopped && <p className={cn('text-xs text-muted-foreground', trace.parts.length > 0 && 'mt-2')}>{STOPPED_NOTE}</p>}
+      {trace.parts.length === 0 && !trace.failure && !trace.stopped && <p className="text-xs text-muted-foreground">No recorded activity.</p>}
     </TracePanel>
   )
 }
@@ -179,7 +184,26 @@ function TracePanel({ label, live, children }: { label: string; live?: boolean; 
 export function RunTimeline({ executions, onRunSettled }: { executions: TaskExecution[]; onRunSettled: () => void }) {
   const [traces, setTraces] = useState<Record<number, Trace>>({})
   const [shown, setShown] = useState<Set<number>>(() => new Set())
+  const [stopping, setStopping] = useState<Set<number>>(() => new Set())
+  const [stopError, setStopError] = useState('')
   const total = executions.length
+
+  async function stop(id: number) {
+    setStopError('')
+    setStopping(current => new Set(current).add(id))
+    try {
+      // The live trace then ends with the cancellation and the list refreshes.
+      await cancelWorkerTask(id)
+    } catch (error) {
+      setStopping(current => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+      // 409: it finished on its own meanwhile.
+      if (!(error instanceof ApiError && error.status === 409)) setStopError(error instanceof Error ? error.message : 'Could not stop the run.')
+    }
+  }
 
   const keep = (id: number, trace: Trace) => setTraces(current => ({ ...current, [id]: trace }))
   const toggle = (id: number) =>
@@ -217,6 +241,17 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
                 <span className="text-muted-foreground">· {relativeTime(execution.created_at)}</span>
                 {duration && <span className="font-mono text-[0.7rem] text-muted-foreground">· {duration}</span>}
                 {execution.attempts > 1 && <span className="font-mono text-[0.7rem] text-warning">· Attempts {execution.attempts}</span>}
+                {active && (
+                  <button
+                    type="button"
+                    onClick={() => void stop(execution.id)}
+                    disabled={stopping.has(execution.id)}
+                    className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.7rem] text-muted-foreground dashboard-hover hover:text-danger disabled:opacity-50"
+                  >
+                    <Square className="size-2.5 fill-current" />
+                    {stopping.has(execution.id) ? 'Stopping…' : 'Stop run'}
+                  </button>
+                )}
                 {!active && (
                   <button
                     type="button"
@@ -248,6 +283,7 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
           </li>
         )
       })}
+      {stopError && <li role="alert" className="text-xs text-danger">{stopError}</li>}
     </ol>
   )
 }

@@ -155,6 +155,40 @@ describe('TasksPage', () => {
     expect(screen.getAllByText('Completed').length).toBeGreaterThan(0)
   })
 
+  it('stops a running execution from its timeline', async () => {
+    const runningTask: DelegatedTask = { ...baseTask, status: 'running' }
+    const stream = openSseResponse()
+    let stopped = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/agents') return Response.json(team)
+      if (url === '/api/tasks') return Response.json([stopped ? { ...baseTask, status: 'cancelled' } : runningTask])
+      if (url === '/api/tasks/1') {
+        return Response.json({ ...runningTask, executions: [{ id: 42, status: stopped ? 'cancelled' : 'running', attempts: 1, created_at: at, finished_at: stopped ? at : null, prompt_preview: 'Review the open pull requests.' }] })
+      }
+      if (url === '/api/worker-tasks/42/events') return stream.response
+      if (url === '/api/worker-tasks/42/cancel' && init?.method === 'POST') {
+        stopped = true
+        return Response.json({ id: 42, status: 'cancelled' })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('Review pull requests')
+    fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
+    await screen.findByLabelText('Live agent activity')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop run' }))
+    expect(await screen.findByRole('button', { name: 'Stopping…' })).toBeDisabled()
+    stream.push(sse(1, 'task.cancelled', { attempt: 1, was_running: true }))
+
+    const kept = await screen.findByLabelText('Agent activity')
+    expect(within(kept).getByText(/You stopped this run/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0))
+    expect(screen.queryByRole('button', { name: /Stop run|Stopping/ })).not.toBeInTheDocument()
+  })
+
   it('replays the trace of a finished run on demand', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

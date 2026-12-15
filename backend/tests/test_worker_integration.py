@@ -274,6 +274,74 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             with self.sessions() as session:
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "ok")
 
+    def task_ids(self):
+        with self.sessions() as session:
+            return list(session.scalars(select(WorkerTask.id).order_by(WorkerTask.id)))
+
+    def test_cancelling_a_queued_run_skips_it_and_unblocks_the_conversation(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "first")
+        [first] = self.task_ids()
+        cancelled = self.client.post(f"/worker-tasks/{first}/cancel")
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(cancelled.json(), {"id": first, "status": "cancelled"})
+        self.assertEqual(self.client.post(f"/worker-tasks/{first}/cancel").status_code, 409)
+
+        class Answers:
+            async def stream(self, history):
+                yield "answer"
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertFalse(asyncio.run(worker.process_one(Answers())))
+            # A new message is accepted and answered, even though the earlier run never ran.
+            self.post_message(conversation_id, "second")
+            self.assertTrue(asyncio.run(worker.process_one(Answers())))
+        with self.sessions() as session:
+            statuses = [task.status for task in session.scalars(select(WorkerTask).order_by(WorkerTask.id))]
+            self.assertEqual(statuses, ["cancelled", "done"])
+            event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.cancelled")).one()
+            self.assertEqual((event.worker_task_id, event.data), (first, {"was_running": False}))
+        # The event stream ends on the cancellation instead of waiting forever.
+        stream = self.client.get(f"/worker-tasks/{first}/events")
+        self.assertIn("event: task.cancelled", stream.text)
+
+    def test_cancelling_a_running_run_stops_it_at_its_next_step(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "long job")
+        [task_id] = self.task_ids()
+        client = self.client
+
+        class CancelledMidway:
+            async def stream(self, history):
+                yield "partial "
+                response = await asyncio.to_thread(client.post, f"/worker-tasks/{task_id}/cancel")
+                assert response.status_code == 200, response.text
+                yield "never stored"
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(CancelledMidway())))
+        with self.sessions() as session:
+            task = session.get(WorkerTask, task_id)
+            self.assertEqual((task.status, task.claim_token), ("cancelled", None))
+            types = [event.type for event in session.scalars(select(WorkerTaskEvent).where(
+                WorkerTaskEvent.worker_task_id == task_id).order_by(WorkerTaskEvent.sequence))]
+            self.assertEqual(types, ["attempt.started", "assistant.delta", "task.cancelled"])
+            self.assertIsNone(session.scalar(select(Message).where(Message.role == "assistant")))
+
+    def test_cancel_is_owner_scoped(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        [task_id] = self.task_ids()
+        self.assertEqual(self.client.post("/worker-tasks/999999/cancel").status_code, 404)
+        with self.sessions.begin() as session:
+            other = User(display_name="Other", email=f"{secrets.token_hex(6)}@example.org", password_hash="x")
+            session.add(other)
+            session.flush()
+            other_id = other.id
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=other_id, display_name="Other", email="other@example.org", is_admin=False)
+        self.assertEqual(self.client.post(f"/worker-tasks/{task_id}/cancel").status_code, 404)
+
     def test_expired_attempt_that_ran_tools_is_not_reclaimed(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id)

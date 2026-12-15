@@ -102,7 +102,9 @@ describe('LiveChat', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Writing…')
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Another one' } })
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    // While the agent answers, Stop takes the place of Send.
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop reply' })).toBeEnabled()
     expect(screen.getByText(/wait for the reply to finish/i)).toBeInTheDocument()
 
     await act(async () => {
@@ -111,6 +113,42 @@ describe('LiveChat', () => {
     })
     expect(await screen.findByText('Why did the cat sit on the laptop?')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled())
+  })
+
+  it('stops a reply that is being generated', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    const fetchMock = mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Write a long essay')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+      'GET /api/worker-tasks/5/events': stream.response,
+      'POST /api/worker-tasks/5/cancel': ok({ id: 5, status: 'cancelled' }),
+    })
+    renderChat('/chat/7')
+    await act(async () => stream.push(sse(1, 'assistant.delta', { attempt: 1, content: 'Once upon' })))
+    expect(await screen.findByText(/Once upon/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input, init]) => init?.method === 'POST' && String(input) === '/api/worker-tasks/5/cancel')).toBe(true))
+    await act(async () => {
+      stream.push(sse(2, 'task.cancelled', { attempt: 1, was_running: true }))
+      stream.close()
+    })
+
+    expect(await screen.findByText('You stopped this reply. Send a message to continue.')).toBeInTheDocument()
+    expect(screen.queryByText(/Once upon/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Shorter, please' } })
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+  })
+
+  it('says a reply was stopped when reopening its conversation', async () => {
+    rememberConversation()
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Write a long essay')]),
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'cancelled', attempts: 1 }),
+    })
+    renderChat('/chat/7')
+    expect(await screen.findByText('You stopped this reply. Send a message to continue.')).toBeInTheDocument()
   })
 
   it('clears the partial text when an attempt fails and the task retries', async () => {

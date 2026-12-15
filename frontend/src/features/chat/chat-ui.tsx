@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, Square, X } from 'lucide-react'
 
 import { Markdown } from '@/components/markdown'
 import { PhosonLogo } from '@/components/phoson-logo'
@@ -204,6 +204,8 @@ export function Composer({
   badge,
   busy = false,
   busyHint,
+  onStop,
+  stopping = false,
 }: {
   /** Return false to keep the text in the box (for example when sending failed). */
   onSend: (text: string) => boolean | void | Promise<boolean | void>
@@ -213,6 +215,9 @@ export function Composer({
   /** While true, typing works but sending waits (one reply at a time). */
   busy?: boolean
   busyHint?: string
+  /** When set, a Stop button replaces Send while the reply is being generated. */
+  onStop?: () => void
+  stopping?: boolean
 }) {
   const [value, setValue] = useState('')
   const submit = async () => {
@@ -249,16 +254,30 @@ export function Composer({
             </Button>
             {badge}
           </div>
-          <Button
-            size="icon"
-            className="size-8 shrink-0 rounded-full bg-violet text-white hover:bg-violet/90"
-            aria-label="Send message"
-            title={busy ? busyHint : undefined}
-            onClick={() => void submit()}
-            disabled={!value.trim() || busy}
-          >
-            <ArrowUp className="size-4" />
-          </Button>
+          {onStop ? (
+            <Button
+              size="icon"
+              variant="outline"
+              className="size-8 shrink-0 rounded-full"
+              aria-label="Stop reply"
+              title="Stop reply"
+              onClick={onStop}
+              disabled={stopping}
+            >
+              <Square className="size-3 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              size="icon"
+              className="size-8 shrink-0 rounded-full bg-violet text-white hover:bg-violet/90"
+              aria-label="Send message"
+              title={busy ? busyHint : undefined}
+              onClick={() => void submit()}
+              disabled={!value.trim() || busy}
+            >
+              <ArrowUp className="size-4" />
+            </Button>
+          )}
         </div>
       </div>
       <p className="mt-2 text-center text-[0.7rem] text-muted-foreground">{busy && busyHint ? busyHint : hint}</p>

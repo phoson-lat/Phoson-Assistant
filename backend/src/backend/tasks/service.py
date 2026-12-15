@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, find_owned_agent
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
@@ -129,6 +130,8 @@ def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
     latest = worker_tasks[-1].status if worker_tasks else None
     if latest == "failed":
         return "failed"
+    if latest == "cancelled" and task.trigger_kind == "manual":
+        return "cancelled"
     if task.trigger_kind == "schedule":
         return "scheduled"
     if task.trigger_kind == "once" and task.next_run_at is not None:
@@ -189,7 +192,7 @@ def task_executions(session: Session, conversation_id: int) -> list[TaskExecutio
             status=worker_task.status,
             attempts=worker_task.attempts,
             created_at=worker_task.created_at,
-            finished_at=finished_at if worker_task.status in {"done", "failed"} else None,
+            finished_at=finished_at if worker_task.status in FINISHED else None,
             prompt_preview=preview,
         ))
     return executions

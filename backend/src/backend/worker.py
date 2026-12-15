@@ -15,6 +15,7 @@ from sqlalchemy import and_, exists, func, select, update
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.agents.memory import read_memory
+from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
 from backend.models.conversation import Conversation, Message
@@ -86,7 +87,7 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
         earlier_pending = exists(select(earlier.c.id).where(
             earlier.c.conversation_id == WorkerTask.conversation_id,
             earlier.c.message_id < WorkerTask.message_id,
-            earlier.c.status.notin_(("done", "failed")),
+            earlier.c.status.notin_(tuple(FINISHED)),
             earlier.c.attempts < MAX_ATTEMPTS,
         ))
         candidate = select(WorkerTask.id).where(

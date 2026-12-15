@@ -108,6 +108,9 @@ class DelegatedTaskStatusTests(unittest.TestCase):
 
     def test_manual_task_reports_latest_outcome(self):
         self.assertEqual(derive_status(self.task("manual"), [self.worker_task("done")]), "completed")
+        # A cancelled run ends a manual task; scheduled tasks keep waiting for their next run.
+        self.assertEqual(derive_status(self.task("manual"), [self.worker_task("cancelled")]), "cancelled")
+        self.assertEqual(derive_status(self.task("schedule"), [self.worker_task("cancelled")]), "scheduled")
         self.assertEqual(derive_status(self.task("manual"), [self.worker_task("failed")]), "failed")
 
     def test_disabled_task_is_paused_unless_an_execution_is_pending(self):
