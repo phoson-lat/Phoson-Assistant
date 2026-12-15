@@ -10,10 +10,10 @@ from pydantic import BaseModel
 
 router = APIRouter(prefix="/version", tags=["version"])
 
-# Cache para evitar llamadas repetidas a GitHub
+# Cache to avoid repeated calls to GitHub.
 _latest_version_cache: Optional[str] = None
 _cache_timestamp: float = 0.0
-CACHE_TTL_SECONDS = 3600  # 1 hora
+CACHE_TTL_SECONDS = 3600  # 1 hour
 
 
 class VersionInfo(BaseModel):

@@ -14,11 +14,15 @@ See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for s
 
 ```sh
 docker compose up --build
+docker compose exec server alembic upgrade head
+docker compose exec server python -m backend.cli
 ```
 
-Open <http://localhost:8080/>. The API health check is at <http://localhost:8080/api/health>.
+Open <http://localhost:8080/>. The API health check is at <http://localhost:8080/api/health>. The setup code issued by the CLI is used with `POST /api/setup/complete`; see [backend development](backend/README.md#initial-setup).
 
-Configure `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` through the environment or `.env`. For custom vLLM provider connections, set `PHOSON_VLLM_ALLOWLIST` to a comma-separated list of exact, trusted base URLs, for example `http://vllm:8000/v1`. The server and worker receive this setting. As with Ollama, custom endpoints are rejected unless they exactly match a configured safe allowlist entry; private/loopback endpoints are supported, public and link-local IP targets are rejected. vLLM API keys are optional.
+Configure `PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` through the environment or `.env`. Set `PHOSON_CREDENTIAL_KEY` before using provider connections or the agent worker; without it, credential storage and the worker stay unavailable. For custom vLLM provider connections, set `PHOSON_VLLM_ALLOWLIST` to a comma-separated list of exact, trusted base URLs, for example `http://vllm:8000/v1`. The server and worker receive this setting. As with Ollama (`PHOSON_OLLAMA_ALLOWLIST`), custom endpoints are rejected unless they exactly match a configured safe allowlist entry; private/loopback endpoints are supported, public and link-local IP targets are rejected. vLLM API keys are optional.
+
+For the development stack with source mounts and hot reload, use `docker compose -f docker-compose.dev.yml up --build` as described in [backend development](backend/README.md).
 
 This Compose configuration is a local development scaffold, not production-ready. Do not expose it to the internet. Production deployments must publish only a single HTTPS port (443) with TLS. PostgreSQL data is stored in the `postgres_data` volume.
 

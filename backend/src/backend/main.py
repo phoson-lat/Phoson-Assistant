@@ -16,7 +16,7 @@ from backend.api.chatgpt_device_authorization import router as chatgpt_device_au
 from backend.api.task_stream import router as task_stream_router
 from backend.api.version import router as version_router
 
-app = FastAPI(root_path="/api")
+app = FastAPI()
 app.include_router(onboarding_router)
 app.include_router(auth_router)
 app.include_router(users_router)

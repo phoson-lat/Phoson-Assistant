@@ -11,11 +11,17 @@ services:
     restart: unless-stopped
 
   server:
-    build: ./backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+    volumes:
+      - avatar_data:/app/data/avatars
     expose:
       - "8000"
     depends_on:
@@ -24,10 +30,14 @@ services:
     restart: unless-stopped
 
   worker:
-    build: ./backend
-    command: ["python", "-m", "app.worker"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    command: ["python", "-m", "backend.worker"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-}
+      PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
     depends_on:
@@ -58,3 +68,4 @@ services:
 
 volumes:
   postgres_data:
+  avatar_data:

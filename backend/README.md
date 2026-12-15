@@ -36,7 +36,7 @@ Authenticated clients can create a conversation with `POST /api/conversations`, 
 
 ## Provider connections
 
-Authenticated clients can query `GET /api/providers/catalog`, manage `GET/POST /api/users/me/provider-connections` and `PATCH/DELETE /api/users/me/provider-connections/{id}`, test a connection with `POST .../{id}/test`, and discover models with `GET .../{id}/models`. Supported providers are OpenAI, Anthropic, OpenRouter, and Ollama. API keys are write-only and encrypted in the database; omitting `api_key` on PATCH preserves it. The test and model-list endpoints query the upstream service and can fail independently. Deleting the selected connection clears the model selection. A provider test is not a guarantee that a selected model can be used.
+Authenticated clients can query `GET /api/providers/catalog`, manage `GET/POST /api/users/me/provider-connections` and `PATCH/DELETE /api/users/me/provider-connections/{id}`, test a connection with `POST .../{id}/test`, and discover models with `GET .../{id}/models`. Supported providers are OpenAI, Anthropic, OpenRouter, Ollama, vLLM, and ChatGPT (created through device authorization, see below). API keys are write-only and encrypted in the database; omitting `api_key` on PATCH preserves it. The test and model-list endpoints query the upstream service and can fail independently. Deleting the selected connection clears the model selection. A provider test is not a guarantee that a selected model can be used.
 
 ## ChatGPT device authorization
 
@@ -46,12 +46,34 @@ ChatGPT uses the Codex subscription device authorization flow, not an OpenAI API
 
 Authenticated clients can stream a task with `GET /api/tasks/{task_id}/events` using `Authorization: Bearer <token>`. The response uses Server-Sent Events. Events are persisted and ordered by their per-task `id`; reconnect with `Last-Event-ID` set to the last fully processed ID to replay subsequent events. In browsers, use `fetch` streaming rather than native `EventSource` so the bearer header can be sent without putting credentials in a URL.
 
-Events include `attempt.started`, `assistant.delta` (`content`), `tool.started` (`tool`, `call_id`), `tool.completed` (`tool`, `call_id`, `success`), `attempt.failed`, `assistant.completed` (`content`), and `task.failed`. Tool arguments and results are intentionally not sent in lifecycle events. Each event's JSON data includes `attempt`. Clear the partial output on a new `attempt.started`: retries are separate model calls. The stream ends after all stored events for a completed or failed task are delivered. Only the owning user can access the stream. Streaming currently stores every delta in PostgreSQL and has no retention policy; avoid production use until buffering, retention, and capacity limits are designed. No reasoning or tool events are exposed.
+Events include `attempt.started`, `assistant.delta` (`content`), `tool.composing` (`tool`), `tool.started` (`tool`, `call_id`), `tool.completed` (`tool`, `call_id`, `success`), `attempt.failed`, `assistant.completed` (`content`), and `task.failed`. Tool events carry bounded previews of arguments, results, and errors; full tool data is not stored. Each event's JSON data includes `attempt`. Clear the partial output on a new `attempt.started`: retries are separate model calls. The stream ends after all stored events for a completed or failed task are delivered. Only the owning user can access the stream. Streaming currently stores every delta in PostgreSQL and has no retention policy; avoid production use until buffering, retention, and capacity limits are designed. Model reasoning is not exposed.
 
 ## Authentication
 
 After setup, `POST /api/auth/login` accepts email and password and returns a bearer token valid for 12 hours. Send it in the `Authorization: Bearer <token>` header to `GET /api/auth/me`; `POST /api/auth/logout` revokes that session. Tokens are sensitive credentials. Only their digests are stored in the database.
 
-Profile photo upload, rate limiting, and frontend integration are not implemented. Authentication is not production-ready without abuse protection and TLS.
+Profile photo upload is implemented (`POST/GET /api/users/me/avatar`). Rate limiting is not implemented, and authentication is not production-ready without abuse protection and TLS.
+
+## Tests
+
+Run the backend tests from `backend/`:
+
+```sh
+uv sync
+uv run pytest
+```
+
+Integration tests require a disposable PostgreSQL database and are skipped when `TEST_DATABASE_URL` is unset:
+
+```sh
+TEST_DATABASE_URL=postgresql://phoson:change-me@localhost:5432/phoson_test uv run pytest
+```
+
+Run the frontend tests from `frontend/`:
+
+```sh
+npm ci
+npm test
+```
 
 Stop the stack with `docker compose -f docker-compose.dev.yml down`. This is a local development scaffold without TLS or complete authentication and must not be exposed to the internet or used in production. Production design must preserve the single public port 443 with TLS requirement.
