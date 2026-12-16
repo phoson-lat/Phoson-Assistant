@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import os
 from datetime import datetime, timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,10 +29,13 @@ from backend.integrations.engine.sandbox_tools import (
 )
 from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
 from backend.integrations.engine.questions import ASK_USER, ASK_USER_PROMPT, ask_user_tool
+from backend.github.tools import GITHUB_PROMPT, GITHUB_TOOL_NAMES
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
 from backend.agents.tool import AGENT_CREATION_PROMPT, create_agent_tool
 from backend.tasks.tool import TASK_CREATION_PROMPT, create_task_tool
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +122,17 @@ class EngineConfig:
         return cls(model=model, api_key=api_key, provider=provider, base_url=values.get("PHOSON_BASE_URL"))
 
 
+def _github_tools(user_id: int | None) -> list[AgentTool]:
+    """The GitHub tools when the user's GitHub App is installed somewhere; a failure leaves them out."""
+    from backend.github.tools import github_tools
+
+    try:
+        return github_tools(user_id)
+    except Exception:  # noqa: BLE001 - the agent still runs without GitHub
+        logger.warning("Could not set up the GitHub tools", exc_info=True)
+        return []
+
+
 def _off_loop(tool: AgentTool) -> AgentTool:
     """Run a synchronous tool handler in a thread.
 
@@ -156,6 +171,7 @@ class EngineRuntime:
     def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
                  agent: AgentProfile | None = None, task_instructions: str = "", team: tuple[AgentProfile, ...] = (),
                  sandbox_enabled: bool | None = None, root_enabled: bool = False, questions_enabled: bool = False,
+                 github_enabled: bool = False,
                  task_tool_enabled: bool = False,
                  memory_enabled: bool = False, policies: Mapping[str, str] | None = None) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
@@ -169,6 +185,7 @@ class EngineRuntime:
         self._sandbox_enabled = bool(self._tools) if sandbox_enabled is None else sandbox_enabled
         self._root_enabled = root_enabled
         self._questions_enabled = questions_enabled
+        self._github_enabled = github_enabled
         self._task_tool_enabled = task_tool_enabled
 
     @classmethod
@@ -188,6 +205,7 @@ class EngineRuntime:
             agent_tool = create_agent_tool(user_id=config.user_id, conversation_id=config.conversation_id)
             if agent_tool is not None:
                 tools.append(agent_tool)
+        tools.extend(_github_tools(config.user_id))
         memory_tool = update_memory_tool(user_id=config.user_id, agent_id=config.agent_id)
         if memory_tool is not None:
             tools.append(memory_tool)
@@ -199,7 +217,7 @@ class EngineRuntime:
         return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)]), chat, config.model, tools,
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
                    sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
-                   questions_enabled=ASK_USER in names,
+                   questions_enabled=ASK_USER in names, github_enabled=any(name in names for name in GITHUB_TOOL_NAMES),
                    task_tool_enabled=task_tool is not None and task_tool.name in names,
                    memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies)
 
@@ -208,7 +226,7 @@ class EngineRuntime:
                        agent: AgentProfile | None = None, task_instructions: str = "",
                        task_tool_enabled: bool = False, team: tuple[AgentProfile, ...] = (),
                        now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False,
-                       questions_enabled: bool = False) -> str:
+                       questions_enabled: bool = False, github_enabled: bool = False) -> str:
         base_prompt = SYSTEM_PROMPT
         if sandbox_enabled:
             base_prompt += "\n\n" + SANDBOX_PROMPT
@@ -216,6 +234,8 @@ class EngineRuntime:
                 base_prompt += "\n\n" + ROOT_PROMPT
         if questions_enabled:
             base_prompt += "\n\n" + ASK_USER_PROMPT
+        if github_enabled:
+            base_prompt += "\n\n" + GITHUB_PROMPT
         if task_tool_enabled:
             base_prompt += "\n\n" + TASK_CREATION_PROMPT + "\n\n" + AGENT_CREATION_PROMPT
         if memory_enabled:
@@ -252,7 +272,8 @@ class EngineRuntime:
     def _prompt(self, context: Mapping[str, str] | None) -> str:
         return self._system_prompt(context, self._sandbox_enabled, self._agent, self._task_instructions,
                                    self._task_tool_enabled, self._team, memory_enabled=self._memory_enabled,
-                                   root_enabled=self._root_enabled, questions_enabled=self._questions_enabled)
+                                   root_enabled=self._root_enabled, questions_enabled=self._questions_enabled,
+                                   github_enabled=self._github_enabled)
 
     async def run(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None) -> Any:
         if self._closed:

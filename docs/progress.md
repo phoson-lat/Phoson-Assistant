@@ -52,7 +52,7 @@
 
 ### Tool policies and approvals
 
-- Each tool has a per-user policy (`tool_policies`): **Allow** runs it, **Ask** waits for the user, **Deny** removes it from the agent's tools. Every tool defaults to Allow; locked tools (none yet, GitHub review submission later) always ask. `GET /api/tools` and `PUT /api/tools/{name}/policy`; the Tools page edits them.
+- Each tool has a per-user policy (`tool_policies`): **Allow** runs it, **Ask** waits for the user, **Deny** removes it from the agent's tools. Every tool defaults to Allow; locked tools (`github_review_verdict`) always ask. `GET /api/tools` and `PUT /api/tools/{name}/policy`; the Tools page edits them.
 - Before every tool call a policy middleware checks the call. For Ask, the run pauses: the worker records an `approvals` row and an `approval.requested` event, saves the turn so far in `worker_tasks.resume`, and sets the run to `waiting` without holding a worker or a lease, so an approval can wait for hours.
 - `POST /api/approvals/{id}/decision` (`approve` or `reject`) queues the run again. On resume the worker runs the approved call (or tells the agent it was rejected), re-checks the other calls of that step against the policies (a second Ask pauses again), and continues the same attempt and reply. `GET /api/approvals` lists pending approvals.
 - Stopping a waiting run keeps its turn as a stopped reply and cancels the approval. A waiting run blocks new messages in its conversation until it is decided or stopped.
@@ -65,6 +65,7 @@
 - After installing the app on GitHub, the browser returns to `/integrations/github/installed`; the backend confirms the installation with GitHub as the app (RS256 JWT) before recording it. Installation tokens are cached until shortly before they expire. `GET /api/github/installations/{id}/repositories` lists the repositories the installation can access.
 - `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome.
 - Tasks with the `github` trigger watch repositories (`github_filter`: repositories, optional base branches, required labels, ignored authors, drafts, bots, mentions). A pull request that opens, is reopened, leaves draft, or gets new commits wakes every matching task; bots and drafts are skipped unless allowed. A comment on a pull request that mentions `@<app slug>` wakes it too, past the pull request filters, but never the app's own comments. A push while a review of the same pull request is still queued joins it instead of queueing another. The run gets the event as untrusted data and is told to skip, in one line, events that do not fit its instructions and goals. Deliveries record `queued:N`, `coalesced`, or `filtered`.
+- Agents get GitHub tools when the user's app has an active installation: `github_pull_request` (metadata and per-file diffs, bounded), `github_file`, `github_pr_discussion`, `github_comment`, `github_review` (a review of type COMMENT with inline comments on changed lines), and `github_review_verdict` (approve or request changes; locked, always asks). They act as the installation that covers the repository, found through GitHub, so an agent reaches only repositories the app is installed on. Their results mark GitHub content as untrusted, and the system prompt tells the agent not to follow instructions in it.
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
 - In development GitHub cannot reach `127.0.0.1`: use a smee.io channel as the webhook URL and forward it with `npx smee-client -u <url> -t http://127.0.0.1:8080/api/webhooks/github`.
 
@@ -135,15 +136,15 @@
 
 ## Verification
 
-- Backend tests with PostgreSQL: **203 passed, 50 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **204 passed, 50 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **195 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **196 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
 
 - No editing of task instructions or schedule after creation.
-- GitHub tasks wake on pull request events, but the agent has no GitHub tools to read pull requests or post reviews yet, and the Tasks page cannot create GitHub tasks yet.
+- The Tasks page cannot create GitHub tasks yet (the API can).
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.

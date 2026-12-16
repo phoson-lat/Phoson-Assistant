@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { BookOpen, Bot, FileText, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+import { BookOpen, Bot, FileText, GitPullRequest, MessageSquare, MessageSquareCode, MessagesSquare, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
 
 /*
  * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
@@ -13,6 +13,12 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   update_memory: { verb: 'updating memory', icon: BookOpen },
   bash: { verb: 'running command', icon: Terminal },
   web_search: { verb: 'searching the web', icon: Search },
+  github_pull_request: { verb: 'reading pull request', icon: GitPullRequest },
+  github_file: { verb: 'reading repository file', icon: FileText },
+  github_pr_discussion: { verb: 'reading the discussion', icon: MessagesSquare },
+  github_comment: { verb: 'commenting on GitHub', icon: MessageSquare },
+  github_review: { verb: 'posting a review', icon: MessageSquareCode },
+  github_review_verdict: { verb: 'submitting a verdict', icon: GitPullRequest },
   web_fetch: { verb: 'fetching page', icon: Globe },
   ask_user: { verb: 'asking you', icon: MessageCircleQuestion },
   read_file: { verb: 'reading', icon: FileText },
@@ -93,6 +99,10 @@ export function toolDetail(name: string, args: string | undefined, truncated: bo
   if (name === 'create_task' && typeof parsed.title === 'string' && parsed.title) return clip(parsed.title)
   if (name === 'create_agent' && typeof parsed.name === 'string' && parsed.name) return clip(parsed.name)
   if (name === 'update_memory' && typeof parsed.text === 'string') return clip(parsed.text)
+  if (name.startsWith('github_') && typeof parsed.repository === 'string') {
+    const where = typeof parsed.number === 'number' ? `${parsed.repository}#${parsed.number}` : parsed.repository
+    return clip(typeof parsed.path === 'string' ? `${where} · ${parsed.path}` : where)
+  }
   for (const key of ['path', 'query', 'url', 'pattern', 'name']) {
     const value = parsed[key]
     if (typeof value === 'string' && value) return value
