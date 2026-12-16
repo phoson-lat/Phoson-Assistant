@@ -156,7 +156,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         task_instructions = delegated.instructions if delegated else ""
         # Only the primary agent delegates, so only it needs to know the rest of the team.
         team = () if delegated else tuple(_profile(item) for item in list_agents(session, user_id) if item.id != owner.id)
-        model, connection = _agent_model(session, owner, user_id)
+        model, connection, reasoning_effort = _agent_model(session, owner, user_id)
         provider, connection_id, base_url = connection.provider, connection.id, connection.base_url
         encrypted = connection.encrypted_api_key
         user = session.get(User, user_id)
@@ -174,7 +174,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
-                            allow_task_creation=delegated is None, tool_policies=tool_policies)
+                            allow_task_creation=delegated is None, tool_policies=tool_policies,
+                            reasoning_effort=reasoning_effort)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -190,25 +191,27 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         base_url=_safe_url(base_url, provider), context=context,
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
-                        allow_task_creation=delegated is None, tool_policies=tool_policies)
+                        allow_task_creation=delegated is None, tool_policies=tool_policies,
+                        reasoning_effort=reasoning_effort)
 
 
-def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection]:
-    """The agent's own provider and model, or the user's default model.
+def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection, str | None]:
+    """The agent's own provider and model, or the user's default model; and its reasoning effort.
 
-    The primary agent always uses the default, which the chat model picker changes.
+    The primary agent always uses the default, which the chat model picker changes. The
+    effort chosen there goes with the default model only: another model may not take it.
     """
     if not owner.is_primary and owner.provider_connection_id is not None and owner.model:
         connection = session.scalar(select(ProviderConnection).where(
             ProviderConnection.id == owner.provider_connection_id, ProviderConnection.user_id == user_id))
         if connection is not None:
-            return owner.model, connection
-    row = session.execute(select(UserAgentModel.model, ProviderConnection).join(
+            return owner.model, connection, None
+    row = session.execute(select(UserAgentModel.model, ProviderConnection, UserAgentModel.reasoning_effort).join(
         ProviderConnection, ProviderConnection.id == UserAgentModel.provider_connection_id
     ).where(UserAgentModel.user_id == user_id)).one_or_none()
     if row is None:
         raise RuntimeError("No agent model is configured for task owner")
-    return row[0], row[1]
+    return row[0], row[1], row[2]
 
 
 def _profile(agent, memory: str = "") -> AgentProfile:

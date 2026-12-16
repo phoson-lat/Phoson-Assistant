@@ -30,6 +30,18 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         engine.stream.return_value = events([done])
         self.assertEqual([part async for part in runtime.stream([])], ["answer"])
 
+    async def test_requests_carry_the_chosen_reasoning_effort(self):
+        from phoson_agent import AgentDoneEvent
+        async def events():
+            yield AgentDoneEvent(result=SimpleNamespace(final_content="ok"))
+        engine = SimpleNamespace(stream=Mock(side_effect=lambda *args: events()))
+        self.assertEqual([part async for part in EngineRuntime(engine, None, "m", reasoning_effort="xhigh").stream([])], ["ok"])
+        self.assertEqual(engine.stream.call_args.args[1].reasoning_effort, "xhigh")
+        # Unknown levels and auto leave it to the model.
+        for value in ("huge", None):
+            [part async for part in EngineRuntime(engine, None, "m", reasoning_effort=value).stream([])]
+            self.assertIsNone(engine.stream.call_args.args[1].reasoning_effort)
+
     async def test_stream_events_exposes_tool_lifecycle_with_details(self):
         from phoson_agent import AgentDoneEvent, AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent
         async def events():

@@ -207,6 +207,39 @@ class PostgreSQLProviderConnectionTests(unittest.TestCase):
         self.assertIsNone(listed["Reviewer"]["model"])
         self.assertEqual(self.worker_config(conversation_id, "agent-model-2").model, "default-model")
 
+    def test_reasoning_effort_goes_with_the_default_model(self):
+        default = self.create("Default")
+        other = self.create("Second")
+        chosen = self.client.put("/users/me/agent/model", json={
+            "provider_connection_id": default["id"], "model": "m", "reasoning_effort": "high"})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(chosen.json()["reasoning_effort"], "high")
+        self.assertEqual(self.client.put("/users/me/agent/model", json={
+            "provider_connection_id": default["id"], "model": "m", "reasoning_effort": "huge"}).status_code, 422)
+        # Changing the model keeps the level; null hands it back to the model.
+        kept = self.client.put("/users/me/agent/model", json={"provider_connection_id": default["id"], "model": "m2"})
+        self.assertEqual(kept.json()["reasoning_effort"], "high")
+        self.assertEqual(self.client.get("/users/me/agent/model").json()["reasoning_effort"], "high")
+
+        from backend.models.conversation import Conversation
+        with self.sessions.begin() as session:
+            chat = Conversation(user_id=self.owner_id, title="Chat")
+            session.add(chat)
+            session.flush()
+            chat_id = chat.id
+        self.assertEqual(self.worker_config(chat_id, "effort-1").reasoning_effort, "high")
+        # An agent on its own model does not get the default's level.
+        agent = self.client.post("/agents", json={"name": "Own", "provider_connection_id": other["id"], "model": "x"}).json()
+        task = self.client.post("/tasks", json={"title": "T", "instructions": "I", "agent_id": agent["id"]}).json()
+        from backend.models.worker_task import WorkerTask
+        with self.sessions.begin() as session:
+            session.query(WorkerTask).delete()
+        self.assertIsNone(self.worker_config(task["conversation_id"], "effort-2").reasoning_effort)
+
+        auto = self.client.put("/users/me/agent/model", json={
+            "provider_connection_id": default["id"], "model": "m2", "reasoning_effort": None})
+        self.assertIsNone(auto.json()["reasoning_effort"])
+
     def test_agent_model_choice_is_validated(self):
         mine = self.create()
         agents = self.client.get("/agents").json()

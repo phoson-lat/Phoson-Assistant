@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { getAgentModel, setAgentModel, type AgentModel } from '@/lib/api'
+import type { ReasoningEffort } from '@/lib/reasoning'
 import { useSession } from '@/lib/session'
 
 /*
@@ -14,6 +15,8 @@ type AgentModelValue = {
   model: AgentModel | null | undefined
   refresh: () => void
   choose: (connectionId: number, model: string) => Promise<AgentModel>
+  /** How hard the chosen model thinks; null leaves it to the model. */
+  chooseEffort: (effort: ReasoningEffort | null) => Promise<AgentModel>
 }
 
 const AgentModelContext = createContext<AgentModelValue | null>(null)
@@ -38,7 +41,14 @@ export function AgentModelProvider({ children }: { children: ReactNode }) {
     return saved
   }, [])
 
-  const value = useMemo(() => ({ model, refresh, choose }), [model, refresh, choose])
+  const chooseEffort = useCallback(async (effort: ReasoningEffort | null) => {
+    if (!model) throw new Error('No agent model is chosen')
+    const saved = await setAgentModel(model.provider_connection_id, model.model, effort)
+    setModel(saved)
+    return saved
+  }, [model])
+
+  const value = useMemo(() => ({ model, refresh, choose, chooseEffort }), [model, refresh, choose, chooseEffort])
   return <AgentModelContext.Provider value={value}>{children}</AgentModelContext.Provider>
 }
 

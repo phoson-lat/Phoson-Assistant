@@ -15,6 +15,7 @@ import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
+import { ReasoningEffortPicker } from './ReasoningEffortPicker'
 import { useDeleteConversation } from './use-delete-conversation'
 import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
@@ -297,7 +298,7 @@ function Conversation({ id }: { id: number }) {
       <Composer
         onSend={send}
         allowFiles
-        badge={<ModelPicker />}
+        badge={<ModelBadges />}
         placeholder="Message your agent…"
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
@@ -355,7 +356,7 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} allowFiles badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      <Composer onSend={start} allowFiles badge={<ModelBadges />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }
@@ -376,4 +377,14 @@ export function LiveChat() {
   }
   // Remount per conversation so its stream and state never leak into another.
   return <Conversation key={id} id={id} />
+}
+
+/** The composer's model controls: which model answers, and how hard it thinks. */
+function ModelBadges() {
+  return (
+    <>
+      <ModelPicker />
+      <ReasoningEffortPicker />
+    </>
+  )
 }

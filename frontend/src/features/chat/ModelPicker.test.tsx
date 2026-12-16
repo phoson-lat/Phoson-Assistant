@@ -56,6 +56,23 @@ describe('ModelPicker in the composer', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('sets how hard the model thinks, keeping the model', async () => {
+    const fetchMock = mockServer({
+      'GET /api/users/me/agent/model': ok(AGENT),
+      'GET /api/users/me/provider-connections/1/models': ok([]),
+      'PUT /api/users/me/agent/model': [ok({ ...AGENT, reasoning_effort: 'xhigh' }), ok({ ...AGENT, reasoning_effort: null })],
+    })
+    renderChat()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reasoning effort: Auto' }))
+    fireEvent.change(await screen.findByRole('slider', { name: 'Reasoning effort' }), { target: { value: '3' } })
+    expect(await screen.findByRole('button', { name: 'Reasoning effort: Very high' })).toBeInTheDocument()
+    expect(putBody(fetchMock)).toEqual({ provider_connection_id: 1, model: 'gpt-4.1-mini', reasoning_effort: 'xhigh' })
+    fireEvent.click(screen.getByRole('button', { name: /Auto — leave it to the model/ }))
+    expect(await screen.findByRole('button', { name: 'Reasoning effort: Auto' })).toBeInTheDocument()
+    const last = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)!
+    expect(JSON.parse(last[1]!.body as string)).toEqual({ provider_connection_id: 1, model: 'gpt-4.1-mini', reasoning_effort: null })
+  })
+
   it('uses a typed model ID for providers that cannot list models', async () => {
     const fetchMock = mockServer({
       'GET /api/users/me/agent/model': { status: 404, body: { detail: 'Agent model is not configured' } },

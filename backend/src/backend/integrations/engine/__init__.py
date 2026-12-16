@@ -22,7 +22,7 @@ from phoson_agent import (
 )
 from phoson_agent._internals import to_result_text
 from phoson_llm import build_chat
-from phoson_llm.schemas.inputs import Message, ModelConfig
+from phoson_llm.schemas.inputs import REASONING_EFFORTS, Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine.sandbox_tools import (
@@ -128,6 +128,8 @@ class EngineConfig:
     allow_task_creation: bool = field(default=True, repr=False)
     # The user's tool policies by tool name ("allow", "ask" or "deny"); unlisted tools are allowed.
     tool_policies: Mapping[str, str] = field(default_factory=dict, repr=False)
+    # low…max, or None for the model's own default. Adapters without the setting ignore it.
+    reasoning_effort: str | None = None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EngineConfig":
@@ -189,8 +191,10 @@ class EngineRuntime:
                  sandbox_enabled: bool | None = None, root_enabled: bool = False, questions_enabled: bool = False,
                  github_enabled: bool = False,
                  task_tool_enabled: bool = False,
-                 memory_enabled: bool = False, policies: Mapping[str, str] | None = None) -> None:
+                 memory_enabled: bool = False, policies: Mapping[str, str] | None = None,
+                 reasoning_effort: str | None = None) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
+        self._reasoning_effort = reasoning_effort if reasoning_effort in REASONING_EFFORTS else None
         self._tools = tools or []
         self._policies = PolicyMiddleware(policies or {})
         self._agent = agent
@@ -236,7 +240,8 @@ class EngineRuntime:
                    sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
                    questions_enabled=ASK_USER in names, github_enabled=any(name in names for name in GITHUB_TOOL_NAMES),
                    task_tool_enabled=task_tool is not None and task_tool.name in names,
-                   memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies)
+                   memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies,
+                   reasoning_effort=config.reasoning_effort)
 
     @staticmethod
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
@@ -300,6 +305,7 @@ class EngineRuntime:
             result = await self._engine.run(conversation, ModelConfig(
                 model=self._model,
                 system=self._prompt(context),
+                reasoning_effort=self._reasoning_effort,
             ))
         except ApprovalNeeded as pending:
             # Only the worker can pause a run for an approval.
@@ -331,6 +337,7 @@ class EngineRuntime:
         stream = self._engine.stream(conversation, ModelConfig(
             model=self._model,
             system=self._prompt(context),
+            reasoning_effort=self._reasoning_effort,
         ))
         try:
             async for event in stream:

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@/lib/reasoning'
 import type { ReplyPart } from '@/features/chat/reply-parts'
 /*
  * Minimal client for the Phoson server API. Requests go to `/api`, which Vite
@@ -548,7 +549,14 @@ export type ProviderConnectionUpdate = { name?: string; api_key?: string; base_u
 
 export type ProviderModel = { id: string; name: string }
 
-export type AgentModel = { provider_connection_id: number; provider_connection_name: string; provider: ProviderId; model: string }
+export type AgentModel = {
+  provider_connection_id: number
+  provider_connection_name: string
+  provider: ProviderId
+  model: string
+  /** low…max, or null for the model's own default. */
+  reasoning_effort?: ReasoningEffort | null
+}
 
 export const getProviderCatalog = () => request<ProviderCatalogEntry[]>('/providers/catalog')
 
@@ -579,8 +587,12 @@ export async function getAgentModel(): Promise<AgentModel | null> {
   }
 }
 
-export const setAgentModel = (connectionId: number, model: string) =>
-  request<AgentModel>('/users/me/agent/model', { method: 'PUT', body: JSON.stringify({ provider_connection_id: connectionId, model }) })
+/** Leaving reasoningEffort out keeps the current level; null hands it back to the model. */
+export const setAgentModel = (connectionId: number, model: string, reasoningEffort?: ReasoningEffort | null) =>
+  request<AgentModel>('/users/me/agent/model', {
+    method: 'PUT',
+    body: JSON.stringify({ provider_connection_id: connectionId, model, ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }) }),
+  })
 
 /*
  * ChatGPT sign-in with a device code. The server holds the OAuth tokens; the browser
