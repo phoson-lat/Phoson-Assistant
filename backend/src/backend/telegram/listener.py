@@ -18,25 +18,21 @@ from sqlalchemy import select
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
+from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
+from backend.telegram.delivery import Deliverer
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
 
 logger = logging.getLogger(__name__)
 
 POLL_TIMEOUT = 25
 REFRESH_SECONDS = 5
-NOT_YET = "Chatting with your agent from Telegram is coming soon. This chat is linked, and will get its replies."
 
 # Handles an update from the linked chat, inside the update's transaction; returns replies to send.
 ChatHandler = Callable[..., list[Reply]]
 
 
-def _linked_chat_placeholder(session, bot: TelegramBot, update: dict) -> list[Reply]:
-    message = update.get("message") or {}
-    return [Reply(bot.chat_id, NOT_YET)] if message.get("text") and bot.chat_id is not None else []
-
-
-def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = _linked_chat_placeholder,
+def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = handle_chat,
                    sessions=None) -> list[Reply]:
     """Handle one update and move the bot's offset past it, in one transaction."""
     sessions = sessions or SessionLocal
@@ -70,7 +66,7 @@ def send(api: BotApi, replies: list[Reply]) -> None:
 class BotListener(threading.Thread):
     """Polls one bot until it is removed or the listener stops."""
 
-    def __init__(self, bot_row_id: int, on_chat: ChatHandler = _linked_chat_placeholder,
+    def __init__(self, bot_row_id: int, on_chat: ChatHandler = handle_chat,
                  api_factory: Callable[[str], BotApi] = BotApi, sessions=None):
         super().__init__(name=f"telegram-bot-{bot_row_id}", daemon=True)
         self.bot_row_id = bot_row_id
@@ -138,8 +134,9 @@ class BotListener(threading.Thread):
             self._api.close()
 
 
-def run_listener(on_chat: ChatHandler = _linked_chat_placeholder) -> None:
+def run_listener(on_chat: ChatHandler = handle_chat) -> None:
     listeners: dict[int, BotListener] = {}
+    Deliverer().start()
     logger.info("Telegram listener started")
     while True:
         try:

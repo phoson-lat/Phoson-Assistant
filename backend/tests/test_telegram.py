@@ -117,3 +117,28 @@ class LinkingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FormatTests(unittest.TestCase):
+    def test_markdown_becomes_the_html_telegram_accepts(self):
+        from backend.telegram.format import to_html
+        self.assertEqual(to_html("# Plan\n**Bold**, *it*, `a<b` & ~~old~~"),
+                         "<b>Plan</b>\n<b>Bold</b>, <i>it</i>, <code>a&lt;b</code> &amp; <s>old</s>")
+        self.assertEqual(to_html("- [docs](https://x.dev?a=1&b=2)\n- [report](out/report.html)"),
+                         '• <a href="https://x.dev?a=1&amp;b=2">docs</a>\n• report (<code>out/report.html</code>)')
+        self.assertEqual(to_html("```python\nif a < b:\n    pass\n```"),
+                         '<pre><code class="language-python">if a &lt; b:\n    pass</code></pre>')
+        # Files the agent shows live in the web app; arithmetic and snake_case stay as written.
+        self.assertEqual(to_html("![Revenue](out/chart.png) 2*3*4 my_var_name"), "🖼 Revenue 2*3*4 my_var_name")
+        self.assertEqual(to_html("<script>x</script>"), "&lt;script&gt;x&lt;/script&gt;")
+
+    def test_long_replies_split_between_blocks_and_never_inside_code(self):
+        from backend.telegram.format import split
+        text = "\n\n".join(f"Paragraph {i} " + "word " * 150 for i in range(10))
+        pieces = split(text, size=2000)
+        self.assertGreater(len(pieces), 1)
+        self.assertTrue(all(len(piece) <= 2000 for piece in pieces))
+        self.assertEqual(" ".join(" ".join(pieces).split()), " ".join(text.split()))
+        code = "```\n" + "\n".join(f"line {i}" for i in range(600)) + "\n```"
+        for piece in split(code, size=1500):
+            self.assertEqual(piece.count("```") % 2, 0, piece[:40])

@@ -11,7 +11,10 @@ from sqlalchemy import create_engine, delete
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from backend.models.telegram import TelegramBot
+from backend.models.conversation import Conversation, Message
+from backend.models.telegram import TelegramBot, TelegramDelivery
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import Base, User
 from backend.telegram.client import TelegramError
 from backend.telegram import linking
@@ -52,8 +55,11 @@ class FakeApi:
     def get_updates(self, offset, timeout=25):
         return [update for update in self.updates if update["update_id"] >= offset]
 
-    def send_message(self, chat_id, text, reply_markup=None):
+    def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
         self.sent.append((chat_id, text))
+
+    def send_chat_action(self, chat_id, action="typing"):
+        self.sent.append((chat_id, f"<{action}>"))
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
@@ -88,8 +94,8 @@ class PostgreSQLTelegramTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            session.execute(delete(TelegramBot))
-            session.execute(delete(User))
+            for model in (TelegramDelivery, TelegramBot, WorkerTaskEvent, WorkerTask, Message, Conversation, User):
+                session.execute(delete(model))
             users = [User(display_name=name, email=f"{secrets.token_hex(6)}@example.org", password_hash="x") for name in ("Owner", "Other")]
             session.add_all(users)
             session.flush()
@@ -162,6 +168,72 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         switched = self.client.put("/telegram/bot", json={"token": OTHER_TOKEN}).json()
         self.assertEqual(switched["bot"]["username"], "other_bot")
         self.assertIsNone(switched["chat"])
+
+
+    def linked_bot(self) -> int:
+        self.client.put("/telegram/bot", json={"token": TOKEN})
+        with self.sessions.begin() as session:
+            bot = session.query(TelegramBot).one()
+            bot.chat_id, bot.chat_name, bot.linked_at = 42, "Ada", datetime.now(UTC) - timedelta(minutes=1)
+            return bot.id
+
+    def say(self, row_id, update_id, text):
+        from backend.telegram.listener import process_update
+        update = {"update_id": update_id, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42}, "text": text}}
+        return [reply.text for reply in process_update(row_id, update, sessions=self.sessions)]
+
+    def test_messages_from_the_linked_chat_go_to_the_agent_in_one_conversation(self):
+        from backend.telegram import chat
+        row_id = self.linked_bot()
+        self.assertEqual(self.say(row_id, 1, "Check my open pull requests"), [])
+        self.assertEqual(self.say(row_id, 2, "and the failing build"), [])
+        with self.sessions() as session:
+            tasks = session.query(WorkerTask).order_by(WorkerTask.id).all()
+            self.assertEqual([task.payload for task in tasks], [{"channel": "telegram"}] * 2)
+            self.assertEqual(len({task.conversation_id for task in tasks}), 1)
+            conversation = session.get(Conversation, tasks[0].conversation_id)
+            self.assertEqual((conversation.user_id, conversation.title), (self.user_id, "Telegram · Check my open pull requests"))
+            first = tasks[0].conversation_id
+        # /new starts another conversation; the web app shows both.
+        self.assertEqual(self.say(row_id, 3, "/new"), [chat.NEW_CONVERSATION])
+        self.say(row_id, 4, "Hello again")
+        with self.sessions() as session:
+            self.assertNotEqual(session.query(WorkerTask).order_by(WorkerTask.id.desc()).first().conversation_id, first)
+        for update_id in range(5, 9):
+            self.say(row_id, update_id, f"more {update_id}")
+        self.assertEqual(self.say(row_id, 9, "one too many"), [chat.BUSY])
+        self.assertEqual(self.say(row_id, 10, "/start"), [chat.GREETING])
+
+    def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
+        from backend.telegram.delivery import Deliverer
+        row_id = self.linked_bot()
+        self.say(row_id, 1, "Summarize")
+        self.say(row_id, 2, "Then this")
+        with self.sessions.begin() as session:
+            done, failed = session.query(WorkerTask).order_by(WorkerTask.id).all()
+            done.status, done.attempts = "running", 1
+            failed.status, failed.attempts = "failed", 1
+            session.add_all([
+                WorkerTaskEvent(worker_task_id=failed.id, sequence=1, attempt=1, type="assistant.delta", data={"content": "Half"}),
+                WorkerTaskEvent(worker_task_id=failed.id, sequence=2, attempt=1, type="task.failed", data={"reason": "error", "detail": "Model timed out"}),
+            ])
+            done_id = done.id
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        deliverer.deliver_once()
+        # The first run is still working: the chat shows typing, and the later failure waits for nothing.
+        self.assertIn((42, "<typing>"), FakeApi.sent)
+        self.assertIn((42, "Half\n\n⚠️ This reply failed: Model timed out"), FakeApi.sent)
+        with self.sessions.begin() as session:
+            done = session.get(WorkerTask, done_id)
+            done.status = "done"
+            session.add(WorkerTaskEvent(worker_task_id=done_id, sequence=1, attempt=1, type="assistant.completed",
+                                        data={"content": "**Three** things changed."}))
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(FakeApi.sent, [(42, "<b>Three</b> things changed.")])
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(FakeApi.sent, [])
 
 
 if __name__ == "__main__":

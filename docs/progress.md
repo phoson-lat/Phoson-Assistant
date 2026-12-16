@@ -77,7 +77,9 @@
 - Each user connects their own bot from BotFather on the Channels page (`PUT /api/telegram/bot`): the token is checked with `getMe`, any webhook is removed, and the token is stored encrypted with `PHOSON_CREDENTIAL_KEY` (`telegram_bots`, migration 0029). One bot belongs to one account.
 - Linking: `POST /api/telegram/link` makes a one-time `t.me/<bot>?start=<code>` link valid for 10 minutes (only the code's digest is stored). The private chat that sends it becomes the linked chat; other chats are told the bot is private, and groups get no answer. `DELETE /api/telegram/link` unlinks; `DELETE /api/telegram` removes the bot.
 - The `telegram` service (`python -m backend.telegram`) long-polls every bot, so it needs no public URL or extra port. Each update is handled in one transaction with the bot's offset, so a restart never handles one twice. The bot token is in every request URL, so the client never logs URLs or raises transport errors with them. The Channels page warns when the listener has not polled in the last 90 seconds.
-- Chatting with the primary agent from Telegram, notifications, and approvals come next; the linked chat gets a placeholder answer until then.
+- Text from the linked chat goes to the primary agent like a web chat message, in the bot's current conversation (`telegram_bots.conversation_id`, migration 0030; titled "Telegram · …" and visible in the web app). `/new` starts another conversation, `/start` greets. Messages sent while the agent works wait their turn (at most 5); files and voice notes are not read yet.
+- Replies are found from the database rather than pushed by the worker: a finished run queued from Telegram (payload `channel: telegram`) that is not in `telegram_deliveries` is sent and recorded, so each goes out once across restarts. Failed and stopped runs send what was written with a note. Markdown is converted to Telegram's HTML subset (falling back to plain text if refused) and long replies are split between blocks, never inside code. The chat shows "typing" while a run works.
+- Notifications from other agents and approvals with inline buttons come next.
 
 ### Sandbox
 
