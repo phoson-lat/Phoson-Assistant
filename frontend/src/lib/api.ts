@@ -271,6 +271,8 @@ export type ServerMessage = {
   parts?: ReplyPart[] | null
   /** Files the user attached to this message. */
   attachments?: Attachment[]
+  /** For replies: the tokens and estimated cost of the run that wrote it. */
+  usage?: MessageUsage | null
 }
 
 export type Attachment = {
@@ -709,3 +711,53 @@ export const startTelegramLink = () => request<TelegramLink>('/telegram/link', {
 export const unlinkTelegramChat = () => request<TelegramStatus>('/telegram/link', { method: 'DELETE' })
 
 export const disconnectTelegram = () => request<null>('/telegram', { method: 'DELETE' })
+
+/* Usage */
+
+/** How the user pays for a model: per token, through a subscription, or not at all. */
+export type Billing = 'api' | 'subscription' | 'local'
+
+export type UsageTotals = {
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  tokens: number
+  cost_usd: number
+  /** Calls to per-token models with no known price; their cost is not in cost_usd. */
+  unpriced_calls: number
+}
+
+export type MessageUsage = UsageTotals & { model: string; billing: Billing | string }
+
+export type AgentUsage = UsageTotals & { agent_id: number | null; name: string | null; runs: number }
+
+export type ModelUsage = UsageTotals & { provider: string; model: string; billing: Billing | string }
+
+export type UsageSummary = {
+  days: number
+  since: string
+  timezone: string
+  runs: number
+  totals: UsageTotals
+  agents: AgentUsage[]
+  models: ModelUsage[]
+  daily: { date: string; tokens: number; cost_usd: number }[]
+}
+
+export type RunUsage = UsageTotals & {
+  worker_task_id: number | null
+  conversation_id: number | null
+  title: string | null
+  agent_id: number | null
+  agent_name: string | null
+  task_id: number | null
+  task_title: string | null
+  model: string
+  billing: Billing | string
+  started_at: string
+}
+
+export const getUsage = (days: number, signal?: AbortSignal) => request<UsageSummary>(`/usage?days=${days}`, { signal })
+export const getUsageRuns = (limit = 20, signal?: AbortSignal) => request<RunUsage[]>(`/usage/runs?limit=${limit}`, { signal })

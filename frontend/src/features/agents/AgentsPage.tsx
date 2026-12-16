@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, BookOpen, Cpu, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
+import { ArrowRight, BookOpen, ChartColumn, Cpu, Crown, Flag, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, StatusBadge, useNotice } from '@/components/page'
@@ -10,10 +10,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ApiError, createAgent, deleteAgent, getAgentMemory, listAgents, listProviderConnections, listProviderModels, saveAgentMemory, updateAgent,
-  type Agent, type AgentInput, type AgentMemory, type ProviderConnection, type ProviderModel,
+  ApiError, createAgent, deleteAgent, getAgentMemory, getUsage, listAgents, listProviderConnections, listProviderModels, saveAgentMemory, updateAgent,
+  type Agent, type AgentInput, type AgentMemory, type AgentUsage, type ProviderConnection, type ProviderModel,
 } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
+import { costLabel, formatTokens } from '@/lib/usage'
 import { cn } from '@/lib/utils'
 import { AgentAvatar, AgentPulse } from '@/features/tasks/task-ui'
 
@@ -35,11 +36,14 @@ const avatarStatus = (agent: Agent) => (agent.running_count > 0 ? 'running' : ag
 
 function AgentCard({
   agent,
+  spend,
   onEdit,
   onMemory,
   onDelete,
 }: {
   agent: Agent
+  /** What the agent's model calls used in the last 30 days, once loaded. */
+  spend?: AgentUsage | null
   onEdit: (agent: Agent) => void
   onMemory: (agent: Agent) => void
   onDelete: (agent: Agent) => Promise<void>
@@ -128,6 +132,23 @@ function AgentCard({
           'Default model'
         )}
       </p>
+
+      {spend !== undefined && (
+        <Link
+          to="?settings=usage"
+          className="mt-1.5 flex w-fit items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          title="Usage in the last 30 days"
+        >
+          <ChartColumn className="size-3 shrink-0" />
+          {spend ? (
+            <span className="tabular-nums">
+              <span className="text-foreground/80">{costLabel(spend)}</span> · {formatTokens(spend.tokens)} tokens in 30 days
+            </span>
+          ) : (
+            'No usage in 30 days'
+          )}
+        </Link>
+      )}
 
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4 text-xs">
         <span className={cn(working ? 'font-medium text-violet-soft' : 'text-muted-foreground')} style={working ? shimmerTextStyle : undefined}>
@@ -471,6 +492,7 @@ export default function AgentsPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const [dialog, setDialog] = useState<{ open: boolean; agent?: Agent }>({ open: false })
   const [memoryOf, setMemoryOf] = useState<Agent | undefined>()
+  const [spend, setSpend] = useState<Map<number, AgentUsage> | null>(null)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -485,6 +507,14 @@ export default function AgentsPage() {
         setLoadError(error instanceof Error ? error.message : 'Could not load agents.')
         setLoad('error')
       })
+    return () => abort.abort()
+  }, [reloadKey])
+
+  useEffect(() => {
+    const abort = new AbortController()
+    getUsage(30, abort.signal)
+      .then(summary => setSpend(new Map(summary.agents.flatMap(item => (item.agent_id === null ? [] : [[item.agent_id, item] as const])))))
+      .catch(() => {})
     return () => abort.abort()
   }, [reloadKey])
 
@@ -556,7 +586,7 @@ export default function AgentsPage() {
         <>
           <ul aria-label="Agents" className="phoson-stagger mt-8 grid gap-3 md:grid-cols-2">
             {agents.map(agent => (
-              <AgentCard key={agent.id} agent={agent} onEdit={item => setDialog({ open: true, agent: item })} onMemory={setMemoryOf} onDelete={onDelete} />
+              <AgentCard key={agent.id} agent={agent} spend={spend ? (spend.get(agent.id) ?? null) : undefined} onEdit={item => setDialog({ open: true, agent: item })} onMemory={setMemoryOf} onDelete={onDelete} />
             ))}
           </ul>
           {agents.length <= 1 && (

@@ -83,6 +83,15 @@
 - Approvals from any of the user's agents arrive in the linked chat with inline buttons: Approve and Reject for a tool call (with its command or arguments), or one button per option plus Skip for a single-choice `ask_user` question. A press decides through the same service as the web app (`approvals/decisions.py`) and rewrites the message with the outcome; an approval decided in the web app has its message rewritten and its buttons removed (`telegram_deliveries.message_id`, migration 0031). While the Telegram conversation's run waits on a question that takes a written answer, a text message answers it instead of queueing. Questions with several parts or multiple choice are answered in the web app.
 - Results and failures of delegated task runs are sent labeled by agent and task (clipped to 1,500 characters). Only what started after the chat was linked is sent. The Delivery preferences on the Channels page are still a preview.
 
+### Usage and spend
+
+- Every model call of a run is recorded with its input, output and cache tokens, the estimated cost from the engine's price table (or the cost the provider reports, as OpenRouter does), and how the model is billed: per token, through a subscription (ChatGPT), or local (Ollama, vLLM). Calls to a per-token model without a known price are counted as unpriced, so totals read as a lower bound instead of free.
+- Usage is recorded as each call finishes, so runs that pause for an approval, are stopped or fail still count. Records stay when their conversation, task or agent is deleted.
+- Each reply in the chat shows its tokens and cost, with input, output, cache, model calls, model and billing a click away.
+- Settings → Usage shows the last 7, 30 or 90 days (in the user's timezone): estimated cost, tokens and runs, a bar per day, spend per agent and per model, and the latest runs.
+- Each agent card shows its last 30 days of spend.
+- API: `GET /api/usage?days=N` and `GET /api/usage/runs?limit=N`; messages carry `usage` for replies.
+
 ### Sandbox
 
 - The sandbox runs as the unprivileged `phos` user (home `/home/phos`) with tooling for code, data, and media (git, ripgrep, jq, sqlite, ffmpeg, imagemagick, and more). Besides commands (now with `stdin`, so file contents are not bound by the per-argument limit), it writes, downloads, and lists files in its home, always as `phos` in a child process.
@@ -133,7 +142,7 @@
 
 ### Database migrations
 
-`0001` through `0027` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0032` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -151,12 +160,17 @@
 - `0025_github_task_trigger`: adds `delegated_tasks.github_filter` for tasks woken by GitHub events.
 - `0026_failed_replies`: adds `messages.failure` for replies that failed after the agent used tools.
 - `0027_attachment_source_path`: adds `message_attachments.source_path`, the sandbox path a shared file came from.
+- `0028_reasoning_effort`: adds `user_agent_models.reasoning_effort`.
+- `0029_telegram_bots`: adds `telegram_bots`, one bot and linked chat per user.
+- `0030_telegram_chat`: adds `telegram_bots.conversation_id` and `telegram_deliveries`.
+- `0031_telegram_message_ids`: adds `telegram_deliveries.message_id`.
+- `0032_usage_records`: adds `usage_records`, the tokens and estimated cost of every model call.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **208 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **239 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **215 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **221 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work
@@ -167,6 +181,7 @@
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.
 - Reassigning a task to another agent is not supported. Agent memory is a single document; there is no search or episodic memory.
 - No agent-to-agent Peers integration yet.
+- OpenRouter calls record no tokens and an unknown cost: phoson-engine-minimal 0.66.0 drops the usage OpenRouter sends with its last content chunk ([phoson-engine-minimal#340](https://github.com/phoson-lat/phoson-engine-minimal/issues/340)).
 - `docs/proposal.md` is still in Spanish and should be migrated to English in a dedicated documentation change.
 - Production deployment still requires hardening, secrets management, abuse controls, and a single public HTTPS port (443).
 

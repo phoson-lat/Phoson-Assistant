@@ -1,6 +1,8 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.schemas.usage import MessageUsage
+
 
 class ConversationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -47,3 +49,5 @@ class MessageResult(BaseModel):
     # For assistant replies that used tools: the reply's text and tool calls in order.
     parts: list[dict] | None = None
     attachments: list[AttachmentView] = Field(default_factory=list)
+    # For assistant replies: the tokens and estimated cost of the run that wrote it.
+    usage: MessageUsage | None = None

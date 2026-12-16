@@ -39,7 +39,7 @@ const titleFrom = (text: string) => {
 
 function toChatMessage(message: ServerMessage): ChatMessage {
   return message.role === 'assistant'
-    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at), stopped: message.stopped, failure: message.failure }
+    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at), stopped: message.stopped, failure: message.failure, usage: message.usage }
     : { id: String(message.id), role: 'user', text: message.content, time: timeLabel(message.created_at) }
 }
 

@@ -237,6 +237,20 @@ describe('LiveChat', () => {
     expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
   })
 
+  it('shows what each reply used, with the detail a click away', async () => {
+    rememberConversation()
+    const usage = { calls: 2, input_tokens: 1200, output_tokens: 400, cache_read_tokens: 500, cache_write_tokens: 0, tokens: 2100, cost_usd: 0.0125, unpriced_calls: 0, model: 'anthropic/claude-sonnet-4-6', billing: 'api' }
+    mockServer({
+      'GET /api/conversations/7/messages': ok([userMessage(11, 'Hi'), { ...agentMessage(12, 'Hello!'), usage }]),
+    })
+    renderChat('/chat/7')
+    const chip = await screen.findByRole('button', { name: 'Usage: 2.1k tokens, $0.0125' })
+    fireEvent.click(chip)
+    expect(await screen.findByText('Usage of this reply')).toBeInTheDocument()
+    expect(screen.getByText('claude-sonnet-4-6')).toBeInTheDocument()
+    expect(screen.getByText('Pay per token')).toBeInTheDocument()
+  })
+
   it('says a reply was stopped when reopening its conversation', async () => {
     rememberConversation()
     mockServer({

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 from phoson_agent import (
-    AgentDoneEvent, AgentEngine, AgentErrorEvent, AgentTokenEvent, AgentTool,
+    AgentDoneEvent, AgentEngine, AgentErrorEvent, AgentStepDoneEvent, AgentTokenEvent, AgentTool,
     AgentToolComposingEvent, AgentToolStartEvent, AgentToolDoneEvent,
 )
 from phoson_agent._internals import to_result_text
@@ -322,7 +322,8 @@ class EngineRuntime:
 
         Tool events are dicts: ``tool.composing`` while the model is still
         generating a call, ``tool.started`` when it executes (with its parsed
-        arguments) and ``tool.completed`` with its outcome. Callers are
+        arguments) and ``tool.completed`` with its outcome. Each model call
+        ends with a ``usage`` dict: its tokens and estimated cost. Callers are
         responsible for bounding what they persist or forward.
         """
         if self._closed:
@@ -357,6 +358,10 @@ class EngineRuntime:
                     yield {"type": "tool.completed", "tool": event.tool_name, "call_id": event.tool_call_id,
                            "index": event.index, "label": event.label, "success": event.error is None,
                            "duration_ms": event.duration_ms, "result": event.result, "error": event.error}
+                elif isinstance(event, AgentStepDoneEvent):
+                    usage = _usage(event.step)
+                    if usage is not None:
+                        yield usage
                 elif isinstance(event, AgentErrorEvent):
                     raise RuntimeError(event.message)
                 elif isinstance(event, AgentDoneEvent):
@@ -413,6 +418,24 @@ class EngineRuntime:
 
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
+
+
+def _usage(step: Any) -> dict | None:
+    """The tokens and estimated cost of a finished model call, or None for a tool step."""
+    if getattr(step, "kind", None) != "llm":
+        return None
+    usage = step.usage
+    return {
+        "type": "usage",
+        "model": step.model or "",
+        "input_tokens": int(getattr(usage, "input", 0) or 0),
+        "output_tokens": int(getattr(usage, "output", 0) or 0),
+        "cache_read_tokens": int(getattr(usage, "cache_read", 0) or 0),
+        "cache_write_tokens": int(getattr(usage, "cache_write", 0) or 0),
+        "cost_usd": float(step.cost_usd or 0.0),
+        # False when the provider sent no usage for the call: its tokens and cost are then unknown.
+        "reported": usage is not None,
+    }
 
 
 __all__ = ["EngineConfig", "EngineRuntime"]

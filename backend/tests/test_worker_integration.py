@@ -210,6 +210,52 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             self.assertEqual(tools[2].data, {"tool": "bash", "index": 0, "call_id": "call-1",
                                              "success": False, "duration_ms": 7, "error": "boom"})
 
+    def test_usage_of_each_model_call_is_recorded_and_reported(self):
+        from backend.api import usage as usage_api
+        from backend.models.usage import UsageRecord
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+
+        class Runtime:
+            async def stream_events(self, history):
+                yield {"type": "usage", "model": "priced-model", "input_tokens": 1200, "output_tokens": 300,
+                       "cache_read_tokens": 500, "cache_write_tokens": 0, "cost_usd": 0.0125}
+                yield "Done"
+                yield {"type": "usage", "model": "mystery-model", "input_tokens": 100, "output_tokens": "bad",
+                       "cache_read_tokens": -5, "cost_usd": 0.0}
+                yield {"type": "usage", "model": "priced-model", "cost_usd": 0.0, "reported": False}
+
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(asyncio.run(worker.process_one(Runtime())))
+        with self.sessions() as session:
+            records = session.scalars(select(UsageRecord).order_by(UsageRecord.id)).all()
+            self.assertEqual([(r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cost_known)
+                              for r in records],
+                             [("priced-model", 700, 300, 500, True), ("mystery-model", 100, 0, 0, False), ("priced-model", 0, 0, 0, False)])
+            self.assertEqual({r.user_id for r in records}, {self.user_id})
+            self.assertEqual({r.conversation_id for r in records}, {conversation_id})
+
+        messages = self.client.get(f"/conversations/{conversation_id}/messages").json()
+        self.assertIsNone(messages[0]["usage"])
+        reply = messages[1]["usage"]
+        self.assertEqual((reply["calls"], reply["tokens"], reply["cost_usd"], reply["unpriced_calls"]), (3, 1600, 0.0125, 2))
+
+        with patch.object(usage_api, "SessionLocal", self.sessions):
+            summary = self.client.get("/usage?days=7").json()
+            runs = self.client.get("/usage/runs").json()
+        self.assertEqual((summary["runs"], summary["totals"]["tokens"], summary["totals"]["cost_usd"]), (1, 1600, 0.0125))
+        self.assertEqual(sorted(m["model"] for m in summary["models"]), ["mystery-model", "priced-model"])
+        self.assertEqual(len(summary["daily"]), 1)
+        self.assertEqual(summary["daily"][0]["tokens"], 1600)
+        self.assertEqual([(r["title"], r["calls"], r["tokens"]) for r in runs], [("Integration", 3, 1600)])
+
+        self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
+            id=self.user_id + 10000, display_name="Other", email="other@example.org", is_admin=False)
+        with patch.object(usage_api, "SessionLocal", self.sessions):
+            self.assertEqual(self.client.get("/usage").json()["runs"], 0)
+            self.assertEqual(self.client.get("/usage/runs").json(), [])
+
     def test_failure_retries_until_exhausted(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id)

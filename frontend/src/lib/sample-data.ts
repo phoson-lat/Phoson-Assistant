@@ -4,6 +4,8 @@
  * (Agent, Task, TaskExecution, Approval, Policy, channel threads).
  */
 
+import type { MessageUsage } from '@/lib/api'
+
 /* ── Agents ──────────────────────────────────────────────────────────────── */
 
 export type AgentStatus = 'Active' | 'Draft'
@@ -39,7 +41,7 @@ export type ApprovalRequest = { id: string; action: string; detail: string; risk
 
 export type ChatMessage =
   | { id: string; role: 'user'; text: string; time: string }
-  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest; stopped?: boolean; failure?: string | null }
+  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest; stopped?: boolean; failure?: string | null; usage?: MessageUsage | null }
 
 export type Thread = {
   id: string

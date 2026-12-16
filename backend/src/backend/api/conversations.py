@@ -11,6 +11,8 @@ from backend.models.worker_task import WorkerTask
 from backend.schemas.auth import CurrentUser
 from backend.integrations.engine.turns import display_parts
 from backend.worker_status import PENDING
+from backend.usage import by_worker_task
+from backend.schemas.usage import MessageUsage
 from backend.schemas.conversation import AttachmentView, ConversationCreate, ConversationResult, MessageCreate, MessageResult
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -117,11 +119,20 @@ def list_messages(conversation_id: int, user: CurrentUser = Depends(current_user
                 MessageAttachment.conversation_id == conversation_id, MessageAttachment.message_id.is_not(None))
                 .order_by(MessageAttachment.id)):
             attached.setdefault(item.message_id, []).append(item)
+        # A run answers the user message it was queued for, so a reply's usage is that of the run
+        # of the user message before it.
+        runs = dict(session.execute(select(WorkerTask.message_id, WorkerTask.id).where(
+            WorkerTask.conversation_id == conversation_id)).all())
+        usage = by_worker_task(session, runs.values())
         results = []
+        asked: int | None = None
         for message in messages:
+            if message.role == "user":
+                asked = message.id
+            spent = usage.get(runs.get(asked)) if message.role == "assistant" and asked is not None else None
             parts, files = _with_shared_files(display_parts(message.turn), attached.get(message.id, []))
             results.append(MessageResult.model_validate(message, from_attributes=True).model_copy(
-                update={"parts": parts, "attachments": files}))
+                update={"parts": parts, "attachments": files, "usage": MessageUsage(**spent) if spent else None}))
         return results
 
 

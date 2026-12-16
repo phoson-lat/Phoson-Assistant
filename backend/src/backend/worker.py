@@ -46,6 +46,7 @@ from backend.integrations.engine.turns import EDIT_ARGS_PREVIEW_CHARS, EDIT_TOOL
 from backend.models.approval import Approval
 from backend.tasks.cancel import finish_cancelled, streamed_text
 from backend.tasks.service import enqueue_message
+from backend.usage import record_usage
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -475,6 +476,16 @@ def _tool_event(task_id: int, token: str, event: dict) -> bool:
         return True
 
 
+def _usage(task_id: int, event: dict, config: EngineConfig | None) -> None:
+    """Record what a model call used. Spend is real even if the run is stopped, so no claim check."""
+    try:
+        with SessionLocal.begin() as session:
+            record_usage(session, task_id, event, provider=config.provider if config else "",
+                         agent_id=config.agent_id if config else None)
+    except Exception:  # noqa: BLE001 - the reply matters more than its accounting
+        logger.warning("Could not record usage task_id=%s", task_id, exc_info=True)
+
+
 def _complete(task_id: int, token: str, conversation_id: int, response: str, turn: list | None = None) -> bool:
     with SessionLocal.begin() as session:
         task = session.scalar(select(WorkerTask).where(
@@ -779,6 +790,9 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             else:
                 stream = stream_method(stream_history)
             async for delta in stream:
+                if isinstance(delta, dict) and delta.get("type") == "usage":
+                    await asyncio.to_thread(_usage, task_id, delta, config)
+                    continue
                 if isinstance(delta, dict) and delta.get("type") == "approval.requested":
                     requested.append(delta)
                     continue

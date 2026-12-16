@@ -11,6 +11,7 @@ import { useThrottledValue } from '@/lib/use-throttled-value'
 import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
 import { AttachmentPreview, PendingFiles, addFiles } from './attachments'
+import { UsageChip } from './usage-chip'
 
 /* Chat building blocks shared by the live chat and the sample-data preview. */
 
@@ -208,6 +209,7 @@ export function Message({
       {message.failure && <TurnError message={describeFailure('stopped_after_tools', message.failure)} />}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
+        {message.usage && message.usage.calls > 0 && <UsageChip usage={message.usage} />}
         {message.stopped && (
           <span className="inline-flex items-center gap-1 rounded-full border border-[var(--dashboard-border)] px-1.5 py-px text-[0.62rem] text-muted-foreground">
             <Square className="size-2 fill-current" aria-hidden />
