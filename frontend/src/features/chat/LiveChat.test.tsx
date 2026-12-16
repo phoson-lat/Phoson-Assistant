@@ -146,6 +146,7 @@ describe('LiveChat', () => {
     // The reply stays, marked as stopped, with the tool call it had started.
     expect(await screen.findByText('Stopped')).toBeInTheDocument()
     expect(screen.getByText('Once upon')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /1 tool used/ }))
     expect(screen.getByText('· ls -la')).toBeInTheDocument()
     expect(screen.queryByText('You stopped this reply. Send a message to continue.')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Shorter, please' } })
@@ -185,6 +186,7 @@ describe('LiveChat', () => {
     })
     // The text from before the pause is still there: the reply continued rather than restarting.
     expect(await screen.findByText(/Cleaning up/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /1 tool used/ }))
     expect(screen.getByText('· rm -rf build')).toBeInTheDocument()
     await act(async () => {
       stream.push(sse(9, 'assistant.completed', { attempt: 1, content: 'Cleaning up. Done.' }))
@@ -227,6 +229,10 @@ describe('LiveChat', () => {
     })
     renderChat('/chat/7')
     expect(await screen.findByText('There are two.')).toBeInTheDocument()
+    // Earlier calls come back folded; a click shows them.
+    const tools = screen.getByRole('button', { name: /1 tool used/ })
+    expect(tools).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(tools)
     expect(screen.getByText('· ls -la')).toBeInTheDocument()
     expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
   })
@@ -383,8 +389,11 @@ describe('LiveChat', () => {
       await act(async () => stream.push(sse(3, 'tool.started', { tool: 'sandbox_exec', call_id: 'c1', index: 0, args: lsArgs, args_truncated: false, attempt: 1 })))
       expect(await screen.findByText('running command')).toBeInTheDocument()
       expect(screen.getByRole('status')).toHaveTextContent(/^Working/)
-      expect(screen.getByText('· ls -la')).toBeInTheDocument()
-      expect(screen.getByLabelText('Running')).toBeInTheDocument()
+      // Folded while the agent works: one line counting calls by tool and naming the one in progress.
+      const group = screen.getByRole('button', { name: /Using tools/ })
+      expect(group).toHaveAttribute('aria-expanded', 'false')
+      expect(group).toHaveTextContent('sandbox_exec ×1')
+      expect(within(group).getByText('ls -la')).toBeInTheDocument()
       expect(screen.queryByText('preparing a tool call')).not.toBeInTheDocument()
 
       await act(async () => {
@@ -392,7 +401,7 @@ describe('LiveChat', () => {
         stream.push(sse(5, 'assistant.delta', { attempt: 1, content: 'Here are your files.' }))
       })
       expect(await screen.findByText('· 412ms')).toBeInTheDocument()
-      expect(screen.getByLabelText('Done')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /1 tool used/ })).toHaveTextContent('sandbox_exec ×1')
       // Text is arriving: no visible indicator, only the announcement.
       expect(screen.getByRole('status')).toHaveClass('sr-only')
 
@@ -402,6 +411,7 @@ describe('LiveChat', () => {
       })
       // The call stays with the finished reply, and expands to its output.
       await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: /1 tool used/ }))
       fireEvent.click(screen.getByRole('button', { name: /running command/ }))
       expect(screen.getByText(/file-0/)).toBeInTheDocument()
       expect(screen.queryByText(/file-8/)).not.toBeInTheDocument()
@@ -431,12 +441,12 @@ describe('LiveChat', () => {
       expect(summary).toHaveTextContent('sandbox_exec ×2')
       expect(summary).toHaveTextContent('✗ 1 error')
       expect(summary).toHaveTextContent('1.2s')
-      // Each call's detail shows without a click; the summary folds them.
-      expect(summary).toHaveAttribute('aria-expanded', 'true')
+      // Folded by default; a click shows each call and its failure.
+      expect(summary).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('· free -h')).not.toBeInTheDocument()
+      fireEvent.click(summary)
       expect(screen.getByText('Sandbox request failed: free not found')).toBeInTheDocument()
       expect(screen.getByText('· free -h')).toBeInTheDocument()
-      fireEvent.click(summary)
-      expect(screen.queryByText('· free -h')).not.toBeInTheDocument()
     })
 
     it('clears tool activity when an attempt fails and a new one starts', async () => {

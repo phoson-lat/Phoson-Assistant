@@ -4,6 +4,7 @@ import { Globe, Maximize2 } from 'lucide-react'
 import type { Attachment } from '@/lib/api'
 import { useAttachmentBlob } from './file-data'
 import { useOpenFile } from './file-viewer'
+import { htmlDocument, MAX_HTML_BYTES } from './html-document'
 
 /*
  * An HTML file in the chat, rendered: a live preview that opens the file viewer. The page
@@ -16,7 +17,7 @@ export function HtmlCard({ file }: { file: Attachment }) {
   const openFile = useOpenFile()
   useEffect(() => {
     let alive = true
-    if (blob) void blob.text().then(text => alive && setHtml(text))
+    if (blob) void blob.slice(0, MAX_HTML_BYTES).text().then(text => alive && setHtml(htmlDocument(text)))
     return () => {
       alive = false
     }

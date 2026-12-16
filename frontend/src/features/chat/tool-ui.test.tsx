@@ -69,6 +69,23 @@ describe('QuestionCard', () => {
   })
 })
 
+describe('Tool groups', () => {
+  it('stay folded while the agent works, counting calls by tool as they happen', () => {
+    const bash = (callId: string, status: 'running' | 'completed', command: string) =>
+      ({ kind: 'tool', tool: { callId, tool: 'bash', status, args: JSON.stringify({ command }) } }) as const
+    const { rerender } = render(<ReplyParts parts={[bash('b1', 'running', 'ls')]} streaming />)
+    const group = screen.getByRole('button', { name: /Using tools/ })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    expect(group).toHaveTextContent('bash ×1')
+    expect(group).toHaveTextContent('running command')
+    rerender(<ReplyParts parts={[bash('b1', 'completed', 'ls'), bash('b2', 'running', 'pwd')]} streaming />)
+    expect(screen.getByRole('button', { name: /Using tools/ })).toHaveTextContent('bash ×2')
+    expect(screen.getByRole('button', { name: /Using tools/ })).toHaveTextContent('pwd')
+    rerender(<ReplyParts parts={[bash('b1', 'completed', 'ls'), bash('b2', 'completed', 'pwd')]} />)
+    expect(screen.getByRole('button', { name: /2 tools used/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
 describe('Files from the agent', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -103,6 +120,7 @@ describe('File edits', () => {
         ]}
       />,
     )
+    fireEvent.click(screen.getByRole('button', { name: /2 tools used/ }))
     const diff = screen.getByRole('button', { name: /src\/hello\.py/ })
     expect(diff).toHaveAttribute('aria-expanded', 'false')
     expect(within(diff).getByText('+2')).toBeInTheDocument()

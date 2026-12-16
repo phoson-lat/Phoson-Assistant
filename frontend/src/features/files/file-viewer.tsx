@@ -7,6 +7,7 @@ import { formatBytes, useAttachmentBlob, useObjectUrl } from './file-data'
 import type { Attachment } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { fileKind, fileLanguage, type FileKind } from './file-kind'
+import { htmlDocument, MAX_HTML_BYTES } from './html-document'
 import { SpreadsheetView } from './spreadsheet'
 
 /*
@@ -47,16 +48,16 @@ const KIND_LABEL: Record<FileKind, string> = {
 const headerButton =
   'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.07]'
 
-function useText(blob: Blob | null) {
+function useText(blob: Blob | null, limit: number) {
   const [text, setText] = useState<string | null>(null)
   useEffect(() => {
     let alive = true
     setText(null)
-    if (blob) void blob.slice(0, TEXT_LIMIT).text().then(value => alive && setText(value))
+    if (blob) void blob.slice(0, limit).text().then(value => alive && setText(value))
     return () => {
       alive = false
     }
-  }, [blob])
+  }, [blob, limit])
   return text
 }
 
@@ -66,7 +67,7 @@ function useText(blob: Blob | null) {
  * navigate the app. Forms and popups stay off.
  */
 function HtmlFrame({ html, title }: { html: string; title: string }) {
-  return <iframe srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" className="h-full w-full border-0 bg-white" title={title} />
+  return <iframe srcDoc={htmlDocument(html)} sandbox="allow-scripts" referrerPolicy="no-referrer" className="h-full w-full border-0 bg-white" title={title} />
 }
 
 function TextView({ text, file, truncated }: { text: string; file: Attachment; truncated: boolean }) {
@@ -83,7 +84,8 @@ function TextView({ text, file, truncated }: { text: string; file: Attachment; t
 }
 
 function Body({ file, kind, blob, url, source }: { file: Attachment; kind: FileKind; blob: Blob; url: string; source: boolean }) {
-  const text = useText(kind === 'html' || kind === 'markdown' || kind === 'code' ? blob : null)
+  // A page cut short would break its scripts: HTML is read whole; source views stay bounded.
+  const text = useText(kind === 'html' || kind === 'markdown' || kind === 'code' ? blob : null, kind === 'html' ? MAX_HTML_BYTES : TEXT_LIMIT)
   if (kind === 'image') {
     return (
       <div className="flex h-full items-center justify-center overflow-auto p-4">
@@ -119,8 +121,9 @@ function Body({ file, kind, blob, url, source }: { file: Attachment; kind: FileK
     )
   }
   if (text === null) return <Loading />
-  const truncated = blob.size > TEXT_LIMIT
   if (kind === 'html' && !source) return <HtmlFrame html={text} title={file.filename} />
+  const shown = text.length > TEXT_LIMIT ? text.slice(0, TEXT_LIMIT) : text
+  const truncated = blob.size > TEXT_LIMIT
   if (kind === 'markdown' && !source) {
     return (
       <div className="h-full overflow-auto px-6 py-5 text-[0.9375rem]">
@@ -128,7 +131,7 @@ function Body({ file, kind, blob, url, source }: { file: Attachment; kind: FileK
       </div>
     )
   }
-  return <TextView text={text} file={file} truncated={truncated} />
+  return <TextView text={shown} file={file} truncated={truncated} />
 }
 
 /** The browser's PDF viewer, on a copy of the bytes typed as PDF whatever the file claimed. */

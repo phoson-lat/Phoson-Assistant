@@ -183,7 +183,7 @@ export function toolGroupSummary(tools: { tool: string; status: string; duration
   const counts = new Map<string, number>()
   for (const tool of tools) counts.set(tool.tool, (counts.get(tool.tool) ?? 0) + 1)
   const entries = [...counts.entries()]
-  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => `${name} ×${count}`)
   if (entries.length > SUMMARY_MAX_NAMES) names.push('…')
   return {
     count: tools.length,

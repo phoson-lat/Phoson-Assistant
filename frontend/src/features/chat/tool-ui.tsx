@@ -187,30 +187,50 @@ export function ComposingRow({ tool }: { tool: ToolCall }) {
  * Unlike Phoson-Desktop the rows stay visible by default so each call's detail
  * reads without a click; the header folds them.
  */
-export function ToolGroup({ tools, closed }: { tools: ToolCall[]; closed: boolean }) {
-  const [open, setOpen] = useState(true)
+/**
+ * A run of tool calls, folded by default: one line that counts the calls by tool as they
+ * happen (bash ×1, then bash ×2) and names the one in progress. A click shows each call.
+ */
+export function ToolGroup({ tools }: { tools: ToolCall[] }) {
+  const [open, setOpen] = useState(false)
   const summary = useMemo(() => toolGroupSummary(tools), [tools])
-  const settled = tools.every(tool => tool.status === 'completed' || tool.status === 'failed')
-  const rows = tools.map((tool, i) => (tool.status === 'composing' ? <ComposingRow key={`composing-${tool.index}-${i}`} tool={tool} /> : <ToolRow key={tool.callId || i} tool={tool} />))
-  if (!(closed && settled && tools.length > 1)) return <>{rows}</>
+  const active = [...tools].reverse().find(tool => tool.status === 'running' || tool.status === 'composing')
+  const settled = active === undefined
+  const current = active ? toolPresentation(active.tool) : null
+  const currentDetail = active && active.status === 'running' ? toolDetail(active.tool, active.args, active.argsTruncated) : ''
   return (
     <div className="my-1">
-      <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs dashboard-hover">
+      <button
+        type="button"
+        onClick={() => setOpen(value => !value)}
+        aria-expanded={open}
+        aria-busy={!settled || undefined}
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs dashboard-hover"
+      >
         <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        <Settings2 className="size-3 shrink-0 text-muted-foreground" />
-        <span className="shrink-0">
-          {summary.count} {summary.count === 1 ? 'tool' : 'tools'} used
-        </span>
-        <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
+        {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Loader2 className="size-3 shrink-0 animate-spin text-violet" />}
+        <span className="shrink-0">{settled ? `${summary.count} ${summary.count === 1 ? 'tool' : 'tools'} used` : 'Using tools'}</span>
+        <span className="min-w-0 shrink truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
+        {current && (
+          <span className="flex min-w-0 shrink-[2] items-center gap-1 text-muted-foreground" aria-live="polite">
+            <span className="shrink-0">·</span>
+            <span className="shrink-0" style={shimmerTextStyle}>{current.verb}</span>
+            {currentDetail && <span className="min-w-0 truncate font-mono text-[0.7rem]">{currentDetail}</span>}
+          </span>
+        )}
         {summary.errors > 0 && (
           <span className="shrink-0 font-mono text-[0.7rem] text-danger">
             · ✗ {summary.errors} {summary.errors === 1 ? 'error' : 'errors'}
           </span>
         )}
-        {summary.totalMs > 0 && <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(summary.totalMs)}</span>}
-        {summary.errors > 0 ? <AlertTriangle className="ml-auto size-3 shrink-0 text-danger" /> : <Check className="ml-auto size-3 shrink-0 text-success" />}
+        {settled && summary.totalMs > 0 && <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(summary.totalMs)}</span>}
+        {settled && (summary.errors > 0 ? <AlertTriangle className="ml-auto size-3 shrink-0 text-danger" /> : <Check className="ml-auto size-3 shrink-0 text-success" />)}
       </button>
-      {open && <div className="ml-3 border-l border-[var(--dashboard-border)] pl-1">{rows}</div>}
+      {open && (
+        <div className="ml-3 border-l border-[var(--dashboard-border)] pl-1">
+          {tools.map((tool, i) => (tool.status === 'composing' ? <ComposingRow key={`composing-${tool.index}-${i}`} tool={tool} /> : <ToolRow key={tool.callId || i} tool={tool} />))}
+        </div>
+      )}
     </div>
   )
 }
@@ -316,7 +336,7 @@ export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; s
   const last = parts.length - 1
   return (
     <>
-      {segments.map((segment, i) =>
+      {segments.map(segment =>
         segment.kind === 'approval' ? (
           segment.approval.tool === 'ask_user' ? (
             <QuestionCard key={`approval-${segment.approval.id}`} approval={segment.approval} />
@@ -326,7 +346,7 @@ export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; s
         ) : segment.kind === 'tools' ? (
           // Closed once text follows or the reply finished.
           <div key={`tools-${segment.index}`}>
-            <ToolGroup tools={segment.tools} closed={i < segments.length - 1 || !streaming} />
+            <ToolGroup tools={segment.tools} />
             <SharedFiles tools={segment.tools} />
           </div>
         ) : (

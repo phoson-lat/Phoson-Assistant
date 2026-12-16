@@ -210,7 +210,9 @@ describe('TasksPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Review pull requests/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Show trace' }))
     // The replay panel is swapped for the kept trace once the stream ends; query it afresh.
-    await waitFor(() => expect(within(screen.getByLabelText('Agent activity')).getByText(/gh pr list/)).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByLabelText('Agent activity')).getByRole('button', { name: /1 tool used/ })).toBeInTheDocument())
+    fireEvent.click(within(screen.getByLabelText('Agent activity')).getByRole('button', { name: /1 tool used/ }))
+    expect(within(screen.getByLabelText('Agent activity')).getByText(/gh pr list/)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/worker-tasks/41/events', expect.anything())
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide trace' }))

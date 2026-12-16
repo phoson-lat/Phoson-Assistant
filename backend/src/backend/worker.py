@@ -344,9 +344,18 @@ def _tool_event_data(event: dict) -> dict:
     return data
 
 
+# Types slim images may not know, so the chat can tell what a shared file is.
+EXTRA_TYPES = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "md": "text/markdown", "csv": "text/csv", "tsv": "text/tab-separated-values", "html": "text/html",
+}
+
+
 def _mime_type(filename: str) -> str:
     suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    return IMAGE_TYPES.get(suffix) or (mimetypes.guess_type(filename)[0] or "application/octet-stream")[:100]
+    return (IMAGE_TYPES.get(suffix) or EXTRA_TYPES.get(suffix) or mimetypes.guess_type(filename)[0] or "application/octet-stream")[:100]
 
 
 def _is_user_attachment(task_id: int, path: str) -> bool:
