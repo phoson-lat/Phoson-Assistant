@@ -58,7 +58,13 @@ def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = handle_
 def send(api: BotApi, replies: list[Reply]) -> None:
     for reply in replies:
         try:
-            api.send_message(reply.chat_id, reply.text, reply_markup=reply.reply_markup)
+            if reply.callback_query_id:
+                api.answer_callback_query(reply.callback_query_id, reply.toast)
+            if reply.edit_message_id:
+                api.edit_message_text(reply.chat_id, reply.edit_message_id, reply.text,
+                                      reply_markup=reply.reply_markup, parse_mode=reply.parse_mode)
+            elif reply.text:
+                api.send_message(reply.chat_id, reply.text, reply_markup=reply.reply_markup, parse_mode=reply.parse_mode)
         except TelegramError as exc:
             logger.warning("Could not send a Telegram message: %s", exc)
 

@@ -95,5 +95,17 @@ class BotApi:
         return self.call("sendMessage", chat_id=chat_id, text=text[:MAX_TEXT], reply_markup=reply_markup,
                          parse_mode=parse_mode, link_preview_options={"is_disabled": True})
 
+    def edit_message_text(self, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None,
+                          parse_mode: str | None = None) -> None:
+        try:
+            self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=text[:MAX_TEXT],
+                      reply_markup=reply_markup, parse_mode=parse_mode, link_preview_options={"is_disabled": True})
+        except TelegramError as exc:
+            if "message is not modified" not in str(exc):
+                raise
+
+    def answer_callback_query(self, callback_query_id: str, text: str | None = None) -> None:
+        self.call("answerCallbackQuery", callback_query_id=callback_query_id, text=(text or None) and text[:200])
+
     def send_chat_action(self, chat_id: int, action: str = "typing") -> None:
         self.call("sendChatAction", chat_id=chat_id, action=action)

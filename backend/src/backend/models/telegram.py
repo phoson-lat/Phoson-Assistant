@@ -46,4 +46,6 @@ class TelegramDelivery(Base):
 
     bot_id: Mapped[int] = mapped_column(ForeignKey("telegram_bots.id", ondelete="CASCADE"), nullable=False)
     key: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The message it became, for approvals whose buttons are closed once decided.
+    message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

@@ -11,7 +11,10 @@ from sqlalchemy import create_engine, delete
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from backend.models.agent import Agent
+from backend.models.approval import Approval
 from backend.models.conversation import Conversation, Message
+from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
@@ -30,6 +33,7 @@ class FakeApi:
     bots = {TOKEN: {"id": 111, "is_bot": True, "username": "phoson_test_bot", "first_name": "Phoson"},
             OTHER_TOKEN: {"id": 222, "is_bot": True, "username": "other_bot", "first_name": "Other"}}
     sent: list = []
+    markups: list = []
     updates: list = []
 
     def __init__(self, token):
@@ -57,6 +61,14 @@ class FakeApi:
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
         self.sent.append((chat_id, text))
+        self.markups.append(reply_markup)
+        return {"message_id": 500 + len(self.sent)}
+
+    def edit_message_text(self, chat_id, message_id, text, reply_markup=None, parse_mode=None):
+        self.sent.append((chat_id, f"<edit {message_id}>{text}"))
+
+    def answer_callback_query(self, callback_query_id, text=None):
+        self.sent.append((0, f"<toast>{text}"))
 
     def send_chat_action(self, chat_id, action="typing"):
         self.sent.append((chat_id, f"<{action}>"))
@@ -94,7 +106,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (TelegramDelivery, TelegramBot, WorkerTaskEvent, WorkerTask, Message, Conversation, User):
+            for model in (TelegramDelivery, TelegramBot, Approval, WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
                 session.execute(delete(model))
             users = [User(display_name=name, email=f"{secrets.token_hex(6)}@example.org", password_hash="x") for name in ("Owner", "Other")]
             session.add_all(users)
@@ -102,7 +114,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.user_id, self.other_id = users[0].id, users[1].id
         self.act_as(self.user_id)
         self.addCleanup(self.app.dependency_overrides.pop, self.current_user, None)
-        FakeApi.sent, FakeApi.updates = [], []
+        FakeApi.sent, FakeApi.updates, FakeApi.markups = [], [], []
         patches = [patch.object(self.module, "SessionLocal", self.sessions), patch.object(self.module, "bot_api", FakeApi)]
         for item in patches:
             item.start()
@@ -234,6 +246,132 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         FakeApi.sent = []
         deliverer.deliver_once()
         self.assertEqual(FakeApi.sent, [])
+
+
+    def paused_run(self, tool_name: str, args: dict, *, task_title: str | None = None) -> tuple[int, int]:
+        """A run waiting on an approval: in a delegated task's conversation when task_title is given."""
+        from backend.agents.service import ensure_primary_agent
+        with self.sessions.begin() as session:
+            agent = ensure_primary_agent(session, self.user_id)
+            conversation = Conversation(user_id=self.user_id, title="Chat")
+            session.add(conversation)
+            session.flush()
+            if task_title:
+                session.add(DelegatedTask(user_id=self.user_id, conversation_id=conversation.id, title=task_title,
+                                          instructions="Do it", agent_id=agent.id))
+            message = Message(conversation_id=conversation.id, role="user", content="go")
+            session.add(message)
+            session.flush()
+            task = WorkerTask(conversation_id=conversation.id, message_id=message.id, status="waiting", attempts=1)
+            session.add(task)
+            session.flush()
+            approval = Approval(user_id=self.user_id, worker_task_id=task.id, agent_id=agent.id, tool_name=tool_name,
+                                call_id="c1", args=args)
+            session.add(approval)
+            session.flush()
+            return task.id, approval.id
+
+    def press(self, row_id, update_id, data, message_id=501):
+        from backend.telegram.listener import process_update
+        update = {"update_id": update_id, "callback_query": {"id": "cb", "data": data,
+                                                              "message": {"message_id": message_id, "chat": {"id": 42, "type": "private"}}}}
+        return process_update(row_id, update, sessions=self.sessions)
+
+    def test_approvals_arrive_with_buttons_and_a_press_decides(self):
+        from backend.telegram.delivery import Deliverer
+        from backend.telegram.listener import send
+        row_id = self.linked_bot()
+        task_id, approval_id = self.paused_run("bash", {"command": "rm -rf build", "as_root": True}, task_title="Nightly cleanup")
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        deliverer.deliver_once()
+        self.assertEqual(len(FakeApi.sent), 1)
+        text = FakeApi.sent[0][1]
+        self.assertIn("as root", text)
+        self.assertIn("Nightly cleanup", text)
+        self.assertIn("<pre>rm -rf build</pre>", text)
+        buttons = FakeApi.markups[0]["inline_keyboard"][0]
+        self.assertEqual([button["callback_data"] for button in buttons], [f"ap:{approval_id}:a", f"ap:{approval_id}:r"])
+
+        FakeApi.sent = []
+        send(FakeApi(TOKEN), self.press(row_id, 1, f"ap:{approval_id}:a"))
+        self.assertEqual(FakeApi.sent[0], (0, "<toast>Done."))
+        self.assertTrue(FakeApi.sent[1][1].startswith("<edit 501>"))
+        self.assertIn("✅ Approved", FakeApi.sent[1][1])
+        with self.sessions() as session:
+            self.assertEqual(session.get(Approval, approval_id).status, "approved")
+            self.assertEqual(session.get(WorkerTask, task_id).status, "queued")
+        # Pressing again changes nothing; delivery does not rewrite what the press already closed.
+        FakeApi.sent = []
+        send(FakeApi(TOKEN), self.press(row_id, 2, f"ap:{approval_id}:r"))
+        self.assertEqual(FakeApi.sent[0], (0, "<toast>This approval was already decided"))
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(FakeApi.sent, [])
+
+    def test_approvals_decided_in_the_web_app_lose_their_buttons(self):
+        from backend.telegram.delivery import Deliverer
+        self.linked_bot()
+        _, approval_id = self.paused_run("github_review_verdict", {"repository": "o/r", "number": 3, "event": "APPROVE"})
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        deliverer.deliver_once()
+        from backend.approvals.decisions import approve_or_reject, decide
+        with self.sessions.begin() as session:
+            decide(session, approval_id, self.user_id, approve_or_reject("reject"))
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(len(FakeApi.sent), 1)
+        self.assertTrue(FakeApi.sent[0][1].startswith("<edit 501>"))
+        self.assertIn("❌ Rejected", FakeApi.sent[0][1])
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(FakeApi.sent, [])
+
+    def test_questions_take_a_button_or_a_written_answer(self):
+        from backend.telegram.delivery import Deliverer
+        from backend.telegram.listener import send
+        row_id = self.linked_bot()
+        asked = {"title": "", "questions": [{"id": "db", "header": "Database", "question": "Which one?", "multi_select": False,
+                                             "allow_other": True, "options": [{"id": "pg", "label": "PostgreSQL", "description": ""},
+                                                                              {"id": "my", "label": "MySQL", "description": ""}]}]}
+        _, first = self.paused_run("ask_user", asked)
+        Deliverer(api_factory=FakeApi, sessions=self.sessions).deliver_once()
+        self.assertEqual([row[0]["callback_data"] for row in FakeApi.markups[0]["inline_keyboard"]],
+                         [f"aq:{first}:0", f"aq:{first}:1", f"ap:{first}:r"])
+        FakeApi.sent = []
+        send(FakeApi(TOKEN), self.press(row_id, 1, f"aq:{first}:1"))
+        self.assertIn("💬 Answered: MySQL", FakeApi.sent[1][1])
+        with self.sessions() as session:
+            self.assertEqual(session.get(Approval, first).answer, {"db": {"selected": ["my"], "other": ""}})
+
+        # A question in the Telegram conversation: a written reply answers it instead of queueing.
+        self.say(row_id, 2, "Set up the database")
+        with self.sessions.begin() as session:
+            bot = session.get(TelegramBot, row_id)
+            task = session.query(WorkerTask).filter(WorkerTask.conversation_id == bot.conversation_id).one()
+            task.status, task.attempts = "waiting", 1
+            question = Approval(user_id=self.user_id, worker_task_id=task.id, tool_name="ask_user", call_id="c2", args=asked)
+            session.add(question)
+            session.flush()
+            second = question.id
+        self.assertEqual(self.say(row_id, 3, "SQLite, it is small"), ["Thanks, passing that on."])
+        with self.sessions() as session:
+            self.assertEqual(session.get(Approval, second).answer, {"db": {"selected": [], "other": "SQLite, it is small"}})
+            self.assertEqual(session.query(WorkerTask).filter(WorkerTask.payload["channel"].astext == "telegram").count(), 1)
+
+    def test_task_results_are_labeled_by_agent_and_task(self):
+        from backend.telegram.delivery import Deliverer
+        self.linked_bot()
+        task_id, approval_id = self.paused_run("bash", {"command": "ls"}, task_title="Review PRs")
+        with self.sessions.begin() as session:
+            session.delete(session.get(Approval, approval_id))
+            task = session.get(WorkerTask, task_id)
+            task.status = "done"
+            session.add(WorkerTaskEvent(worker_task_id=task_id, sequence=1, attempt=1, type="assistant.completed",
+                                        data={"content": "Two PRs reviewed."}))
+        Deliverer(api_factory=FakeApi, sessions=self.sessions).deliver_once()
+        self.assertEqual(len(FakeApi.sent), 1)
+        self.assertIn("Review PRs", FakeApi.sent[0][1])
+        self.assertIn("Two PRs reviewed.", FakeApi.sent[0][1])
 
 
 if __name__ == "__main__":

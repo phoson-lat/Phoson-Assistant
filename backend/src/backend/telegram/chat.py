@@ -7,6 +7,15 @@ so its reply goes back to Telegram. Messages sent while the agent works wait the
 from __future__ import annotations
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from backend.approvals.decisions import DecisionError, answer, approve_or_reject, decide
+from backend.integrations.engine.questions import ASK_USER
+from backend.models.agent import Agent
+from backend.models.approval import Approval
+from backend.models.delegated_task import DelegatedTask
+from backend.models.telegram import TelegramDelivery
+from backend.telegram import notices
 
 from backend.models.conversation import Conversation
 from backend.models.telegram import TelegramBot
@@ -38,10 +47,79 @@ def _conversation(session, bot: TelegramBot, first_text: str) -> Conversation:
     return conversation
 
 
+def approval_context(session, approval: Approval) -> tuple[str | None, str | None]:
+    """The asking agent's name and the task (or conversation) title, for the message."""
+    agent = session.get(Agent, approval.agent_id) if approval.agent_id else None
+    row = session.execute(select(DelegatedTask.title, Conversation.title)
+                          .select_from(WorkerTask).join(Conversation, Conversation.id == WorkerTask.conversation_id)
+                          .outerjoin(DelegatedTask, DelegatedTask.conversation_id == Conversation.id)
+                          .where(WorkerTask.id == approval.worker_task_id)).first()
+    return (agent.name if agent else None), ((row[0] or row[1]) if row else None)
+
+
+def mark_closed(session, bot: TelegramBot, approval_id: int) -> None:
+    """The approval's message already shows its outcome: delivery need not rewrite it."""
+    session.execute(insert(TelegramDelivery).values(bot_id=bot.id, key=f"approval-closed:{approval_id}")
+                    .on_conflict_do_nothing())
+
+
+def _press(session, bot: TelegramBot, query: dict) -> list[Reply]:
+    """A button under an approval message: decide it, then rewrite the message with the outcome."""
+    message = query.get("message") or {}
+    parsed = notices.parse_callback(str(query.get("data") or ""))
+    base = Reply(bot.chat_id, "", callback_query_id=str(query.get("id") or "") or None)
+    if parsed is None:
+        base.toast = "This button no longer works."
+        return [base]
+    kind, approval_id, choice = parsed
+    approval = session.scalar(select(Approval).where(Approval.id == approval_id, Approval.user_id == bot.user_id))
+    if approval is None:
+        base.toast = "This request no longer exists."
+        return [base]
+    try:
+        if kind == "ap":
+            decide(session, approval_id, bot.user_id, approve_or_reject("approve" if choice == "a" else "reject"))
+        else:
+            question = notices.single_question(approval)
+            options = (question or {}).get("options") or []
+            if question is None or int(choice) >= len(options):
+                raise DecisionError(422, "Answer this one in the web app.")
+            decide(session, approval_id, bot.user_id, answer({question["id"]: {"selected": [options[int(choice)]["id"]]}}))
+        base.toast = "Done."
+    except DecisionError as exc:
+        base.toast = str(exc)
+        if exc.status != 409:
+            return [base]
+    session.refresh(approval)
+    agent_name, title = approval_context(session, approval)
+    mark_closed(session, bot, approval.id)
+    if isinstance(message.get("message_id"), int):
+        base.edit_message_id = message["message_id"]
+        base.text = notices.decided_text(approval, agent_name, title)
+        base.parse_mode = "HTML"
+        base.reply_markup = {"inline_keyboard": []}
+    return [base]
+
+
+def _waiting_question(session, bot: TelegramBot) -> Approval | None:
+    """A single question the current conversation's run is waiting on, that takes a written answer."""
+    if bot.conversation_id is None:
+        return None
+    approval = session.scalar(select(Approval).join(WorkerTask, WorkerTask.id == Approval.worker_task_id).where(
+        WorkerTask.conversation_id == bot.conversation_id, Approval.status == "pending", Approval.tool_name == ASK_USER,
+    ).order_by(Approval.id.desc()).limit(1))
+    question = notices.single_question(approval) if approval else None
+    return approval if question and question.get("allow_other") else None
+
+
 def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
+    if bot.chat_id is None:
+        return []
+    if isinstance(update.get("callback_query"), dict):
+        return _press(session, bot, update["callback_query"])
     message = update.get("message")
-    if not isinstance(message, dict) or bot.chat_id is None:
-        return []  # Button presses arrive as callback queries; approvals handle those.
+    if not isinstance(message, dict):
+        return []
     chat_id = bot.chat_id
     text = (message.get("text") or message.get("caption") or "").strip()
     if not text:
@@ -54,6 +132,16 @@ def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
         return [Reply(chat_id, NEW_CONVERSATION)]
     if len(text) > MAX_TEXT:
         return [Reply(chat_id, TOO_LONG)]
+    # The agent asked something here: a written reply answers it rather than queueing.
+    question = _waiting_question(session, bot)
+    if question is not None:
+        asked = notices.single_question(question)
+        try:
+            decide(session, question.id, bot.user_id, answer({asked["id"]: {"other": text[:2000]}}))
+        except DecisionError:
+            pass  # Decided meanwhile: treat it as a new message.
+        else:
+            return [Reply(chat_id, "Thanks, passing that on.")]
     conversation = _conversation(session, bot, text)
     waiting = session.scalar(select(func.count(WorkerTask.id)).where(
         WorkerTask.conversation_id == conversation.id, WorkerTask.status.in_(PENDING)))

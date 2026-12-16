@@ -25,9 +25,14 @@ ALREADY_LINKED = "This bot is already linked to another chat. Unlink it from the
 
 @dataclass
 class Reply:
+    """A message to send, or (with edit_message_id) one to rewrite; callback_query_id answers a button press."""
     chat_id: int
     text: str
     reply_markup: dict | None = field(default=None)
+    parse_mode: str | None = None
+    edit_message_id: int | None = None
+    callback_query_id: str | None = None
+    toast: str | None = None
 
 
 def _digest(code: str) -> str:

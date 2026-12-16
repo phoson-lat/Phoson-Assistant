@@ -1,9 +1,15 @@
-"""Sending replies to the linked Telegram chat.
+"""Sending replies, approval requests and task results to the linked Telegram chat.
 
-Replies are found from the database, not pushed by the worker: a run queued from
-Telegram (payload channel "telegram") that has finished and is not yet in
-telegram_deliveries is sent, then recorded, so each goes out once even across restarts
-(a crash between sending and recording can repeat one). While such a run works, the
+Everything is found from the database, not pushed by the worker, and recorded in
+telegram_deliveries once sent, so each goes out once even across restarts (a crash
+between sending and recording can repeat one):
+
+- replies to runs queued from Telegram (payload channel "telegram");
+- approvals from any of the user's agents, with buttons; once decided anywhere, the
+  message is rewritten with the outcome and its buttons removed;
+- results and failures of delegated task runs, labeled by agent and task.
+
+Only what started after the chat was linked is sent. While a Telegram run works, the
 chat shows "typing".
 """
 from __future__ import annotations
@@ -14,17 +20,22 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, select, true
+from sqlalchemy.orm import aliased
 
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
+from backend.models.agent import Agent
+from backend.models.approval import Approval
 from backend.models.conversation import Conversation
+from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.tasks.cancel import streamed_text
 from backend.telegram import format as tg_format
-from backend.telegram.chat import CHANNEL
+from backend.telegram import notices
+from backend.telegram.chat import CHANNEL, approval_context
 from backend.telegram.client import BotApi, TelegramError
 from backend.worker_status import FINISHED
 
@@ -41,6 +52,11 @@ NO_TEXT = "Done. This reply has no text; the web app shows what I did."
 class Outgoing:
     key: str
     text: str
+    # HTML goes as one message (with buttons); Markdown is converted and split.
+    html: bool = False
+    markup: dict | None = None
+    # Rewrite this message instead of sending a new one.
+    edit_message_id: int | None = None
 
 
 def _last_event(session, task: WorkerTask, kind: str) -> dict:
@@ -76,6 +92,58 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
     return [Outgoing(f"reply:{task.id}", reply_text(session, task)) for task in tasks]
 
 
+def _not_sent(bot: TelegramBot, key):
+    # An alias, so the check never correlates with a delivery the outer query joins.
+    sent = aliased(TelegramDelivery)
+    return ~exists(select(sent.key).where(sent.bot_id == bot.id, sent.key == key))
+
+
+def _since_linked(bot: TelegramBot, column):
+    return column >= bot.linked_at if bot.linked_at is not None else true()
+
+
+def pending_approvals(session, bot: TelegramBot) -> list[Outgoing]:
+    key = "approval:" + Approval.id.cast(TelegramDelivery.key.type)
+    approvals = session.scalars(select(Approval).where(
+        Approval.user_id == bot.user_id, Approval.status == "pending",
+        _since_linked(bot, Approval.created_at), _not_sent(bot, key),
+    ).order_by(Approval.id).limit(BATCH)).all()
+    out = []
+    for approval in approvals:
+        agent_name, title = approval_context(session, approval)
+        out.append(Outgoing(f"approval:{approval.id}", notices.approval_text(approval, agent_name, title), html=True,
+                            markup=notices.approval_markup(approval)))
+    return out
+
+
+def closed_approvals(session, bot: TelegramBot) -> list[Outgoing]:
+    """Approvals decided elsewhere (or by a written answer) whose message still has buttons."""
+    rows = session.execute(select(Approval, TelegramDelivery.message_id).join(
+        TelegramDelivery, (TelegramDelivery.bot_id == bot.id)
+        & (TelegramDelivery.key == "approval:" + Approval.id.cast(TelegramDelivery.key.type)),
+    ).where(Approval.user_id == bot.user_id, Approval.status != "pending", TelegramDelivery.message_id.is_not(None),
+            _not_sent(bot, "approval-closed:" + Approval.id.cast(TelegramDelivery.key.type)))
+        .order_by(Approval.id).limit(BATCH)).all()
+    out = []
+    for approval, message_id in rows:
+        agent_name, title = approval_context(session, approval)
+        out.append(Outgoing(f"approval-closed:{approval.id}", notices.decided_text(approval, agent_name, title),
+                            html=True, markup={"inline_keyboard": []}, edit_message_id=message_id))
+    return out
+
+
+def task_results(session, bot: TelegramBot) -> list[Outgoing]:
+    key = "task-run:" + WorkerTask.id.cast(TelegramDelivery.key.type)
+    rows = session.execute(select(WorkerTask, DelegatedTask.title, Agent.name)
+                           .join(DelegatedTask, DelegatedTask.conversation_id == WorkerTask.conversation_id)
+                           .outerjoin(Agent, Agent.id == DelegatedTask.agent_id)
+                           .where(DelegatedTask.user_id == bot.user_id, WorkerTask.status.in_(tuple(FINISHED)),
+                                  _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
+                           .order_by(WorkerTask.id).limit(BATCH)).all()
+    return [Outgoing(f"task-run:{task.id}", notices.task_notice(agent_name, title, reply_text(session, task)))
+            for task, title, agent_name in rows]
+
+
 def is_working(session, bot: TelegramBot) -> bool:
     return session.scalar(_telegram_runs(bot).with_only_columns(WorkerTask.id)
                           .where(WorkerTask.status == "running").limit(1)) is not None
@@ -90,6 +158,18 @@ def send_markdown(api: BotApi, chat_id: int, text: str) -> None:
             if exc.status != 400:
                 raise
             api.send_message(chat_id, piece)
+
+
+def send_item(api: BotApi, chat_id: int, item: Outgoing) -> int | None:
+    """Send or rewrite one item; the id of the message sent, when there is one."""
+    if item.edit_message_id is not None:
+        api.edit_message_text(chat_id, item.edit_message_id, item.text, reply_markup=item.markup, parse_mode="HTML")
+        return item.edit_message_id
+    if item.html:
+        sent = api.send_message(chat_id, item.text, reply_markup=item.markup, parse_mode="HTML")
+        return sent.get("message_id") if isinstance(sent, dict) else None
+    send_markdown(api, chat_id, item.text)
+    return None
 
 
 class Deliverer(threading.Thread):
@@ -112,12 +192,14 @@ class Deliverer(threading.Thread):
     def deliver_once(self) -> None:
         with self._sessions() as session:
             bots = session.scalars(select(TelegramBot).where(TelegramBot.chat_id.is_not(None))).all()
-            work = [(bot, pending_replies(session, bot), is_working(session, bot)) for bot in bots]
+            work = [(bot, [*pending_replies(session, bot), *task_results(session, bot), *pending_approvals(session, bot),
+                           *closed_approvals(session, bot)], is_working(session, bot)) for bot in bots]
         for bot, outgoing, working in work:
             api = self._api(bot)
             for item in outgoing:
+                message_id = None
                 try:
-                    send_markdown(api, bot.chat_id, item.text)
+                    message_id = send_item(api, bot.chat_id, item)
                 except TelegramError as exc:
                     if exc.status in (0, 429) or exc.status >= 500:
                         logger.warning("Could not send a Telegram reply; will retry: %s", exc)
@@ -125,7 +207,7 @@ class Deliverer(threading.Thread):
                     # The chat blocked the bot, or the bot is gone: retrying would not help.
                     logger.warning("Telegram refused a reply; dropping it: %s", exc)
                 with self._sessions.begin() as session:
-                    session.merge(TelegramDelivery(bot_id=bot.id, key=item.key))
+                    session.merge(TelegramDelivery(bot_id=bot.id, key=item.key, message_id=message_id))
             if working and time.monotonic() - self._typed.get(bot.id, 0) >= TYPING_EVERY:
                 self._typed[bot.id] = time.monotonic()
                 try:

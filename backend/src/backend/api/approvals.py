@@ -9,16 +9,15 @@ from sqlalchemy.dialects.postgresql import insert
 
 from backend.api.auth import current_user
 from backend.approvals.catalog import CATALOG, user_policies
+from backend.approvals.decisions import DecisionError, answer, approve_or_reject, decide
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.approval import Approval, ToolPolicy
 from backend.models.conversation import Conversation
 from backend.models.delegated_task import DelegatedTask
 from backend.models.worker_task import WorkerTask
-from backend.integrations.engine.questions import ASK_USER, validate_answer
 from backend.schemas.approval import ApprovalAnswer, ApprovalDecision, ApprovalView, ToolPolicyUpdate, ToolView
 from backend.schemas.auth import CurrentUser
-from backend.tasks.cancel import add_event
 
 router = APIRouter(tags=["approvals"])
 
@@ -79,24 +78,12 @@ def list_approvals(status: Literal["pending", "all"] = Query("pending"), user: C
 
 
 def _decide(approval_id: int, user_id: int, settle) -> ApprovalView:
-    """Settle a pending approval with `settle(approval)` and queue its paused run again."""
+    """Settle a pending approval and queue its paused run again."""
     with SessionLocal.begin() as session:
-        task_id = session.scalar(select(Approval.worker_task_id).where(Approval.id == approval_id, Approval.user_id == user_id))
-        if task_id is None:
-            raise HTTPException(status_code=404, detail="Approval not found")
-        # Run first, then approval: the same order as the worker and the stop button, which
-        # lock the run for every change, so a decision never races or deadlocks with them.
-        task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id).with_for_update())
-        approval = session.scalar(select(Approval).where(Approval.id == approval_id).with_for_update())
-        if approval.status != "pending" or task is None or task.status != "waiting":
-            raise HTTPException(status_code=409, detail="This approval was already decided")
-        settle(approval)
-        approval.decided_at = func.now()
-        task.status = "queued"
-        task.retry_after = None
-        add_event(session, task, "approval.decided", {"approval_id": approval.id, "approved": approval.status != "rejected",
-                                                      "answered": approval.status == "answered"})
-        session.flush()
+        try:
+            approval = decide(session, approval_id, user_id, settle)
+        except DecisionError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
         row = session.execute(_approval_query(user_id).where(Approval.id == approval.id)).one()
         session.refresh(row[0])
         return _approval_view(row)
@@ -108,24 +95,10 @@ def decide_approval(approval_id: int, payload: ApprovalDecision, user: CurrentUs
 
     For questions, rejecting skips them; they are answered with the answer endpoint.
     """
-    def settle(approval: Approval) -> None:
-        if approval.tool_name == ASK_USER and payload.decision == "approve":
-            raise HTTPException(status_code=422, detail="Answer the questions, or skip them")
-        approval.status = "approved" if payload.decision == "approve" else "rejected"
-
-    return _decide(approval_id, user.id, settle)
+    return _decide(approval_id, user.id, approve_or_reject(payload.decision))
 
 
 @router.post("/approvals/{approval_id}/answer", response_model=ApprovalView)
 def answer_questions(approval_id: int, payload: ApprovalAnswer, user: CurrentUser = Depends(current_user)):
     """Answer the questions an agent asked; its paused run resumes with the answers."""
-    def settle(approval: Approval) -> None:
-        if approval.tool_name != ASK_USER:
-            raise HTTPException(status_code=422, detail="This approval is not a question")
-        try:
-            approval.answer = validate_answer(approval.args, {key: value.model_dump() for key, value in payload.answers.items()})
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        approval.status = "answered"
-
-    return _decide(approval_id, user.id, settle)
+    return _decide(approval_id, user.id, answer({key: value.model_dump() for key, value in payload.answers.items()}))
