@@ -272,7 +272,14 @@ export type ServerMessage = {
   attachments?: Attachment[]
 }
 
-export type Attachment = { id: number; filename: string; mime_type: string; size_bytes: number }
+export type Attachment = {
+  id: number
+  filename: string
+  mime_type: string
+  size_bytes: number
+  /** For files the agent shared: the sandbox path they came from, as replies name them. */
+  source_path?: string | null
+}
 
 /** The most a single attachment may weigh, and how many one message can carry (the server's limits). */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

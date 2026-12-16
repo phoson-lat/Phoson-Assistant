@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AlertTriangle, Cpu, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 
@@ -6,7 +6,9 @@ import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessageWithFiles, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, postMessageWithFiles, type Attachment, type ServerMessage } from '@/lib/api'
+import { referencedPaths } from '@/lib/local-path'
+import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
@@ -41,6 +43,25 @@ function toChatMessage(message: ServerMessage): ChatMessage {
 }
 
 const noop = () => {}
+
+const toolFiles = (parts: ReplyPart[] | null | undefined) => (parts ?? []).flatMap(part => (part.kind === 'tool' ? part.tool.files ?? [] : []))
+
+/** Every file in the conversation, so a reply can show the ones it names. */
+function conversationFiles(messages: ServerMessage[], turnParts: Record<number, ReplyPart[]>, pending: PendingReply | null): Attachment[] {
+  return [
+    ...messages.flatMap(message => [...(message.attachments ?? []), ...toolFiles(message.parts)]),
+    ...Object.values(turnParts).flatMap(toolFiles),
+    ...toolFiles(pending?.parts),
+  ]
+}
+
+/** A reply's files, less those it already shows in place with markdown. */
+function listedAttachments(message: ServerMessage) {
+  const files = message.attachments
+  if (!files?.length || message.role !== 'assistant') return files
+  const shown = referencedPaths(message.content)
+  return files.filter(file => !file.source_path || !shown.has(file.source_path))
+}
 
 /** Tool activity kept for an assistant message, found by the user message it answers. */
 function partsFor(turnParts: Record<number, ReplyPart[]>, messages: ServerMessage[], index: number) {
@@ -205,6 +226,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
+  const files = useMemo(() => conversationFiles(messages, turnParts, pending), [messages, turnParts, pending])
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -246,11 +268,18 @@ function Conversation({ id }: { id: number }) {
               </Button>
             </div>
           )}
-          {messages.map((message, i) => {
-            const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={message.attachments} />
-          })}
-          {pending && <PendingReplyView reply={pending} />}
+          <ReplyFilesProvider files={files}>
+            {messages.map((message, i) => {
+              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+              return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+            })}
+          </ReplyFilesProvider>
+          {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
+          {pending && (
+            <ReplyFilesProvider files={files} waiting>
+              <PendingReplyView reply={pending} />
+            </ReplyFilesProvider>
+          )}
           {failure && <TurnError message={failure} />}
         </div>
       </div>

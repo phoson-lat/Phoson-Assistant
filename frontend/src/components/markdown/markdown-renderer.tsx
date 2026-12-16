@@ -1,13 +1,15 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
-import { ImageOff } from 'lucide-react'
+import { FileX, ImageOff } from 'lucide-react'
 
 import { CodeBlock as BeuiCodeBlock } from '@/components/beui/code-block'
 import { cn } from '@/lib/utils'
+import { localPath } from '@/lib/local-path'
 import { HtmlArtifact, MermaidArtifact } from './artifact-block'
+import { LocalFilesContext } from './local-files'
 
 /*
  * Markdown for agent replies, ported from Phoson-Desktop's markdown-renderer.tsx:
@@ -123,6 +125,31 @@ function SafeImage({ src, alt }: { src?: string; alt?: string }) {
   return <img src={src} alt={alt ?? ''} referrerPolicy="no-referrer" loading="lazy" className="my-2 max-w-full rounded-xl border border-border/50 dark:border-white/[0.06]" />
 }
 
+/** A sandbox path nothing can show, e.g. a file the agent never shared. */
+function MissingFile({ label, path }: { label: string; path: string }) {
+  return (
+    <span title={`${path} was not shared to the chat`} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-[var(--dashboard-border)] px-2 py-0.5 align-middle text-xs text-muted-foreground">
+      <FileX className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{label}</span>
+    </span>
+  )
+}
+
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const files = useContext(LocalFilesContext)
+  const path = localPath(src)
+  if (path) return files ? files.image(path, alt) : <MissingFile label={alt || path} path={path} />
+  return <SafeImage src={src} alt={alt} />
+}
+
+function MarkdownLink({ href, children, ...props }: { href?: string; children?: ReactNode } & Record<string, unknown>) {
+  const files = useContext(LocalFilesContext)
+  const path = localPath(href)
+  // Web addresses, anchors and app routes (other absolute paths) are not sandbox files.
+  if (path) return files ? files.link(path, children) : <MissingFile label={path} path={path} />
+  return <a className="text-violet underline-offset-3 hover:text-violet-soft hover:underline" target="_blank" rel="noopener noreferrer" href={href} {...props}>{children}</a>
+}
+
 function MarkdownRendererBase({ content, className, streaming = false }: { content: string; className?: string; streaming?: boolean }) {
   const plugins = usePlugins(content)
   const components = useMemo<Components>(
@@ -158,8 +185,8 @@ function MarkdownRendererBase({ content, className, streaming = false }: { conte
       th: ({ node: _node, ...props }) => <th className="border-b border-border/50 px-3 py-2 text-left font-semibold text-foreground dark:border-white/[0.06]" {...props} />,
       td: ({ node: _node, ...props }) => <td className="border-b border-border/30 px-3 py-2 text-muted-foreground dark:border-white/[0.04]" {...props} />,
       tr: ({ node: _node, ...props }) => <tr className="transition-colors hover:bg-muted/30 dark:hover:bg-white/[0.02]" {...props} />,
-      a: ({ node: _node, ...props }) => <a className="text-violet underline-offset-3 hover:text-violet-soft hover:underline" target="_blank" rel="noopener noreferrer" {...props} />,
-      img: ({ src, alt }) => <SafeImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
+      a: ({ node: _node, href, children, ...props }) => <MarkdownLink href={href} {...props}>{children}</MarkdownLink>,
+      img: ({ src, alt }) => <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
       hr: ({ node: _node, ...props }) => <hr className="my-4 border-border/40 dark:border-white/[0.06]" {...props} />,
       strong: ({ node: _node, ...props }) => <strong className="font-semibold text-foreground" {...props} />,
       del: ({ node: _node, ...props }) => <del className="text-muted-foreground line-through" {...props} />,

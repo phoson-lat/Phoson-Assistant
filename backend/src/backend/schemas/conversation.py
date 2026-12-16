@@ -24,6 +24,9 @@ class AttachmentView(BaseModel):
     filename: str
     mime_type: str
     size_bytes: int
+    # For files the agent shared: where they were in the sandbox, so a reply's
+    # ![chart](viz/chart.png) can show the file in place.
+    source_path: str | None = None
 
 
 class ConversationResult(BaseModel):

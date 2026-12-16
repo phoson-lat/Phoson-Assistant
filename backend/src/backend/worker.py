@@ -10,6 +10,7 @@ import re
 import signal
 import time
 import uuid
+from urllib.parse import unquote
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -397,10 +398,58 @@ def _share_file(task_id: int, token: str, tool: str, call_id: str, args: Any) ->
         target.write_bytes(data)
         row = MessageAttachment(conversation_id=task.conversation_id, user_id=user_id, filename=filename,
                                 mime_type=_mime_type(filename), size_bytes=len(data), storage_path=relative,
-                                worker_task_id=task_id, call_id=call_id[:128])
+                                worker_task_id=task_id, call_id=call_id[:128], source_path=path[:512])
         session.add(row)
         session.flush()
-        return [{"id": row.id, "filename": row.filename, "mime_type": row.mime_type, "size_bytes": row.size_bytes}]
+        return [{"id": row.id, "filename": row.filename, "mime_type": row.mime_type, "size_bytes": row.size_bytes,
+                 "source_path": row.source_path}]
+
+
+# ![alt](target) and [text](target), with an optional <...> wrapper and "title".
+_MARKDOWN_TARGET_RE = re.compile(r"!?\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+REPLY_FILES_CALL_ID = "reply"
+MAX_REPLY_FILES = 20
+
+
+def reply_file_paths(text: str) -> list[str]:
+    """Sandbox files a reply points at with markdown images or links, in order, without repeats.
+
+    Web addresses, anchors and app routes are left alone; so is anything outside the
+    agent's home, which a relative path cannot leave.
+    """
+    paths: list[str] = []
+    for match in _MARKDOWN_TARGET_RE.finditer(text):
+        target = match.group(1).split("#", 1)[0].split("?", 1)[0]
+        if not target or _URL_SCHEME_RE.match(target) or target.startswith(("//", "#")):
+            continue
+        if target.startswith("/") and not target.startswith("/home/phos/"):
+            continue
+        path = shared_path({"path": unquote(target)})
+        if path and ".." not in path.split("/") and path not in paths:
+            paths.append(path)
+    return paths[:MAX_REPLY_FILES]
+
+
+def _shared_paths(task_id: int) -> set[str]:
+    with SessionLocal() as session:
+        return set(session.scalars(select(MessageAttachment.source_path).where(
+            MessageAttachment.worker_task_id == task_id, MessageAttachment.source_path.is_not(None))))
+
+
+def _share_reply_files(task_id: int, token: str, text: str) -> None:
+    """Copy the sandbox files the reply shows or links into the chat, once each."""
+    paths = reply_file_paths(text)
+    if not paths:
+        return
+    done = _shared_paths(task_id)
+    for path in paths:
+        if path in done or _is_user_attachment(task_id, path):
+            continue
+        try:
+            _share_file(task_id, token, "send_file", REPLY_FILES_CALL_ID, {"path": path})
+        except Exception:  # noqa: BLE001 - the reply is saved without the file
+            logger.warning("Could not share a file the reply points at task_id=%s", task_id, exc_info=True)
 
 
 def _tool_event(task_id: int, token: str, event: dict) -> bool:
@@ -800,6 +849,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):
                 logger.info("WorkerTask stopped by the user task_id=%s", task_id)
             return True
+        await asyncio.to_thread(_share_reply_files, task_id, token, response)
         if await asyncio.to_thread(_complete, task_id, token, conversation_id, response, turn):
             logger.info("WorkerTask completed task_id=%s", task_id)
         elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):

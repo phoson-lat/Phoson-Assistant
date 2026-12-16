@@ -25,6 +25,8 @@ class MessageAttachment(Base):
     # Set for files the agent shared: the run and the tool call that shared them.
     worker_task_id: Mapped[int | None] = mapped_column(ForeignKey("worker_tasks.id", ondelete="SET NULL"), index=True)
     call_id: Mapped[str | None] = mapped_column(String(128))
+    # For files the agent shared: the sandbox path, relative to its home, they came from.
+    source_path: Mapped[str | None] = mapped_column(String(512))
 
     @property
     def sandbox_path(self) -> str:

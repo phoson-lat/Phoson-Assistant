@@ -17,7 +17,8 @@ router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
 def _attachment_view(item: MessageAttachment) -> AttachmentView:
-    return AttachmentView(id=item.id, filename=item.filename, mime_type=item.mime_type, size_bytes=item.size_bytes)
+    return AttachmentView(id=item.id, filename=item.filename, mime_type=item.mime_type, size_bytes=item.size_bytes,
+                          source_path=item.source_path)
 
 
 @router.post("", status_code=201, response_model=ConversationResult)

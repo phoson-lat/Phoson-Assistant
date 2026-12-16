@@ -82,6 +82,8 @@
 - Before answering a message, the worker copies its files into the sandbox home at `attachments/<id>/<name>` and tells the agent where they are (images: use `view_image`). Sent messages show images in place and other files as downloads (`GET /api/users/me/attachments/{id}`, always a download with `nosniff`).
 - Uploads never sent are removed after a day; deleting a conversation removes its files.
 - The agent shares files from its sandbox: every image it looks at with `view_image`, and any file it gives the user with `send_file` (up to 16 MB). The worker copies the file into the chat when the call completes, so it appears under the tool call while the reply streams and stays there after a reload; it becomes an attachment of the reply. Images the user attached are not shared again, and shared files cannot be re-sent as uploads.
+- Files a reply names with markdown, `![chart](viz/chart.png)` or `[data](out/data.csv)`, are copied into the chat when the reply is saved (up to 20, once each; web addresses and paths outside the agent's home are ignored). Each shared file keeps the sandbox path it came from (`message_attachments.source_path`), so the reply shows images, video and audio in place and turns links into files that open in the viewer; a path nothing was shared for shows as unavailable instead of a broken request.
+- A file viewer opens any file in the chat in a side panel: HTML in a sandboxed frame (scripts run in an opaque origin, with no access to the session or the API) with its source a click away, code and text highlighted (plain past 200 KB, the first 2 MB at most), markdown rendered or as source, and images, video, audio and PDFs in the browser's own viewers. Other files offer a download. A file's bytes are fetched once and shared by the previews and the viewer.
 - Code in replies renders with beUI's `CodeBlock` (line numbers, language, Writing/Ready while it streams, copy), and `write_file` and `patch_file` calls render as beUI's `FileDiff`: open while the agent writes, folded when read back, with added and removed counts. `patch_file` reports the line it applied at, which numbers the diff; edit tools keep up to 20,000 characters of arguments in the chat so the diff is whole. The components live in `frontend/src/components/beui/` (MIT), adapted to the app's on-demand Shiki highlighter.
 - The sandbox image preinstalls numpy, pandas, matplotlib, and pillow (pinned in `sandbox/requirements.txt`); it has no internet to install anything else.
 
@@ -119,7 +121,7 @@
 
 ### Database migrations
 
-`0001` through `0026` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0027` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -136,12 +138,13 @@
 - `0024_agent_files`: adds `message_attachments.worker_task_id` and `call_id` for files the agent shares.
 - `0025_github_task_trigger`: adds `delegated_tasks.github_filter` for tasks woken by GitHub events.
 - `0026_failed_replies`: adds `messages.failure` for replies that failed after the agent used tools.
+- `0027_attachment_source_path`: adds `message_attachments.source_path`, the sandbox path a shared file came from.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **207 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **208 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **199 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **206 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

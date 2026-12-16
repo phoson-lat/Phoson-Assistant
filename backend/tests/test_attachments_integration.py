@@ -201,7 +201,8 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
                     yield {"type": "tool.started", "tool": tool, "call_id": call_id, "index": 0, "args": args}
                     yield {"type": "tool.completed", "tool": tool, "call_id": call_id, "index": 0, "success": True,
                            "duration_ms": 1, "result": "ok", "error": None}
-                yield "Here it is."
+                yield ("Here it is. ![plot](plot.png) ![chart](./viz/chart.png) [data](/home/phos/out/data.csv) "
+                       f"[web](https://example.com/a.png) ![photo](attachments/{upload['id']}/photo.png) [gone](missing.csv)")
 
             def turn_messages(self):
                 return [
@@ -213,7 +214,8 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
                 ]
 
         files = {"plot.png": b"\x89PNG plot", "out/report.csv": b"a,b\n1,2", f"attachments/{upload['id']}/photo.png": b"user-png",
-                 f"attachments/{upload['id']}/viz/chart.png": b"\x89PNG chart"}
+                 f"attachments/{upload['id']}/viz/chart.png": b"\x89PNG chart",
+                 "viz/chart.png": b"\x89PNG chart2", "out/data.csv": b"x\n1"}
 
         class FakeSandbox:
             def __init__(self, settings, client):
@@ -240,7 +242,10 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
                          [["plot.png"], ["report.csv"], [], [], ["chart.png"]])
         _, reply = self.client.get(f"/conversations/{conversation_id}/messages").json()
         tools = {part["tool"]["callId"]: part["tool"] for part in reply["parts"] if part["kind"] == "tool"}
-        self.assertEqual(reply["attachments"], [])
+        # Files the reply shows or links are shared once each, with where they came from; the plot
+        # its view_image already shared, the user's photo, web addresses and missing files are not.
+        self.assertEqual([(item["filename"], item["source_path"]) for item in reply["attachments"]],
+                         [("chart.png", "viz/chart.png"), ("data.csv", "out/data.csv")])
         [plot], [report] = tools["v1"]["files"], tools["s1"]["files"]
         self.assertEqual((plot["mime_type"], report["mime_type"], report["size_bytes"]), ("image/png", "text/csv", 7))
         self.assertNotIn("files", tools["v2"])
@@ -253,3 +258,11 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplyFilePathTests(unittest.TestCase):
+    def test_only_sandbox_paths_count(self):
+        from backend.worker import reply_file_paths
+        text = ('![a](plot.png) [b](<out/my file.csv>) [s](out/my%20file.csv) ![c](plot.png "again") [d](#top) [e](mailto:x@y.z) '
+                '![f](/etc/passwd) [g](../secret) ![h](~/viz/h.svg?raw=1) [i](//cdn.example/x.js) [j](/home/phos/k.txt)')
+        self.assertEqual(reply_file_paths(text), ["plot.png", "out/my file.csv", "viz/h.svg", "k.txt"])
