@@ -5,6 +5,13 @@ container. It has no internet access (it is only on the `sandbox_internal` netwo
 answers only requests carrying `SANDBOX_INTERNAL_SECRET`. It is not a security boundary
 against kernel or container escapes.
 
+## Tooling
+
+The image ships git, ripgrep, fd (`fdfind`), jq, sqlite3, ffmpeg, ImageMagick, and archive
+tools, plus the Python packages pinned in `requirements.txt` (numpy, pandas, matplotlib,
+pillow). With no internet, the agent cannot install anything else; add packages there and
+rebuild the image. matplotlib falls back to its headless Agg backend.
+
 ## Endpoints
 
 | Method and path | Purpose |

@@ -76,6 +76,7 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
             attachments = session.scalars(select(MessageAttachment).where(
                 MessageAttachment.id.in_(wanted), MessageAttachment.conversation_id == conversation.id,
                 MessageAttachment.user_id == user.id, MessageAttachment.message_id.is_(None),
+                MessageAttachment.call_id.is_(None),
             ).order_by(MessageAttachment.id).with_for_update()).all()
             if len(attachments) != len(wanted):
                 raise HTTPException(status_code=422, detail="Some attachments were not found or were already sent")
@@ -110,10 +111,27 @@ def list_messages(conversation_id: int, user: CurrentUser = Depends(current_user
             raise HTTPException(status_code=404, detail="Conversation not found")
         messages = session.scalars(select(Message).where(Message.conversation_id == conversation_id)
                                    .order_by(Message.created_at, Message.id)).all()
-        attached: dict[int, list[AttachmentView]] = {}
+        attached: dict[int, list[MessageAttachment]] = {}
         for item in session.scalars(select(MessageAttachment).where(
                 MessageAttachment.conversation_id == conversation_id, MessageAttachment.message_id.is_not(None))
                 .order_by(MessageAttachment.id)):
-            attached.setdefault(item.message_id, []).append(_attachment_view(item))
-        return [MessageResult.model_validate(message, from_attributes=True).model_copy(
-            update={"parts": display_parts(message.turn), "attachments": attached.get(message.id, [])}) for message in messages]
+            attached.setdefault(item.message_id, []).append(item)
+        results = []
+        for message in messages:
+            parts, files = _with_shared_files(display_parts(message.turn), attached.get(message.id, []))
+            results.append(MessageResult.model_validate(message, from_attributes=True).model_copy(
+                update={"parts": parts, "attachments": files}))
+        return results
+
+
+def _with_shared_files(parts: list[dict] | None, items: list[MessageAttachment]) -> tuple[list[dict] | None, list[AttachmentView]]:
+    """Files an agent shared go with the tool call that shared them; the rest stay with the message."""
+    calls = {part["tool"]["callId"]: part["tool"] for part in parts or [] if part.get("kind") == "tool"}
+    rest = []
+    for item in items:
+        call = calls.get(item.call_id) if item.call_id else None
+        if call is None:
+            rest.append(_attachment_view(item))
+        else:
+            call.setdefault("files", []).append(_attachment_view(item).model_dump())
+    return parts, rest

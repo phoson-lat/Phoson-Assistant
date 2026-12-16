@@ -29,7 +29,7 @@
 - An attempt that already ran tools is never retried automatically, after an error or an expired lease, so tool effects are not repeated; a failed run no longer blocks later messages in its conversation.
 - The worker loop survives errors while claiming work (for example, an unmigrated database) and retries after a short backoff.
 - Replayable Server-Sent Events for worker jobs at `GET /api/worker-tasks/{id}/events`, including tool lifecycle events with bounded previews.
-- Coding tools compatible with phoson-cli, backed by the isolated development sandbox: `bash`, `read_file`, `write_file`, `patch_file`, `list_dir`, `grep`, `glob`, and `view_image` (they replaced `sandbox_exec`, whose saved policies moved to `bash`). `web_search` and `web_fetch` run in the worker; `web_fetch` refuses private, loopback, and metadata addresses.
+- Coding tools compatible with phoson-cli, backed by the isolated development sandbox: `bash`, `read_file`, `write_file`, `patch_file`, `list_dir`, `grep`, `glob`, `view_image`, and `send_file` (they replaced `sandbox_exec`, whose saved policies moved to `bash`). `web_search` and `web_fetch` run in the worker; `web_fetch` refuses private, loopback, and metadata addresses.
 - Version check and update banner.
 - Internal worker concepts renamed to `WorkerTask` / `WorkerTaskEvent` (`worker_tasks`, `worker_task_events`) to distinguish them from user-facing tasks.
 
@@ -77,6 +77,8 @@
 - The chat composer attaches up to 10 files of at most 10 MB each, with the paperclip, drag and drop, or paste; a message may be only files. They are uploaded when the message is sent (`POST /api/conversations/{id}/attachments`, then the message with `attachment_ids`) and stored under `ATTACHMENT_STORAGE_PATH`, a volume shared by the server and the worker.
 - Before answering a message, the worker copies its files into the sandbox home at `attachments/<id>/<name>` and tells the agent where they are (images: use `view_image`). Sent messages show images in place and other files as downloads (`GET /api/users/me/attachments/{id}`, always a download with `nosniff`).
 - Uploads never sent are removed after a day; deleting a conversation removes its files.
+- The agent shares files from its sandbox: every image it looks at with `view_image`, and any file it gives the user with `send_file` (up to 16 MB). The worker copies the file into the chat when the call completes, so it appears under the tool call while the reply streams and stays there after a reload; it becomes an attachment of the reply. Images the user attached are not shared again, and shared files cannot be re-sent as uploads.
+- The sandbox image preinstalls numpy, pandas, matplotlib, and pillow (pinned in `sandbox/requirements.txt`); it has no internet to install anything else.
 
 ### Conversation turns
 
@@ -112,7 +114,7 @@
 
 ### Database migrations
 
-`0001` through `0023` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0024` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -126,12 +128,13 @@
 - `0021_sandbox_tools`: moves saved `sandbox_exec` policies to `bash`.
 - `0022_attachments`: adds `message_attachments`.
 - `0023_agent_questions`: adds `approvals.answer` and the `answered` status.
+- `0024_agent_files`: adds `message_attachments.worker_task_id` and `call_id` for files the agent shares.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **195 passed, 40 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **197 passed, 40 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **188 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **190 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

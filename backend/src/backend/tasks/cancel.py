@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.approval import Approval
 from backend.models.conversation import Message
+from backend.models.attachment import link_run_files
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 
@@ -50,8 +51,11 @@ def finish_cancelled(session: Session, task: WorkerTask, *, text: str, turn: lis
     activity, so the conversation shows and remembers what the agent did.
     """
     if text or turn or (was_running and ran_tools(session, task)):
-        session.add(Message(conversation_id=task.conversation_id, role="assistant", content=text,
-                            stopped=True, turn=turn or None))
+        message = Message(conversation_id=task.conversation_id, role="assistant", content=text,
+                          stopped=True, turn=turn or None)
+        session.add(message)
+        session.flush()
+        link_run_files(session, task.id, message.id)
     add_event(session, task, "task.cancelled", {"was_running": was_running})
     task.status = "cancelled"
     task.resume = None

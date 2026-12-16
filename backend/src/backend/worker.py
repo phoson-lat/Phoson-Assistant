@@ -5,6 +5,7 @@ import asyncio
 import logging
 import inspect
 import json
+import mimetypes
 import re
 import signal
 import uuid
@@ -18,9 +19,11 @@ from backend.agents.memory import read_memory
 from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
-from backend.api.attachments import attachments_dir
-from backend.integrations.engine.sandbox_tools import SandboxClient, new_client, sandbox_settings
-from backend.models.attachment import MessageAttachment
+from backend.api.attachments import attachments_dir, safe_filename
+from backend.integrations.engine.sandbox_tools import (
+    IMAGE_TYPES, MAX_SHARED_BYTES, SHARING_TOOLS, SandboxClient, new_client, sandbox_settings, shared_path,
+)
+from backend.models.attachment import MessageAttachment, link_run_files
 from backend.models.conversation import Conversation, Message
 from backend.models.agent_model import UserAgentModel
 from backend.models.delegated_task import DelegatedTask
@@ -330,7 +333,57 @@ def _tool_event_data(event: dict) -> dict:
         data["result"], data["result_truncated"] = _preview(event["result"], TOOL_RESULT_PREVIEW_CHARS)
     if event.get("error"):
         data["error"], _ = _preview(event["error"], TOOL_ERROR_PREVIEW_CHARS)
+    if isinstance(event.get("files"), list) and event["files"]:
+        data["files"] = [{key: item[key] for key in ("id", "filename", "mime_type", "size_bytes")} for item in event["files"]]
     return data
+
+
+def _mime_type(filename: str) -> str:
+    suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return IMAGE_TYPES.get(suffix) or (mimetypes.guess_type(filename)[0] or "application/octet-stream")[:100]
+
+
+def _share_file(task_id: int, token: str, tool: str, call_id: str, args: Any) -> list[dict]:
+    """Copy the file a view_image or send_file call shared into the chat; [] when there is none.
+
+    The file becomes an attachment of the run's reply once it is saved. Images the user
+    attached are already in the chat, so viewing them shares nothing.
+    """
+    path = shared_path(args)
+    if tool not in SHARING_TOOLS or path is None or (tool == "view_image" and path.startswith("attachments/")):
+        return []
+    try:
+        settings = sandbox_settings()
+    except ValueError:
+        settings = None
+    if settings is None:
+        return []
+    try:
+        with new_client() as client:
+            data = SandboxClient(settings, client).download(path)
+    except RuntimeError as exc:
+        logger.warning("Could not copy a shared file from the sandbox task_id=%s: %s", task_id, exc)
+        return []
+    if not data or len(data) > MAX_SHARED_BYTES:
+        return []
+    filename = safe_filename(path)
+    with SessionLocal.begin() as session:
+        task = session.scalar(select(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
+        ).with_for_update())
+        if task is None:
+            return []
+        user_id = session.scalar(select(Conversation.user_id).where(Conversation.id == task.conversation_id))
+        relative = f"{task.conversation_id}/{uuid.uuid4().hex}-{filename}"
+        target = attachments_dir() / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        row = MessageAttachment(conversation_id=task.conversation_id, user_id=user_id, filename=filename,
+                                mime_type=_mime_type(filename), size_bytes=len(data), storage_path=relative,
+                                worker_task_id=task_id, call_id=call_id[:128])
+        session.add(row)
+        session.flush()
+        return [{"id": row.id, "filename": row.filename, "mime_type": row.mime_type, "size_bytes": row.size_bytes}]
 
 
 def _tool_event(task_id: int, token: str, event: dict) -> bool:
@@ -351,7 +404,10 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
         ).with_for_update())
         if task is None:
             return False
-        session.add(Message(conversation_id=conversation_id, role="assistant", content=response, turn=turn or None))
+        message = Message(conversation_id=conversation_id, role="assistant", content=response, turn=turn or None)
+        session.add(message)
+        session.flush()
+        link_run_files(session, task_id, message.id)
         _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
         task.status = "done"
         task.resume = None
@@ -447,7 +503,7 @@ def _pending_calls(turn: list) -> list[tuple[dict, str, dict]]:
     return pending
 
 
-async def _settle(runtime: Any, turn: list, decision: dict | None, emit) -> dict | None:
+async def _settle(runtime: Any, turn: list, decision: dict | None, emit, share=None) -> dict | None:
     """Run the calls a paused turn left pending, now that the user decided.
 
     The decided call runs if approved and is refused if rejected; the others go through
@@ -483,8 +539,9 @@ async def _settle(runtime: Any, turn: list, decision: dict | None, emit) -> dict
             result, error = (REJECTED_RESULT if level == "rejected" else denied_result(name)), True
         duration = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
         shown = REJECTED_LABEL if level == "rejected" else DENIED_LABEL if level == "deny" else result
+        files = await share(name, item["id"], args) if share is not None and not error and name in SHARING_TOOLS else []
         await emit({**event, "type": "tool.completed", "success": not error, "duration_ms": duration,
-                    "result": None if error else result, "error": shown if error else None})
+                    "result": None if error else result, "error": shown if error else None, "files": files})
         item["result"], item["error"] = clip_result(result), error
     return None
 
@@ -595,11 +652,21 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             if not await asyncio.to_thread(_tool_event, task_id, token, event):
                 raise RuntimeError("WorkerTask claim is stale")
 
+        async def share(tool: str, call_id: str, args: Any) -> list[dict]:
+            try:
+                return await asyncio.to_thread(_share_file, task_id, token, tool, call_id, args)
+            except Exception:  # noqa: BLE001 - the reply goes on without the file
+                logger.warning("Could not share a file task_id=%s", task_id, exc_info=True)
+                return []
+
+        # The arguments of each call, to find the file a sharing tool used once it completes.
+        call_args: dict[str, Any] = {}
+
         async def collect():
             nonlocal tools_ran, after_tool
             stream_history = history
             if resume:
-                request = await _settle(task_runtime, settled, decision, emit)
+                request = await _settle(task_runtime, settled, decision, emit, share)
                 if request is not None:
                     requested.append(request)
                     return
@@ -623,6 +690,11 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                         tools_ran = True
                         after_tool = True
                         segment.clear()
+                        if delta.get("tool") in SHARING_TOOLS:
+                            call_args[str(delta.get("call_id") or "")] = delta.get("args")
+                    elif delta["type"] == "tool.completed" and delta.get("tool") in SHARING_TOOLS and delta.get("success"):
+                        call_id = str(delta.get("call_id") or "")
+                        delta = {**delta, "files": await share(delta["tool"], call_id, call_args.pop(call_id, None))}
                     if not await asyncio.to_thread(_tool_event, task_id, token, delta):
                         raise RuntimeError("WorkerTask claim is stale")
                     continue

@@ -1,4 +1,5 @@
 """PostgreSQL integration tests for chat attachments: upload, send, list, delete, and the worker's copy."""
+import asyncio
 import os
 import secrets
 import sys
@@ -7,7 +8,6 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from fastapi.testclient import TestClient
@@ -186,6 +186,66 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
         # Without a sandbox the agent is told the file is out of its reach.
         _, history = self.worker._history(task_id, "t2")
         self.assertEqual(history[2]["content"], "And this\n\n[Attached file: data.csv (text/csv). It is not available to your tools.]")
+
+    def test_files_the_agent_shares_show_with_their_tool_calls(self):
+        conversation_id = self.conversation()
+        upload = self.upload(conversation_id, name="photo.png", data=b"user-png", mime="image/png").json()
+        self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "Plot it", "attachment_ids": [upload["id"]]})
+        calls = [("v1", "view_image", {"path": "/home/phos/plot.png"}), ("s1", "send_file", {"path": "out/report.csv"}),
+                 ("v2", "view_image", {"path": f"attachments/{upload['id']}/photo.png"}), ("s2", "send_file", {"path": "missing.txt"})]
+
+        class Runtime:
+            async def stream_events(self, history):
+                for call_id, tool, args in calls:
+                    yield {"type": "tool.started", "tool": tool, "call_id": call_id, "index": 0, "args": args}
+                    yield {"type": "tool.completed", "tool": tool, "call_id": call_id, "index": 0, "success": True,
+                           "duration_ms": 1, "result": "ok", "error": None}
+                yield "Here it is."
+
+            def turn_messages(self):
+                return [
+                    {"role": "assistant", "content": [{"type": "tool_use", "id": call_id, "name": tool, "args": args}
+                                                      for call_id, tool, args in calls]},
+                    {"role": "user", "content": [{"type": "tool_result", "id": call_id, "result": "ok", "error": False}
+                                                 for call_id, _, _ in calls]},
+                    {"role": "assistant", "content": "Here it is."},
+                ]
+
+        files = {"plot.png": b"\x89PNG plot", "out/report.csv": b"a,b\n1,2", f"attachments/{upload['id']}/photo.png": b"user-png"}
+
+        class FakeSandbox:
+            def __init__(self, settings, client):
+                pass
+
+            def write(self, path, data):
+                pass
+
+            def download(self, path):
+                if path not in files:
+                    raise RuntimeError("Sandbox download failed: not found")
+                return files[path]
+
+        env = {"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox:8765", "SANDBOX_SECRET": "s"}
+        with patch.dict("os.environ", env), patch.object(self.worker, "SandboxClient", FakeSandbox):
+            self.assertTrue(asyncio.run(self.worker.process_one(Runtime())))
+        with self.sessions() as session:
+            task_id = session.scalar(select(WorkerTask.id))
+            completed = [event.data for event in session.scalars(select(WorkerTaskEvent).where(
+                WorkerTaskEvent.worker_task_id == task_id, WorkerTaskEvent.type == "tool.completed").order_by(WorkerTaskEvent.id))]
+        # The chat sees each file as its call completes; the user's own photo and a missing file share nothing.
+        self.assertEqual([[item["filename"] for item in data.get("files", [])] for data in completed],
+                         [["plot.png"], ["report.csv"], [], []])
+        _, reply = self.client.get(f"/conversations/{conversation_id}/messages").json()
+        tools = {part["tool"]["callId"]: part["tool"] for part in reply["parts"] if part["kind"] == "tool"}
+        self.assertEqual(reply["attachments"], [])
+        [plot], [report] = tools["v1"]["files"], tools["s1"]["files"]
+        self.assertEqual((plot["mime_type"], report["mime_type"], report["size_bytes"]), ("image/png", "text/csv", 7))
+        self.assertNotIn("files", tools["v2"])
+        download = self.client.get(f"/users/me/attachments/{plot['id']}")
+        self.assertEqual((download.status_code, download.content), (200, b"\x89PNG plot"))
+        # A file the agent shared cannot be sent again as an upload.
+        resent = self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "x", "attachment_ids": [report["id"]]})
+        self.assertEqual(resent.status_code, 422)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
+import { AttachmentPreview } from './attachments'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
 import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
@@ -269,6 +270,19 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
   )
 }
 
+/** Files the agent shared (images it looked at, files it sent), shown even when the group is closed. */
+function SharedFiles({ tools }: { tools: ToolCall[] }) {
+  const files = tools.flatMap(tool => tool.files ?? [])
+  if (files.length === 0) return null
+  return (
+    <div aria-label="Files from the agent" className="my-2 flex flex-wrap items-start gap-2">
+      {files.map(file => (
+        <AttachmentPreview key={file.id} attachment={file} />
+      ))}
+    </div>
+  )
+}
+
 export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; streaming?: boolean }) {
   const segments = segmentParts(parts)
   const last = parts.length - 1
@@ -283,7 +297,10 @@ export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; s
           )
         ) : segment.kind === 'tools' ? (
           // Closed once text follows or the reply finished.
-          <ToolGroup key={`tools-${segment.index}`} tools={segment.tools} closed={i < segments.length - 1 || !streaming} />
+          <div key={`tools-${segment.index}`}>
+            <ToolGroup tools={segment.tools} closed={i < segments.length - 1 || !streaming} />
+            <SharedFiles tools={segment.tools} />
+          </div>
         ) : (
           // Only the block still arriving renders in streaming mode.
           <TextBlock key={`text-${segment.index}`} text={segment.text} streaming={streaming && segment.index === last} />

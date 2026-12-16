@@ -164,7 +164,7 @@ export function Message({
   onDecide: (id: string, decision: Decision) => void
   /** Replaces the agent's tools and text, e.g. with ordered reply parts. */
   body?: ReactNode
-  /** Files the user attached to this turn. */
+  /** Files the user attached to this turn, or that the agent shared with its reply. */
   attachments?: Attachment[]
 }) {
   if (message.role === 'user') {
@@ -195,6 +195,13 @@ export function Message({
           {message.tools && <ToolGroup tools={message.tools} />}
           {message.text && <TextBlock text={message.text} />}
         </>
+      )}
+      {attachments && attachments.length > 0 && (
+        <div aria-label="Files from the agent" className="my-2 flex flex-wrap items-start gap-2">
+          {attachments.map(attachment => (
+            <AttachmentPreview key={attachment.id} attachment={attachment} />
+          ))}
+        </div>
       )}
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
       <div className="mt-1 flex items-center gap-1.5">

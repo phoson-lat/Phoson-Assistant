@@ -73,6 +73,12 @@ describe('reply parts', () => {
     expect(decided.at(-1)).toMatchObject({ kind: 'approval', approval: { status: 'rejected' } })
   })
 
+  it('keeps the files a completed call shared', () => {
+    const file = { id: 9, filename: 'plot.png', mime_type: 'image/png', size_bytes: 10 }
+    const parts = run({ type: 'tool.started', attempt: 1, tool: 'view_image', callId: 'v1' }, completed('v1', { files: [file] }))
+    expect(tools(parts)).toMatchObject([{ callId: 'v1', status: 'completed', files: [file] }])
+  })
+
   it('marks answered questions', () => {
     const asked = run({ type: 'approval.requested', attempt: 1, approvalId: 5, tool: 'ask_user', callId: 'q1', args: '{"questions":[]}' })
     const answered = applyPartEvent(asked, { type: 'approval.decided', attempt: 1, approvalId: 5, approved: true, answered: true })

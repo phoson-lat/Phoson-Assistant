@@ -29,6 +29,7 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("grep", "Search file contents", "Search the text of files in the sandbox.", "Sandbox"),
     ToolInfo("glob", "Find files", "Find sandbox files by name.", "Sandbox"),
     ToolInfo("view_image", "View images", "Look at images in the sandbox, such as photos you attach.", "Sandbox"),
+    ToolInfo("send_file", "Send you files", "Give you a file from the sandbox as a download in the chat.", "Sandbox"),
     ToolInfo("web_search", "Search the web", "Search the internet and read the top results.", "Web"),
     ToolInfo("web_fetch", "Open web pages", "Read public web pages. Private and internal addresses are refused.", "Web"),
     ToolInfo("ask_user", "Ask you questions", "Pause and ask you multiple-choice questions when a decision blocks the work.", "Agents"),

@@ -7,6 +7,10 @@ RUN apt-get update \
         sqlite3 tree unzip xz-utils zip \
     && rm -rf /var/lib/apt/lists/*
 
+# The agent's Python data stack: it has no internet to install anything later.
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/requirements.txt && rm /tmp/requirements.txt
+
 RUN useradd --create-home --uid 10001 phos && chmod 755 /home/phos
 
 WORKDIR /app

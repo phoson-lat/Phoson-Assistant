@@ -1,3 +1,4 @@
+import type { Attachment } from '@/lib/api'
 import type { TaskEvent } from '@/lib/task-stream'
 
 /*
@@ -22,6 +23,8 @@ export type ToolCall = {
   resultTruncated?: boolean
   error?: string
   durationMs?: number
+  /** Files the call shared with the user (view_image, send_file). */
+  files?: Attachment[]
 }
 
 /** A tool call the run paused on until the user approves or rejects it. */
@@ -122,6 +125,7 @@ export function applyPartEvent(parts: ReplyPart[], event: TaskEvent): ReplyPart[
         resultTruncated: event.resultTruncated,
         error: event.error,
         durationMs: event.durationMs,
+        ...(event.files ? { files: event.files } : {}),
       }
       return at === -1 ? [...parts, { kind: 'tool', tool: done }] : replaceAt(parts, at, done)
     }

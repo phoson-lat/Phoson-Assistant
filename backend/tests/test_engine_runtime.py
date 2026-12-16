@@ -160,7 +160,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         env = {"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox.invalid:1", "SANDBOX_SECRET": "s"}
         with patch.dict("os.environ", env), patch("backend.integrations.engine.SandboxClient.root_available", return_value=True):
             tools, root = _workspace_tools()
-        self.assertEqual([tool.name for tool in tools][3:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image"])
+        self.assertEqual([tool.name for tool in tools][3:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image", "send_file"])
         self.assertTrue(root)
         self.assertIn("as_root", tools[3].parameters["properties"])
 

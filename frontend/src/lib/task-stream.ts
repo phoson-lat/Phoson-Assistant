@@ -1,4 +1,4 @@
-import { ApiError, openTaskEvents } from '@/lib/api'
+import { ApiError, openTaskEvents, type Attachment } from '@/lib/api'
 import { createSseParser } from '@/lib/sse'
 
 /*
@@ -36,6 +36,8 @@ export type TaskEvent =
       result?: string
       resultTruncated?: boolean
       error?: string
+      /** Files the call shared with the user (view_image, send_file). */
+      files?: Attachment[]
     }
 
 export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string; detail?: string } | { status: 'cancelled' }
@@ -75,6 +77,15 @@ function sleep(ms: number, signal: AbortSignal) {
 
 function optional<T extends 'string' | 'number'>(value: unknown, kind: T): (T extends 'string' ? string : number) | undefined {
   return typeof value === kind ? (value as T extends 'string' ? string : number) : undefined
+}
+
+function sharedFiles(value: unknown): Attachment[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const files = value.filter(
+    (item): item is Attachment =>
+      typeof item === 'object' && item !== null && typeof item.id === 'number' && typeof item.filename === 'string' && typeof item.mime_type === 'string' && typeof item.size_bytes === 'number',
+  )
+  return files.length > 0 ? files : undefined
 }
 
 function parseEvent(type: string, data: string): TaskEvent | null {
@@ -129,6 +140,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
         result: optional(payload.result, 'string'),
         resultTruncated: payload.result_truncated === true,
         error: optional(payload.error, 'string'),
+        ...(sharedFiles(payload.files) ? { files: sharedFiles(payload.files) } : {}),
       }
     }
     return { type: type as 'attempt.started' | 'attempt.resumed' | 'attempt.failed', attempt }

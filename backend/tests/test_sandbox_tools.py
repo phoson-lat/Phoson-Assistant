@@ -14,7 +14,7 @@ from phoson_llm.schemas import ToolDefinition
 
 from backend.integrations.engine.approval import PolicyMiddleware
 from backend.integrations.engine.sandbox_tools import (
-    SANDBOX_TOOL_NAMES, SandboxClient, SandboxSettings, build_sandbox_tools, sandbox_settings,
+    SANDBOX_TOOL_NAMES, SandboxClient, SandboxSettings, build_sandbox_tools, sandbox_settings, shared_path,
 )
 
 _spec = importlib.util.spec_from_file_location("sandbox_server", Path(__file__).resolve().parents[2] / "sandbox" / "server.py")
@@ -112,6 +112,15 @@ class SandboxToolTests(unittest.TestCase):
         self.assertTrue(result.image.source.startswith("data:image/png;base64,"))
         with self.assertRaises(ValueError):
             self.call("view_image", path="notes.txt")
+
+    def test_send_file_checks_the_file_and_shared_paths_are_relative_to_the_home(self):
+        SandboxClient(SETTINGS, self.client).write("out/report.csv", b"a,b")
+        self.assertEqual(self.call("send_file", path="out/report.csv"), "Sent out/report.csv (3 bytes) to the user. It appears in the chat as a download.")
+        with self.assertRaisesRegex(RuntimeError, "not found"):
+            self.call("send_file", path="missing.csv")
+        for args, path in (({"path": "/home/phos/a.png"}, "a.png"), ({"path": "~/b/c.png"}, "b/c.png"), ('{"path": "./d.png"}', "d.png"),
+                           ({"path": " "}, None), ({}, None), ("not json", None)):
+            self.assertEqual(shared_path(args), path)
 
     def test_client_transfers_files_and_reports_sandbox_errors(self):
         sandbox = SandboxClient(SETTINGS, self.client)

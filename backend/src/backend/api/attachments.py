@@ -20,6 +20,7 @@ from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation
+from backend.models.worker_task import WorkerTask
 from backend.schemas.auth import CurrentUser
 from backend.schemas.conversation import AttachmentView
 
@@ -47,8 +48,12 @@ def remove_conversation_files(conversation_id: int) -> None:
 
 def _remove_unsent(session, user_id: int) -> None:
     cutoff = datetime.now(timezone.utc) - UNSENT_TTL
+    # Files an agent shared stay while their run waits for the user; a run that failed
+    # saved no reply, so its files are removed like unsent uploads.
+    waiting = select(WorkerTask.id).where(WorkerTask.id == MessageAttachment.worker_task_id, WorkerTask.status == "waiting")
     stale = session.scalars(delete(MessageAttachment).where(
         MessageAttachment.user_id == user_id, MessageAttachment.message_id.is_(None), MessageAttachment.created_at < cutoff,
+        ~waiting.exists(),
     ).returning(MessageAttachment.storage_path)).all()
     for relative in stale:
         (attachments_dir() / relative).unlink(missing_ok=True)

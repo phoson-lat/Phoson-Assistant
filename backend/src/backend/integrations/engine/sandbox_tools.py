@@ -18,12 +18,15 @@ from phoson_agent import AgentTool
 from phoson_agent.models import ImageToolResult
 from phoson_llm.schemas import ImageBlock
 
-SANDBOX_TOOL_NAMES = ("bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image")
+SANDBOX_TOOL_NAMES = ("bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image", "send_file")
+# Tools whose file the worker also shows the user in the chat.
+SHARING_TOOLS = frozenset({"view_image", "send_file"})
+MAX_SHARED_BYTES = 16 * 1024 * 1024
 MAX_TIMEOUT = 120.0
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 
-SANDBOX_PROMPT = """You have an isolated sandbox: a Linux machine with a persistent home directory (/home/phos) and no internet access. Use bash for commands (builds, tests, git, data work) and the file tools (read_file, write_file, patch_file, list_dir, grep, glob, view_image) for files; paths are relative to the home. Files the user attaches are copied to attachments/ in the home. Check exit codes and output, and do not claim success when a command fails."""
+SANDBOX_PROMPT = """You have an isolated sandbox: a Linux machine with a persistent home directory (/home/phos) and no internet access. Use bash for commands (builds, tests, git, data work) and the file tools (read_file, write_file, patch_file, list_dir, grep, glob, view_image) for files; paths are relative to the home. Files the user attaches are copied to attachments/ in the home. Python 3 with numpy, pandas, matplotlib and pillow is installed; there is no internet, so nothing else can be installed. The user sees every image you look at with view_image; to give them any other file you made (a report, a CSV, a PDF), call send_file. Check exit codes and output, and do not claim success when a command fails."""
 
 ROOT_PROMPT = """Root is available in the sandbox: set as_root on bash only when a command truly needs it (for example to change ownership or permissions). The user must approve every root command."""
 
@@ -345,10 +348,38 @@ class _Handlers:
         if len(data) > MAX_IMAGE_BYTES:
             raise RuntimeError("Image exceeds the 12 MB limit")
         mime = IMAGE_TYPES[suffix]
-        return ImageToolResult(
+        return ImageToolResult(  # the worker also shows the image to the user
             text=f"Image {path} ({mime}, {len(data)} bytes). Image content follows.",
             image=ImageBlock(source=f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", media_type=mime),
         )
+
+
+    def send_file(self, args, context=None):
+        path = _path(args)
+        data = self.sandbox.download(path)
+        if len(data) > MAX_SHARED_BYTES:
+            raise RuntimeError("Files sent to the user can be at most 16 MB")
+        if not data:
+            raise RuntimeError(f"{path} is empty")
+        # The worker copies the file into the chat once this call succeeds.
+        return f"Sent {path} ({len(data)} bytes) to the user. It appears in the chat as a download."
+
+
+def shared_path(args: Any) -> str | None:
+    """The sandbox file a view_image or send_file call shares, relative to the home."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    path = args.get("path") if isinstance(args, dict) else None
+    if not isinstance(path, str) or not path.strip():
+        return None
+    path = path.strip()
+    for prefix in ("/home/phos/", "~/", "./"):
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+    return path or None
 
 
 def _object(properties: dict, required: tuple[str, ...] = ()) -> dict:
@@ -390,6 +421,9 @@ def build_sandbox_tools(settings: SandboxSettings, client: httpx.Client, *, root
         ("view_image", "Look at an image file in the sandbox (png, jpg, gif, webp): screenshots, diagrams, photos the user "
                        "attached, or images you made." + where,
          _object({"path": {"type": "string"}}, ("path",)), handlers.view_image),
+        ("send_file", "Give the user a file from the sandbox (up to 16 MB): a report, a CSV, a PDF, an archive. It appears in "
+                      "the chat as a download. Images you look at with view_image are shown already." + where,
+         _object({"path": {"type": "string"}}, ("path",)), handlers.send_file),
     ]
     tools = []
     for name, description, parameters, handler in specs:

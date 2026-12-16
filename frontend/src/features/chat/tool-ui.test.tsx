@@ -68,3 +68,27 @@ describe('QuestionCard', () => {
     expect(screen.queryByRole('button', { name: 'Send answers' })).not.toBeInTheDocument()
   })
 })
+
+describe('Files from the agent', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the images and files a tool shared, even once its group is closed', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:shared'), revokeObjectURL: vi.fn() }))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['x'], { type: 'image/png' }), { status: 200 })))
+    const plot = { id: 7, filename: 'plot.png', mime_type: 'image/png', size_bytes: 10 }
+    const report = { id: 8, filename: 'report.csv', mime_type: 'text/csv', size_bytes: 2048 }
+    render(
+      <ReplyParts
+        parts={[
+          { kind: 'tool', tool: { callId: 'v1', tool: 'view_image', status: 'completed', files: [plot] } },
+          { kind: 'tool', tool: { callId: 's1', tool: 'send_file', status: 'completed', files: [report] } },
+          { kind: 'text', text: 'Here is your plot.' },
+        ]}
+      />,
+    )
+    const files = screen.getByLabelText('Files from the agent')
+    expect(await within(files).findByRole('img', { name: 'plot.png' })).toHaveAttribute('src', 'blob:shared')
+    expect(within(files).getByText('report.csv')).toBeInTheDocument()
+    expect(await within(files).findByRole('link', { name: 'Download report.csv' })).toBeInTheDocument()
+  })
+})
