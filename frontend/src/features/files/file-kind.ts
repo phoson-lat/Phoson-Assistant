@@ -3,7 +3,7 @@ import { languageId } from '@/lib/highlighter'
 
 /* How the file viewer shows a file, from its type and name. */
 
-export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'markdown' | 'code' | 'other'
+export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'markdown' | 'sheet' | 'code' | 'other'
 
 const TEXT_TYPES = /^(text\/|application\/(json|xml|javascript|x-javascript|x-yaml|yaml|toml|x-sh|x-python|sql|graphql|x-tex|ld\+json))/
 const TEXT_EXTENSIONS = new Set([
@@ -31,6 +31,8 @@ export function fileKind(file: Pick<Attachment, 'filename' | 'mime_type'>): File
   const extension = extensionOf(file.filename)
   if (extension === 'html' || extension === 'htm' || type === 'text/html') return 'html'
   if (extension === 'md' || extension === 'markdown' || type === 'text/markdown') return 'markdown'
+  if (['csv', 'tsv', 'xlsx'].includes(extension) || type === 'text/csv' || type === 'text/tab-separated-values'
+    || type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'sheet'
   // SVG is code: shown as an image it could run scripts on this origin.
   if (extension === 'svg' || type === 'image/svg+xml') return 'code'
   if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(type)) return 'image'

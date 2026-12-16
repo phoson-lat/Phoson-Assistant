@@ -5,6 +5,7 @@ import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type Attachment } from '@/lib/ap
 import { formatBytes, useAttachmentBlob, useObjectUrl } from '@/features/files/file-data'
 import { fileKind, type FileKind } from '@/features/files/file-kind'
 import { useOpenFile } from '@/features/files/file-viewer'
+import { HtmlCard } from '@/features/files/html-card'
 
 export { formatBytes }
 
@@ -51,6 +52,7 @@ export function AttachmentPreview({ attachment }: { attachment: Attachment }) {
   const url = useObjectUrl(blob)
   const openFile = useOpenFile()
   const kind = fileKind(attachment)
+  if (kind === 'html') return <HtmlCard file={attachment} />
   if (kind === 'image' && url) {
     const image = <img src={url} alt={attachment.filename} className="max-h-52 max-w-full rounded-lg border border-[var(--dashboard-border)] object-contain" />
     return openFile ? (

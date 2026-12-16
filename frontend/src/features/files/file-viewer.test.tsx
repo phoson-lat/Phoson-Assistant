@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownRenderer } from '@/components/markdown/markdown-renderer'
 import { AttachmentPreview } from '@/features/chat/attachments'
 import type { Attachment } from '@/lib/api'
-import { FileViewerProvider } from './file-viewer'
+import { FileViewerPanel, FileViewerProvider } from './file-viewer'
 import { ReplyFilesProvider } from './reply-files'
 
 // Ids unique to this file: downloaded bytes are cached by id across tests.
@@ -35,6 +35,7 @@ function renderReply(content: string, files: Attachment[], waiting = false) {
       <ReplyFilesProvider files={files} waiting={waiting}>
         <MarkdownRenderer content={content} />
       </ReplyFilesProvider>
+      <FileViewerPanel />
     </FileViewerProvider>,
   )
 }
@@ -48,9 +49,9 @@ describe('Files a reply names', () => {
     expect(screen.getByTitle('nope.png was not shared to the chat')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /the data/ }))
-    const viewer = await screen.findByRole('dialog')
+    const viewer = await screen.findByRole('complementary', { name: 'File viewer' })
     expect(within(viewer).getByText('data.csv')).toBeInTheDocument()
-    expect(await within(viewer).findByText(/a,b/)).toBeInTheDocument()
+    expect(await within(viewer).findByRole('grid', { name: 'data.csv' })).toBeInTheDocument()
     expect(within(viewer).getByRole('link', { name: 'Download data.csv' })).toBeInTheDocument()
   })
 
@@ -66,14 +67,36 @@ describe('Files a reply names', () => {
 })
 
 describe('File viewer', () => {
+  it('shows CSV as a spreadsheet with column letters and row numbers', async () => {
+    render(
+      <FileViewerProvider>
+        <AttachmentPreview attachment={data} />
+        <FileViewerPanel />
+      </FileViewerProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'data.csv' }))
+    const grid = await screen.findByRole('grid', { name: 'data.csv' })
+    expect(within(grid).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['A', 'B'])
+    expect(within(grid).getAllByRole('gridcell').map(cell => cell.textContent)).toEqual(['a', 'b', '1', '2'])
+    fireEvent.click(within(grid).getAllByRole('gridcell').at(-1)!)
+    expect(screen.getByText('B2')).toBeInTheDocument()
+    expect(screen.getByText(/2 rows · 2 columns/)).toBeInTheDocument()
+    // Escape closes the panel and leaves the conversation as it was.
+    fireEvent.keyDown(screen.getByRole('complementary', { name: 'File viewer' }), { key: 'Escape' })
+    expect(screen.queryByRole('complementary', { name: 'File viewer' })).not.toBeInTheDocument()
+  })
+
   it('runs HTML in a sandboxed frame and shows its source on demand', async () => {
     render(
       <FileViewerProvider>
         <AttachmentPreview attachment={page} />
+        <FileViewerPanel />
       </FileViewerProvider>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'report.html' }))
-    const viewer = await screen.findByRole('dialog')
+    // The chat shows the page rendered, in a frame as locked down as the viewer's.
+    expect(await screen.findByTitle('Preview of report.html')).toHaveAttribute('sandbox', 'allow-scripts')
+    fireEvent.click(screen.getByRole('button', { name: 'Open report.html' }))
+    const viewer = await screen.findByRole('complementary', { name: 'File viewer' })
     const frame = await within(viewer).findByTitle('report.html')
     // Scripts run, but in an opaque origin: no same-origin, forms or popups.
     expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
@@ -87,10 +110,11 @@ describe('File viewer', () => {
     render(
       <FileViewerProvider>
         <AttachmentPreview attachment={chart} />
+        <FileViewerPanel />
       </FileViewerProvider>,
     )
     fireEvent.click(await screen.findByTitle('Open chart.png'))
-    const viewer = await screen.findByRole('dialog')
+    const viewer = await screen.findByRole('complementary', { name: 'File viewer' })
     expect(await within(viewer).findByRole('img', { name: 'chart.png' })).toHaveAttribute('src', 'blob:file')
   })
 })

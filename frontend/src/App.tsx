@@ -4,7 +4,7 @@ import { Menu } from 'lucide-react'
 
 import { AppSidebar } from '@/components/app-sidebar'
 import { PageHeaderProvider, usePageHeaderSlots } from '@/components/page-header'
-import { FileViewerProvider } from '@/features/files/file-viewer'
+import { FileViewerPanel, FileViewerProvider } from '@/features/files/file-viewer'
 import { Button } from '@/components/ui/button'
 import { UpdateBanner } from '@/components/UpdateBanner'
 import { Gate } from '@/features/auth/gate'
@@ -80,7 +80,7 @@ function Layout() {
 
   return (
     <PageHeaderProvider slots={slots}>
-      <FileViewerProvider>
+      <FileViewerProvider resetKey={pathname}>
         <div className="flex h-full min-h-0 bg-background">
           <AppSidebar mobile={mobile} open={navOpen} onDismiss={() => setNavOpen(false)} collapsed={collapsed} onToggleCollapse={() => setCollapsed(value => !value)} />
           <main className="flex min-w-0 flex-1 flex-col">
@@ -121,6 +121,7 @@ function Layout() {
               </Routes>
             </div>
           </main>
+          <FileViewerPanel />
           {/* Opens over any screen when the URL has ?settings=<section>. */}
           <SettingsDialog />
         </div>

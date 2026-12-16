@@ -6,6 +6,7 @@ import type { Attachment } from '@/lib/api'
 import { useAttachmentBlob, useObjectUrl } from './file-data'
 import { fileKind } from './file-kind'
 import { useOpenFile } from './file-viewer'
+import { HtmlCard } from './html-card'
 
 /*
  * Shows the sandbox files a reply names in markdown, ![chart](viz/chart.png) or
@@ -92,6 +93,7 @@ export function ReplyFilesProvider({ files, waiting = false, children }: { files
         const kind = fileKind(file)
         if (kind === 'image') return <InlineImage file={file} alt={alt} />
         if (kind === 'video' || kind === 'audio') return <InlineMedia file={file} alt={alt} />
+        if (kind === 'html') return <HtmlCard file={file} />
         return <FileLink file={file}>{alt || file.filename}</FileLink>
       },
       link: (path, children) => {
