@@ -21,6 +21,7 @@ from backend.models.telegram import TelegramBot
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
+from backend.telegram.files import fetch, has_file
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ ChatHandler = Callable[..., list[Reply]]
 
 
 def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = handle_chat,
-                   sessions=None) -> list[Reply]:
+                   sessions=None, files: list | tuple = ()) -> list[Reply]:
     """Handle one update and move the bot's offset past it, in one transaction."""
     sessions = sessions or SessionLocal
     update_id = update.get("update_id")
@@ -47,7 +48,7 @@ def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = handle_
         if reply is not None:
             replies = [reply]
         elif is_linked_chat(bot, update):
-            replies = on_chat(session, bot, update)
+            replies = on_chat(session, bot, update, files)
         else:
             replies = []
         bot.update_offset = update_id + 1
@@ -81,27 +82,33 @@ class BotListener(threading.Thread):
         self._api: BotApi | None = None
         self._token_encrypted: str | None = None
 
-    def _bot_api(self) -> tuple[BotApi, int] | None:
+    def _bot_api(self) -> tuple[BotApi, int, int | None] | None:
         with self._sessions() as session:
             bot = session.get(TelegramBot, self.bot_row_id)
             if bot is None:
                 return None
-            encrypted, offset = bot.token_encrypted, bot.update_offset
+            encrypted, offset, chat_id = bot.token_encrypted, bot.update_offset, bot.chat_id
         if self._api is None or encrypted != self._token_encrypted:
             if self._api is not None:
                 self._api.close()
             self._api, self._token_encrypted = self._api_factory(decrypt(encrypted)), encrypted
-        return self._api, offset
+        return self._api, offset, chat_id
 
     def poll_once(self, timeout: int = POLL_TIMEOUT) -> bool:
         """One long poll; False once the bot is gone."""
         current = self._bot_api()
         if current is None:
             return False
-        api, offset = current
+        api, offset, chat_id = current
         updates = api.get_updates(offset, timeout=timeout)
         for update in updates:
-            send(api, process_update(self.bot_row_id, update, self._on_chat, self._sessions))
+            # Files are downloaded before the update's transaction, and only from the linked chat.
+            message = update.get("message") or {}
+            files = []
+            if chat_id is not None and (message.get("chat") or {}).get("id") == chat_id and has_file(message):
+                fetched = fetch(api, message)
+                files = [fetched] if fetched is not None else []
+            send(api, process_update(self.bot_row_id, update, self._on_chat, self._sessions, files))
         if not updates:
             with self._sessions.begin() as session:
                 bot = session.get(TelegramBot, self.bot_row_id)

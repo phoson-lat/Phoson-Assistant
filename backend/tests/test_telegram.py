@@ -142,3 +142,49 @@ class FormatTests(unittest.TestCase):
         code = "```\n" + "\n".join(f"line {i}" for i in range(600)) + "\n```"
         for piece in split(code, size=1500):
             self.assertEqual(piece.count("```") % 2, 0, piece[:40])
+
+
+class FileTests(unittest.TestCase):
+    def test_the_largest_photo_or_the_document_is_picked(self):
+        from backend.telegram import files
+        photo = files._described({"photo": [{"file_id": "s", "file_size": 10}, {"file_id": "l", "file_size": 900}]})
+        self.assertEqual((photo[0], photo[2]), ("l", "image/jpeg"))
+        self.assertTrue(photo[1].startswith("photo-"))
+        document = files._described({"document": {"file_id": "d", "file_name": "data.csv", "file_size": 5}})
+        self.assertEqual(document, ("d", "data.csv", "text/csv", 5))
+        self.assertIsNone(files._described({"voice": {"file_id": "v"}}))
+
+    def test_files_over_the_limit_are_refused_without_downloading(self):
+        from backend.telegram import files
+
+        class Api:
+            def download(self, file_id, max_bytes):
+                raise AssertionError("downloaded")
+
+        refused = files.fetch(Api(), {"document": {"file_id": "d", "file_name": "big.zip", "file_size": 50 * 1024 * 1024}})
+        self.assertIsInstance(refused, files.Refused)
+        self.assertIn("big.zip", refused.reason)
+
+    def test_downloads_stop_at_the_limit(self):
+        def handler(request):
+            if request.url.path.endswith("/getFile"):
+                return httpx.Response(200, json={"ok": True, "result": {"file_path": "documents/x.bin"}})
+            return httpx.Response(200, content=b"x" * 2048)
+
+        with self.assertRaises(TelegramError) as caught:
+            _api(handler).download("id", max_bytes=1024)
+        self.assertEqual(caught.exception.status, 413)
+        self.assertEqual(_api(handler).download("id", max_bytes=4096), b"x" * 2048)
+
+    def test_uploads_go_as_multipart(self):
+        seen = {}
+
+        def handler(request):
+            seen["type"] = request.headers["content-type"]
+            seen["body"] = request.content
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+        _api(handler).send_document(42, "report.html", b"<p>hi</p>", "text/html")
+        self.assertTrue(seen["type"].startswith("multipart/form-data"))
+        self.assertIn(b'name="chat_id"', seen["body"])
+        self.assertIn(b'filename="report.html"', seen["body"])

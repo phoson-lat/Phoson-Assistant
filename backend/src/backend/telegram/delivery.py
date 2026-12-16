@@ -27,6 +27,7 @@ from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.approval import Approval
+from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
@@ -37,6 +38,7 @@ from backend.telegram import format as tg_format
 from backend.telegram import notices
 from backend.telegram.chat import CHANNEL, approval_context
 from backend.telegram.client import BotApi, TelegramError
+from backend.telegram.files import send_file
 from backend.worker_status import FINISHED
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,10 @@ class Outgoing:
     markup: dict | None = None
     # Rewrite this message instead of sending a new one.
     edit_message_id: int | None = None
+    # A file the agent shared, sent after its run's text.
+    attachment: MessageAttachment | None = None
+    # Sends a run's text before its files: (run id, 0 for text, 1 for files, file id).
+    order: tuple = ()
 
 
 def _last_event(session, task: WorkerTask, kind: str) -> dict:
@@ -89,7 +95,7 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
     if bot.linked_at is not None:
         query = query.where(WorkerTask.created_at >= bot.linked_at)
     tasks = session.scalars(query.order_by(WorkerTask.id).limit(BATCH)).all()
-    return [Outgoing(f"reply:{task.id}", reply_text(session, task)) for task in tasks]
+    return [Outgoing(f"reply:{task.id}", reply_text(session, task), order=(task.id, 0, 0)) for task in tasks]
 
 
 def _not_sent(bot: TelegramBot, key):
@@ -140,8 +146,23 @@ def task_results(session, bot: TelegramBot) -> list[Outgoing]:
                            .where(DelegatedTask.user_id == bot.user_id, WorkerTask.status.in_(tuple(FINISHED)),
                                   _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
                            .order_by(WorkerTask.id).limit(BATCH)).all()
-    return [Outgoing(f"task-run:{task.id}", notices.task_notice(agent_name, title, reply_text(session, task)))
-            for task, title, agent_name in rows]
+    return [Outgoing(f"task-run:{task.id}", notices.task_notice(agent_name, title, reply_text(session, task)),
+                     order=(task.id, 0, 0)) for task, title, agent_name in rows]
+
+
+def run_files(session, bot: TelegramBot) -> list[Outgoing]:
+    """Files the agent shared in finished Telegram runs and delegated task runs."""
+    key = "file:" + MessageAttachment.id.cast(TelegramDelivery.key.type)
+    from_telegram = WorkerTask.payload["channel"].astext == CHANNEL
+    from_task = exists(select(DelegatedTask.id).where(DelegatedTask.conversation_id == WorkerTask.conversation_id))
+    rows = session.execute(select(MessageAttachment, WorkerTask.id)
+                           .join(WorkerTask, WorkerTask.id == MessageAttachment.worker_task_id)
+                           .join(Conversation, Conversation.id == WorkerTask.conversation_id)
+                           .where(Conversation.user_id == bot.user_id, MessageAttachment.call_id.is_not(None),
+                                  WorkerTask.status.in_(tuple(FINISHED)), from_telegram | from_task,
+                                  _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
+                           .order_by(MessageAttachment.id).limit(BATCH)).all()
+    return [Outgoing(f"file:{item.id}", item.filename, attachment=item, order=(task_id, 1, item.id)) for item, task_id in rows]
 
 
 def is_working(session, bot: TelegramBot) -> bool:
@@ -162,6 +183,9 @@ def send_markdown(api: BotApi, chat_id: int, text: str) -> None:
 
 def send_item(api: BotApi, chat_id: int, item: Outgoing) -> int | None:
     """Send or rewrite one item; the id of the message sent, when there is one."""
+    if item.attachment is not None:
+        send_file(api, chat_id, item.attachment)
+        return None
     if item.edit_message_id is not None:
         api.edit_message_text(chat_id, item.edit_message_id, item.text, reply_markup=item.markup, parse_mode="HTML")
         return item.edit_message_id
@@ -192,8 +216,13 @@ class Deliverer(threading.Thread):
     def deliver_once(self) -> None:
         with self._sessions() as session:
             bots = session.scalars(select(TelegramBot).where(TelegramBot.chat_id.is_not(None))).all()
-            work = [(bot, [*pending_replies(session, bot), *task_results(session, bot), *pending_approvals(session, bot),
-                           *closed_approvals(session, bot)], is_working(session, bot)) for bot in bots]
+            work = []
+            for bot in bots:
+                # A run's text, then its files, run by run; then approvals.
+                runs = sorted([*pending_replies(session, bot), *task_results(session, bot), *run_files(session, bot)],
+                              key=lambda item: item.order)
+                work.append((bot, [*runs, *pending_approvals(session, bot), *closed_approvals(session, bot)],
+                             is_working(session, bot)))
         for bot, outgoing, working in work:
             api = self._api(bot)
             for item in outgoing:

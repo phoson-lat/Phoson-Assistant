@@ -76,6 +76,8 @@ services:
       PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs=}
     volumes:
       - ./backend/src:/app/src
+      # Files sent from Telegram are stored like web uploads; the agent's shared files are read from here.
+      - attachments_dev_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy

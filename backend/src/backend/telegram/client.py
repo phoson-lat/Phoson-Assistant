@@ -6,6 +6,7 @@ description, and httpx's request log is kept quiet.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -58,11 +59,17 @@ class BotApi:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def call(self, method: str, http_timeout: float | None = None, **params: Any) -> Any:
+    def call(self, method: str, http_timeout: float | None = None, files: dict | None = None, **params: Any) -> Any:
         body = {key: value for key, value in params.items() if value is not None}
+        timeout = httpx.Timeout(http_timeout, connect=5.0) if http_timeout else TIMEOUT
+        url = f"{api_url()}/bot{self._token}/{method}"
         try:
-            response = self._client.post(f"{api_url()}/bot{self._token}/{method}", json=body,
-                                         timeout=httpx.Timeout(http_timeout, connect=5.0) if http_timeout else TIMEOUT)
+            if files:
+                # Multipart: other fields go as form values, objects as JSON.
+                form = {key: value if isinstance(value, str) else json.dumps(value) for key, value in body.items()}
+                response = self._client.post(url, data=form, files=files, timeout=timeout)
+            else:
+                response = self._client.post(url, json=body, timeout=timeout)
         except httpx.HTTPError as exc:
             # The exception's text can carry the URL, and so the token.
             raise TelegramError(0, f"Could not reach Telegram ({type(exc).__name__})") from None
@@ -106,6 +113,35 @@ class BotApi:
 
     def answer_callback_query(self, callback_query_id: str, text: str | None = None) -> None:
         self.call("answerCallbackQuery", callback_query_id=callback_query_id, text=(text or None) and text[:200])
+
+    def send_photo(self, chat_id: int, filename: str, data: bytes, mime_type: str, caption: str | None = None) -> dict:
+        return self.call("sendPhoto", http_timeout=120, files={"photo": (filename, data, mime_type)},
+                         chat_id=str(chat_id), caption=caption)
+
+    def send_document(self, chat_id: int, filename: str, data: bytes, mime_type: str, caption: str | None = None) -> dict:
+        return self.call("sendDocument", http_timeout=120, files={"document": (filename, data, mime_type)},
+                         chat_id=str(chat_id), caption=caption)
+
+    def download(self, file_id: str, max_bytes: int) -> bytes:
+        """A file the user sent; TelegramError(413) when it is larger than max_bytes."""
+        info = self.call("getFile", file_id=file_id)
+        size, path = (info or {}).get("file_size"), (info or {}).get("file_path")
+        if isinstance(size, int) and size > max_bytes:
+            raise TelegramError(413, "The file is too large")
+        if not isinstance(path, str) or not path:
+            raise TelegramError(400, "Telegram gave no file to download")
+        data = bytearray()
+        try:
+            with self._client.stream("GET", f"{api_url()}/file/bot{self._token}/{path}", timeout=httpx.Timeout(120, connect=5.0)) as response:
+                if response.status_code != 200:
+                    raise TelegramError(response.status_code, f"Telegram answered {response.status_code}")
+                for chunk in response.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > max_bytes:
+                        raise TelegramError(413, "The file is too large")
+        except httpx.HTTPError as exc:
+            raise TelegramError(0, f"Could not reach Telegram ({type(exc).__name__})") from None
+        return bytes(data)
 
     def send_chat_action(self, chat_id: int, action: str = "typing") -> None:
         self.call("sendChatAction", chat_id=chat_id, action=action)

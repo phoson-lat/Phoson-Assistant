@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.agent import Agent
+from backend.models.attachment import MessageAttachment
 from backend.models.approval import Approval
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
@@ -67,6 +68,15 @@ class FakeApi:
     def edit_message_text(self, chat_id, message_id, text, reply_markup=None, parse_mode=None):
         self.sent.append((chat_id, f"<edit {message_id}>{text}"))
 
+    def send_photo(self, chat_id, filename, data, mime_type, caption=None):
+        self.sent.append((chat_id, f"<photo {filename} {len(data)}>"))
+
+    def send_document(self, chat_id, filename, data, mime_type, caption=None):
+        self.sent.append((chat_id, f"<document {filename} {len(data)}>"))
+
+    def download(self, file_id, max_bytes):
+        return f"data of {file_id}".encode()
+
     def answer_callback_query(self, callback_query_id, text=None):
         self.sent.append((0, f"<toast>{text}"))
 
@@ -106,7 +116,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (TelegramDelivery, TelegramBot, Approval, WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
+            for model in (TelegramDelivery, TelegramBot, Approval, MessageAttachment, WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
                 session.execute(delete(model))
             users = [User(display_name=name, email=f"{secrets.token_hex(6)}@example.org", password_hash="x") for name in ("Owner", "Other")]
             session.add_all(users)
@@ -115,6 +125,12 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         self.act_as(self.user_id)
         self.addCleanup(self.app.dependency_overrides.pop, self.current_user, None)
         FakeApi.sent, FakeApi.updates, FakeApi.markups = [], [], []
+        import tempfile
+        self.storage = tempfile.TemporaryDirectory()
+        self.addCleanup(self.storage.cleanup)
+        storage = patch.dict("os.environ", {"ATTACHMENT_STORAGE_PATH": self.storage.name})
+        storage.start()
+        self.addCleanup(storage.stop)
         patches = [patch.object(self.module, "SessionLocal", self.sessions), patch.object(self.module, "bot_api", FakeApi)]
         for item in patches:
             item.start()
@@ -372,6 +388,66 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         self.assertEqual(len(FakeApi.sent), 1)
         self.assertIn("Review PRs", FakeApi.sent[0][1])
         self.assertIn("Two PRs reviewed.", FakeApi.sent[0][1])
+
+
+    def send_file_update(self, row_id, update_id, message):
+        from backend.telegram.listener import BotListener
+        FakeApi.updates = [{"update_id": update_id, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42}, **message}}]
+        FakeApi.sent = []
+        BotListener(row_id, api_factory=FakeApi, sessions=self.sessions).poll_once(timeout=0)
+
+    def test_files_from_the_chat_are_attached_like_uploads(self):
+        from pathlib import Path
+        row_id = self.linked_bot()
+        self.send_file_update(row_id, 1, {"document": {"file_id": "doc1", "file_name": "sales q4.csv", "file_size": 12},
+                                          "caption": "Summarize this"})
+        with self.sessions() as session:
+            message = session.query(Message).filter(Message.role == "user").one()
+            self.assertEqual(message.content, "Summarize this")
+            attachment = session.query(MessageAttachment).one()
+            self.assertEqual((attachment.message_id, attachment.filename, attachment.mime_type, attachment.call_id),
+                             (message.id, "sales_q4.csv", "text/csv", None))
+            self.assertEqual((Path(self.storage.name) / attachment.storage_path).read_bytes(), b"data of doc1")
+        self.assertEqual(FakeApi.sent, [])
+
+        # An album: its photos arrive one by one and join the first one's message.
+        self.send_file_update(row_id, 2, {"photo": [{"file_id": "p1", "file_size": 3}], "media_group_id": "g1", "caption": "Compare"})
+        self.send_file_update(row_id, 3, {"photo": [{"file_id": "p2", "file_size": 3}], "media_group_id": "g1"})
+        with self.sessions() as session:
+            tasks = session.query(WorkerTask).order_by(WorkerTask.id).all()
+            self.assertEqual(len(tasks), 2)
+            self.assertEqual(session.query(MessageAttachment).filter(MessageAttachment.message_id == tasks[1].message_id).count(), 2)
+
+        # Voice notes are not read; files over the limit are refused with a reason.
+        self.send_file_update(row_id, 4, {"voice": {"file_id": "v1"}})
+        self.assertIn("Voice notes", FakeApi.sent[0][1])
+        self.send_file_update(row_id, 5, {"document": {"file_id": "big", "file_name": "dump.sql", "file_size": 80 * 1024 * 1024}})
+        self.assertIn("dump.sql is larger than", FakeApi.sent[0][1])
+
+    def test_files_the_agent_shared_follow_its_reply(self):
+        from pathlib import Path
+        from backend.telegram.delivery import Deliverer
+        row_id = self.linked_bot()
+        self.say(row_id, 1, "Make me a chart and a report")
+        root = Path(self.storage.name)
+        with self.sessions.begin() as session:
+            task = session.query(WorkerTask).one()
+            task.status, task.attempts = "done", 1
+            session.add(WorkerTaskEvent(worker_task_id=task.id, sequence=1, attempt=1, type="assistant.completed",
+                                        data={"content": "Here they are: ![chart](chart.png)"}))
+            for name, mime, data in (("chart.png", "image/png", b"png!"), ("report.html", "text/html", b"<p>ok</p>")):
+                (root / str(task.conversation_id)).mkdir(parents=True, exist_ok=True)
+                (root / str(task.conversation_id) / name).write_bytes(data)
+                session.add(MessageAttachment(conversation_id=task.conversation_id, user_id=self.user_id, filename=name,
+                                              mime_type=mime, size_bytes=len(data), storage_path=f"{task.conversation_id}/{name}",
+                                              worker_task_id=task.id, call_id="c1"))
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        deliverer.deliver_once()
+        self.assertEqual([text for _, text in FakeApi.sent],
+                         ["Here they are: 🖼 chart", "<photo chart.png 4>", "<document report.html 9>"])
+        FakeApi.sent = []
+        deliverer.deliver_once()
+        self.assertEqual(FakeApi.sent, [])
 
 
 if __name__ == "__main__":

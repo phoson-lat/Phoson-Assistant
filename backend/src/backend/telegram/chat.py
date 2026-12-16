@@ -16,8 +16,9 @@ from backend.models.approval import Approval
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramDelivery
 from backend.telegram import notices
+from backend.telegram.files import IncomingFile, Refused, store
 
-from backend.models.conversation import Conversation
+from backend.models.conversation import Conversation, Message
 from backend.models.telegram import TelegramBot
 from backend.models.worker_task import WorkerTask
 from backend.tasks.service import enqueue_message
@@ -29,9 +30,9 @@ CHANNEL = "telegram"
 MAX_WAITING = 5
 MAX_TEXT = 20_000
 
-GREETING = "Hi! Write to me here as you would in the web app. /new starts a new conversation."
+GREETING = "Hi! Write to me here as you would in the web app, and send files or photos too. /new starts a new conversation."
 NEW_CONVERSATION = "Started a new conversation. What should we work on?"
-TEXT_ONLY = "I can only read text messages here for now. Files and voice notes come later."
+TEXT_ONLY = "I can read text, photos and files here. Voice notes and stickers are not supported yet."
 BUSY = "I'm still working on your earlier messages. Send this again once I answer."
 TOO_LONG = f"That message is too long for me (the limit is {MAX_TEXT:,} characters)."
 
@@ -112,7 +113,17 @@ def _waiting_question(session, bot: TelegramBot) -> Approval | None:
     return approval if question and question.get("allow_other") else None
 
 
-def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
+def _album_message(session, bot: TelegramBot, group: str) -> Message | None:
+    """The user message an album's earlier photo started, while its run has not begun."""
+    if bot.conversation_id is None:
+        return None
+    return session.scalar(select(Message).join(WorkerTask, WorkerTask.message_id == Message.id).where(
+        WorkerTask.conversation_id == bot.conversation_id, WorkerTask.status == "queued", WorkerTask.attempts == 0,
+        WorkerTask.payload["media_group"].astext == group,
+    ).order_by(WorkerTask.id.desc()).limit(1))
+
+
+def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = ()) -> list[Reply]:
     if bot.chat_id is None:
         return []
     if isinstance(update.get("callback_query"), dict):
@@ -122,7 +133,11 @@ def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
         return []
     chat_id = bot.chat_id
     text = (message.get("text") or message.get("caption") or "").strip()
-    if not text:
+    refused = [item.reason for item in files if isinstance(item, Refused)]
+    incoming = [item for item in files if isinstance(item, IncomingFile)]
+    if refused and not incoming:
+        return [Reply(chat_id, " ".join(refused))]
+    if not text and not incoming:
         return [Reply(chat_id, TEXT_ONLY)]
     command = text.split(maxsplit=1)[0].split("@")[0].lower() if text.startswith("/") else ""
     if command == "/start":
@@ -133,7 +148,7 @@ def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
     if len(text) > MAX_TEXT:
         return [Reply(chat_id, TOO_LONG)]
     # The agent asked something here: a written reply answers it rather than queueing.
-    question = _waiting_question(session, bot)
+    question = _waiting_question(session, bot) if not incoming else None
     if question is not None:
         asked = notices.single_question(question)
         try:
@@ -142,10 +157,23 @@ def handle_chat(session, bot: TelegramBot, update: dict) -> list[Reply]:
             pass  # Decided meanwhile: treat it as a new message.
         else:
             return [Reply(chat_id, "Thanks, passing that on.")]
-    conversation = _conversation(session, bot, text)
+    group = message.get("media_group_id")
+    if incoming and isinstance(group, str):
+        # The rest of an album: its photos join the first one's message, while it waits.
+        album = _album_message(session, bot, group)
+        if album is not None:
+            if text and not album.content:
+                album.content = text
+            for item in incoming:
+                store(session, conversation_id=album.conversation_id, user_id=bot.user_id, message_id=album.id, file=item)
+            return []
+    conversation = _conversation(session, bot, text or (incoming[0].filename if incoming else ""))
     waiting = session.scalar(select(func.count(WorkerTask.id)).where(
         WorkerTask.conversation_id == conversation.id, WorkerTask.status.in_(PENDING)))
     if waiting >= MAX_WAITING:
         return [Reply(chat_id, BUSY)]
-    enqueue_message(session, conversation.id, text, payload={"channel": CHANNEL})
-    return []
+    payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
+    user_message, _ = enqueue_message(session, conversation.id, text, payload=payload)
+    for item in incoming:
+        store(session, conversation_id=conversation.id, user_id=bot.user_id, message_id=user_message.id, file=item)
+    return [Reply(chat_id, " ".join(refused))] if refused else []
