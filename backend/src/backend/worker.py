@@ -348,14 +348,26 @@ def _mime_type(filename: str) -> str:
     return IMAGE_TYPES.get(suffix) or (mimetypes.guess_type(filename)[0] or "application/octet-stream")[:100]
 
 
+def _is_user_attachment(task_id: int, path: str) -> bool:
+    """Whether a sandbox path is a file the user attached in the run's conversation."""
+    match = re.fullmatch(r"attachments/(\d+)/([^/]+)", path)
+    if match is None:
+        return False
+    with SessionLocal() as session:
+        return session.scalar(select(MessageAttachment.id).join(WorkerTask, WorkerTask.conversation_id == MessageAttachment.conversation_id).where(
+            WorkerTask.id == task_id, MessageAttachment.id == int(match.group(1)),
+            MessageAttachment.filename == match.group(2), MessageAttachment.call_id.is_(None))) is not None
+
+
 def _share_file(task_id: int, token: str, tool: str, call_id: str, args: Any) -> list[dict]:
     """Copy the file a view_image or send_file call shared into the chat; [] when there is none.
 
     The file becomes an attachment of the run's reply once it is saved. Images the user
-    attached are already in the chat, so viewing them shares nothing.
+    attached are already in the chat, so viewing them shares nothing; files the agent made
+    next to them (say, charts in attachments/14/) are new and are shared.
     """
     path = shared_path(args)
-    if tool not in SHARING_TOOLS or path is None or (tool == "view_image" and path.startswith("attachments/")):
+    if tool not in SHARING_TOOLS or path is None or (tool == "view_image" and _is_user_attachment(task_id, path)):
         return []
     try:
         settings = sandbox_settings()

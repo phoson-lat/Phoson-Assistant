@@ -192,7 +192,8 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
         upload = self.upload(conversation_id, name="photo.png", data=b"user-png", mime="image/png").json()
         self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "Plot it", "attachment_ids": [upload["id"]]})
         calls = [("v1", "view_image", {"path": "/home/phos/plot.png"}), ("s1", "send_file", {"path": "out/report.csv"}),
-                 ("v2", "view_image", {"path": f"attachments/{upload['id']}/photo.png"}), ("s2", "send_file", {"path": "missing.txt"})]
+                 ("v2", "view_image", {"path": f"attachments/{upload['id']}/photo.png"}), ("s2", "send_file", {"path": "missing.txt"}),
+                 ("v3", "view_image", {"path": f"attachments/{upload['id']}/viz/chart.png"})]
 
         class Runtime:
             async def stream_events(self, history):
@@ -211,7 +212,8 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
                     {"role": "assistant", "content": "Here it is."},
                 ]
 
-        files = {"plot.png": b"\x89PNG plot", "out/report.csv": b"a,b\n1,2", f"attachments/{upload['id']}/photo.png": b"user-png"}
+        files = {"plot.png": b"\x89PNG plot", "out/report.csv": b"a,b\n1,2", f"attachments/{upload['id']}/photo.png": b"user-png",
+                 f"attachments/{upload['id']}/viz/chart.png": b"\x89PNG chart"}
 
         class FakeSandbox:
             def __init__(self, settings, client):
@@ -232,9 +234,10 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
             task_id = session.scalar(select(WorkerTask.id))
             completed = [event.data for event in session.scalars(select(WorkerTaskEvent).where(
                 WorkerTaskEvent.worker_task_id == task_id, WorkerTaskEvent.type == "tool.completed").order_by(WorkerTaskEvent.id))]
-        # The chat sees each file as its call completes; the user's own photo and a missing file share nothing.
+        # The chat sees each file as its call completes; the user's own photo and a missing file share nothing,
+        # but a chart the agent saved next to the user's file is new and shows.
         self.assertEqual([[item["filename"] for item in data.get("files", [])] for data in completed],
-                         [["plot.png"], ["report.csv"], [], []])
+                         [["plot.png"], ["report.csv"], [], [], ["chart.png"]])
         _, reply = self.client.get(f"/conversations/{conversation_id}/messages").json()
         tools = {part["tool"]["callId"]: part["tool"] for part in reply["parts"] if part["kind"] == "tool"}
         self.assertEqual(reply["attachments"], [])
