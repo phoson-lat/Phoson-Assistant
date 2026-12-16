@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Globe, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 
+import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
@@ -227,16 +228,7 @@ function Conversation({ id }: { id: number }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
-      <div className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-4 py-2.5">
-        <Globe className="size-[18px] shrink-0 text-muted-foreground" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h1 id="page-title" className="truncate text-sm font-medium">
-            {title}
-          </h1>
-          <p className="truncate text-xs text-muted-foreground">Web conversation</p>
-        </div>
-        <DeleteConversationButton id={id} title={title} busy={pending !== null} />
-      </div>
+      <PageHeader titleId="page-title" title={title} actions={<DeleteConversationButton id={id} title={title} busy={pending !== null} />} />
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
