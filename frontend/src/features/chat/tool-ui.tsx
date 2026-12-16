@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Loader2, Settings2, ShieldAlert, X } from 'lucide-react'
 
+import { FileDiff } from '@/components/beui/file-diff'
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
 import { AttachmentPreview } from './attachments'
+import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
 import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
@@ -80,6 +82,32 @@ function ToolOutput({ tool }: { tool: ToolCall }) {
 
 /** One call: verb · detail · duration and a status icon; expands to its arguments and output. */
 export function ToolRow({ tool }: { tool: ToolCall }) {
+  // A file edit shows as its diff; a failed one, or one too large to show, as a row.
+  const edit = useMemo(() => (tool.status === 'failed' ? null : fileEdit(tool)), [tool])
+  return edit ? <FileEditRow tool={tool} edit={edit} /> : <PlainToolRow tool={tool} />
+}
+
+function FileEditRow({ tool, edit }: { tool: ToolCall; edit: FileEdit }) {
+  const running = tool.status === 'running'
+  return (
+    <div className="my-1 px-2" title={tool.tool}>
+      <FileDiff
+        file={edit.path}
+        lines={edit.lines}
+        status={running ? 'streaming' : 'complete'}
+        // Open while the agent writes it, and left open; folded when read back later.
+        defaultOpen={running}
+        collapseOnComplete={false}
+        language={edit.language}
+        copyText={edit.text}
+        maxHeight={320}
+        labels={{ applying: 'Writing the file', applied: tool.tool === 'write_file' ? 'File written' : 'File edited', copy: 'Copy content' }}
+      />
+    </div>
+  )
+}
+
+function PlainToolRow({ tool }: { tool: ToolCall }) {
   const [open, setOpen] = useState(false)
   const { verb, icon: ToolIcon } = toolPresentation(tool.tool, tool.label)
   const detail = toolDetail(tool.tool, tool.args, tool.argsTruncated)

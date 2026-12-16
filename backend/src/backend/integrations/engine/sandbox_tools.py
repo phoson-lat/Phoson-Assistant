@@ -99,7 +99,7 @@ try:
             raise ValueError(f"old_content occurs {count} times at lines {lines}; extend the anchor to make it unique or set replace_all=true")
         replaced = text.replace(old, args["new_content"]) if args.get("replace_all") else text.replace(old, args["new_content"], 1)
         p.write_bytes(replaced.encode("utf-8"))
-        emit({"replacements": count if args.get("replace_all") else 1})
+        emit({"replacements": count if args.get("replace_all") else 1, "line": text[:text.find(old)].count("\n") + 1})
     elif op == "list":
         root = confine(args.get("path") or ".")
         if root.is_file():
@@ -298,7 +298,8 @@ class _Handlers:
             raise ValueError("old_content and new_content are required")
         data = self._file_op("patch", {"path": path, "old_content": args["old_content"], "new_content": args["new_content"],
                                        "replace_all": _bool(args, "replace_all")})
-        return f"Patched {path}: {data['replacements']} replacement(s)"
+        # The line lets the chat number the diff it shows for the edit.
+        return f"Patched {path} at line {data.get('line', 1)}: {data['replacements']} replacement(s)"
 
     def list_dir(self, args, context=None):
         path = args.get("path") or "."

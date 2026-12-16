@@ -108,10 +108,13 @@ def conversation(messages: Iterable[Mapping[str, Any]]) -> list[Message]:
 
 # What the chat shows of a stored tool call, matching the bounds of live tool events.
 DISPLAY_PREVIEW_CHARS = 2000
+# File edits show as diffs, which need their whole arguments.
+EDIT_TOOLS = frozenset({"write_file", "patch_file"})
+EDIT_ARGS_PREVIEW_CHARS = 20_000
 
 
-def _preview(text: str) -> tuple[str, bool]:
-    return (text, False) if len(text) <= DISPLAY_PREVIEW_CHARS else (text[:DISPLAY_PREVIEW_CHARS], True)
+def _preview(text: str, limit: int = DISPLAY_PREVIEW_CHARS) -> tuple[str, bool]:
+    return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
 def _shown_error(text: str) -> str:
@@ -145,7 +148,8 @@ def display_parts(turn: Sequence[Mapping[str, Any]] | None) -> list[dict] | None
             if kind == "text" and entry.get("role") == "assistant" and item.get("text"):
                 parts.append({"kind": "text", "text": item["text"]})
             elif kind == "tool_use":
-                args, args_truncated = _preview(json.dumps(item.get("args") or {}, ensure_ascii=False))
+                limit = EDIT_ARGS_PREVIEW_CHARS if item.get("name") in EDIT_TOOLS else DISPLAY_PREVIEW_CHARS
+                args, args_truncated = _preview(json.dumps(item.get("args") or {}, ensure_ascii=False), limit)
                 call = {"callId": str(item.get("id", "")), "tool": str(item.get("name", "")), "status": "running",
                         "args": args, "argsTruncated": args_truncated}
                 calls[call["callId"]] = call

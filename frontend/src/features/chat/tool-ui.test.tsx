@@ -92,3 +92,22 @@ describe('Files from the agent', () => {
     expect(await within(files).findByRole('link', { name: 'Download report.csv' })).toBeInTheDocument()
   })
 })
+
+describe('File edits', () => {
+  it('shows a file the agent wrote as a diff, and a failed edit as a row with its error', () => {
+    render(
+      <ReplyParts
+        parts={[
+          { kind: 'tool', tool: { callId: 'w1', tool: 'write_file', status: 'completed', args: JSON.stringify({ path: 'src/hello.py', content: 'print("hi")\nprint("bye")\n' }), result: 'Created src/hello.py (24 bytes)' } },
+          { kind: 'tool', tool: { callId: 'p1', tool: 'patch_file', status: 'failed', args: JSON.stringify({ path: 'a.ts', old_content: 'x', new_content: 'y' }), error: 'old_content not found in a.ts' } },
+        ]}
+      />,
+    )
+    const diff = screen.getByRole('button', { name: /src\/hello\.py/ })
+    expect(diff).toHaveAttribute('aria-expanded', 'false')
+    expect(within(diff).getByText('+2')).toBeInTheDocument()
+    fireEvent.click(diff)
+    expect(screen.getByText('print("bye")')).toBeInTheDocument()
+    expect(screen.getByText('old_content not found in a.ts')).toBeInTheDocument()
+  })
+})

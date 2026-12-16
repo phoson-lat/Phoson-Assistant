@@ -78,6 +78,7 @@
 - Before answering a message, the worker copies its files into the sandbox home at `attachments/<id>/<name>` and tells the agent where they are (images: use `view_image`). Sent messages show images in place and other files as downloads (`GET /api/users/me/attachments/{id}`, always a download with `nosniff`).
 - Uploads never sent are removed after a day; deleting a conversation removes its files.
 - The agent shares files from its sandbox: every image it looks at with `view_image`, and any file it gives the user with `send_file` (up to 16 MB). The worker copies the file into the chat when the call completes, so it appears under the tool call while the reply streams and stays there after a reload; it becomes an attachment of the reply. Images the user attached are not shared again, and shared files cannot be re-sent as uploads.
+- Code in replies renders with beUI's `CodeBlock` (line numbers, language, Writing/Ready while it streams, copy), and `write_file` and `patch_file` calls render as beUI's `FileDiff`: open while the agent writes, folded when read back, with added and removed counts. `patch_file` reports the line it applied at, which numbers the diff; edit tools keep up to 20,000 characters of arguments in the chat so the diff is whole. The components live in `frontend/src/components/beui/` (MIT), adapted to the app's on-demand Shiki highlighter.
 - The sandbox image preinstalls numpy, pandas, matplotlib, and pillow (pinned in `sandbox/requirements.txt`); it has no internet to install anything else.
 
 ### Conversation turns
@@ -134,7 +135,7 @@
 
 - Backend tests with PostgreSQL: **197 passed, 40 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **190 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **195 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

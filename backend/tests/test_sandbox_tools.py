@@ -80,7 +80,7 @@ class SandboxToolTests(unittest.TestCase):
         big = "line\n" * 40_000  # 200 KB: more than one command-line argument may carry.
         self.assertEqual(self.call("write_file", path="notes/big.txt", content=big), "Created notes/big.txt (200000 bytes)")
         self.call("write_file", path="notes/a.txt", content="alpha\nbeta\n")
-        self.assertEqual(self.call("patch_file", path="notes/a.txt", old_content="beta", new_content="gamma"), "Patched notes/a.txt: 1 replacement(s)")
+        self.assertEqual(self.call("patch_file", path="notes/a.txt", old_content="beta", new_content="gamma"), "Patched notes/a.txt at line 2: 1 replacement(s)")
         self.assertEqual(self.call("read_file", path="notes/a.txt"), "     1\talpha\n     2\tgamma")
         self.assertEqual(self.call("read_file", path="notes/a.txt", start_line=2), "     2\tgamma")
         self.assertIn("[...truncated at line", self.call("read_file", path="notes/big.txt"))
@@ -96,7 +96,7 @@ class SandboxToolTests(unittest.TestCase):
             self.call("patch_file", path="a.txt", old_content="y", new_content="z")
         with self.assertRaisesRegex(RuntimeError, r"occurs 2 times at lines \[1, 2\]"):
             self.call("patch_file", path="a.txt", old_content="x", new_content="z")
-        self.assertEqual(self.call("patch_file", path="a.txt", old_content="x", new_content="z", replace_all=True), "Patched a.txt: 2 replacement(s)")
+        self.assertEqual(self.call("patch_file", path="a.txt", old_content="x", new_content="z", replace_all=True), "Patched a.txt at line 1: 2 replacement(s)")
 
     def test_file_tools_stay_inside_the_home(self):
         for name, args in (("read_file", {"path": "../outside"}), ("write_file", {"path": "/etc/x", "content": ""}),

@@ -3,10 +3,9 @@ import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
-import { useTheme } from 'next-themes'
-import { Check, Copy, ImageOff } from 'lucide-react'
+import { ImageOff } from 'lucide-react'
 
-import { highlight } from '@/lib/highlighter'
+import { CodeBlock as BeuiCodeBlock } from '@/components/beui/code-block'
 import { cn } from '@/lib/utils'
 import { HtmlArtifact, MermaidArtifact } from './artifact-block'
 
@@ -84,65 +83,14 @@ function detectLanguage(code: string): string | undefined {
 }
 
 function CodeBlock({ code, language, streaming = false }: { code: string; language?: string; streaming?: boolean }) {
-  const { resolvedTheme } = useTheme()
-  const [html, setHtml] = useState('')
-  const [copied, setCopied] = useState(false)
-  const lang = language || detectLanguage(code)
-
-  useEffect(() => {
-    // Highlighting while the block still grows would redo it on every chunk.
-    if (streaming) return setHtml('')
-    let cancelled = false
-    highlight(code, lang, resolvedTheme === 'dark')
-      .catch(() => null)
-      .then(result => !cancelled && setHtml(result ?? ''))
-    return () => {
-      cancelled = true
-    }
-  }, [code, lang, resolvedTheme, streaming])
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Clipboard can be blocked; the code is still selectable.
-    }
-  }
-
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border/60 bg-muted/40 dark:border-white/[0.08] dark:bg-[#0d0b14]">
-      <div className="flex items-center justify-between border-b border-border/50 bg-muted/60 px-3 py-2 dark:border-white/[0.06] dark:bg-[#120e1c]">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1" aria-hidden>
-            <div className="size-2.5 rounded-full bg-red-500/70" />
-            <div className="size-2.5 rounded-full bg-yellow-500/70" />
-            <div className="size-2.5 rounded-full bg-green-500/70" />
-          </div>
-          {lang && <span className="ml-2 text-[10px] font-medium text-muted-foreground/70">{lang}</span>}
-        </div>
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="rounded p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground"
-          title={copied ? 'Copied' : 'Copy code'}
-          aria-label={copied ? 'Copied' : 'Copy code'}
-        >
-          {copied ? <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="size-3.5" />}
-        </button>
-      </div>
-      <div className="overflow-x-auto p-4 text-[13px] leading-relaxed [&_code]:!bg-transparent [&_pre]:!bg-transparent [&_pre]:!p-0">
-        {streaming || !html ? (
-          <pre className="font-mono break-words whitespace-pre-wrap text-foreground/80">
-            <code>{code}</code>
-          </pre>
-        ) : (
-          // Shiki escapes the code and only emits <pre>, <code> and styled <span>s.
-          <div dangerouslySetInnerHTML={{ __html: html }} />
-        )}
-      </div>
-    </div>
+    <BeuiCodeBlock
+      className="my-3"
+      code={code}
+      language={language || detectLanguage(code) || 'text'}
+      status={streaming ? 'streaming' : 'complete'}
+      maxHeight={480}
+    />
   )
 }
 

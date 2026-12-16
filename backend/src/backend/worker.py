@@ -40,7 +40,7 @@ from backend.integrations.engine.approval import (
     CANCELLED_TOOL_RESULT, DENIED_LABEL, REJECTED_LABEL, REJECTED_RESULT, denied_result,
 )
 from backend.integrations.engine.questions import ASK_USER, SKIPPED_RESULT, format_answers, normalize_questions
-from backend.integrations.engine.turns import clip_result
+from backend.integrations.engine.turns import EDIT_ARGS_PREVIEW_CHARS, EDIT_TOOLS, clip_result
 from backend.models.approval import Approval
 from backend.tasks.cancel import finish_cancelled, streamed_text
 from backend.tasks.service import enqueue_message
@@ -323,7 +323,8 @@ def _tool_event_data(event: dict) -> dict:
         data["label"] = event["label"][:200]
     if kind == "tool.started":
         if "args" in event:
-            data["args"], data["args_truncated"] = _preview(event["args"], TOOL_ARGS_PREVIEW_CHARS)
+            limit = EDIT_ARGS_PREVIEW_CHARS if data["tool"] in EDIT_TOOLS else TOOL_ARGS_PREVIEW_CHARS
+            data["args"], data["args_truncated"] = _preview(event["args"], limit)
         return data
     data["success"] = bool(event.get("success"))
     duration = event.get("duration_ms")
