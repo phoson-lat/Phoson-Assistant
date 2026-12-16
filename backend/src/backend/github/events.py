@@ -100,6 +100,36 @@ def parse_event(event: str, payload: dict, app_slug: str) -> PullRequestEvent | 
     return None
 
 
+def delivery_summary(event: str, payload: dict) -> dict | None:
+    """A bounded summary of the pull request, issue or comment a delivery is about, if any."""
+    action = payload.get("action") if isinstance(payload.get("action"), str) else None
+    item_key = "pull_request" if event == "pull_request" else "issue" if event in {"issues", "issue_comment"} else None
+    item = payload.get(item_key) if item_key else None
+    if not isinstance(item, dict):
+        return None
+    author, bot = _login(item.get("user"))
+    summary: dict = {
+        "event": event, "action": action,
+        item_key: {
+            "number": item.get("number") if isinstance(item.get("number"), int) else None,
+            "title": _text(item.get("title"), 300), "url": _text(item.get("html_url"), 300),
+            "author": author, "author_is_bot": bot,
+            "author_association": _text(item.get("author_association"), 32),
+            "labels": [str(label.get("name"))[:100] for label in item.get("labels") or []
+                       if isinstance(label, dict) and label.get("name")][:20],
+            "body": _text(item.get("body"), MAX_BODY_CHARS),
+        },
+    }
+    if event == "pull_request":
+        summary[item_key].update(base=_text((item.get("base") or {}).get("ref"), 200), draft=item.get("draft") is True)
+    comment = payload.get("comment")
+    if event == "issue_comment" and isinstance(comment, dict):
+        comment_author, comment_bot = _login(comment.get("user"))
+        summary["comment"] = {"author": comment_author, "author_is_bot": comment_bot,
+                              "body": _text(comment.get("body"), MAX_COMMENT_CHARS)}
+    return summary
+
+
 def _names(values: Any) -> set[str]:
     return {str(value).strip().lower() for value in values or [] if str(value).strip()}
 

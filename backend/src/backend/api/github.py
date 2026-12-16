@@ -203,6 +203,7 @@ def _handle_delivery(event: str, delivery_id: str, signature: str | None, body: 
         delivery = session.execute(insert(GitHubDelivery).values(
             delivery_id=delivery_id, github_app_id=record.id, event=event[:64], action=action[:64] if action else None,
             installation_id=installation.get("id"), repository=str(repository)[:200] if repository else None, outcome="received",
+            summary=events.delivery_summary(event, payload),
         ).on_conflict_do_nothing(index_elements=["delivery_id"]).returning(GitHubDelivery.id)).scalar()
         if delivery is None:
             return {"duplicate": True}

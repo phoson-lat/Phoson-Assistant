@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models.user import Base
@@ -56,4 +57,7 @@ class GitHubDelivery(Base):
     installation_id: Mapped[int | None] = mapped_column(BigInteger)
     repository: Mapped[str | None] = mapped_column(String(200))
     outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    # A bounded summary of the pull request, issue or comment (title, body excerpt, author, labels),
+    # to show recent events and to evaluate relevance decisions on real traffic.
+    summary: Mapped[dict | None] = mapped_column(JSONB)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

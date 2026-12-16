@@ -258,6 +258,9 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         # Drafts, closed pull requests and bots wake nothing.
         self.assertEqual(self.deliver("pull_request", self.pull_request(number=6, draft=True)).json(), {"outcome": "filtered"})
         self.assertEqual(self.deliver("pull_request", self.pull_request("closed", number=6)).json(), {"outcome": "received"})
+        with self.sessions() as session:
+            closed = session.scalars(select(GitHubDelivery).where(GitHubDelivery.action == "closed")).one()
+            self.assertEqual((closed.summary["action"], closed.summary["pull_request"]["number"]), ("closed", 6))
         self.assertEqual(self.deliver("pull_request", self.pull_request(number=7, user={"login": "dependabot[bot]", "type": "Bot"})).json(),
                          {"outcome": "filtered"})
         [(number, kind, content)] = self.runs()
