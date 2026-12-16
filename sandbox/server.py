@@ -26,6 +26,8 @@ from urllib.parse import parse_qs, urlsplit
 HOME = Path(os.environ.get("SANDBOX_HOME", "/home/phos")).resolve()
 SECRET = os.environ.get("SANDBOX_INTERNAL_SECRET", "")
 ALLOW_ROOT = os.environ.get("SANDBOX_ALLOW_ROOT", "").strip().lower() in {"1", "true", "yes", "on"}
+# Set with the network it describes (docker-compose: SANDBOX_OFFLINE), so the agent is told the truth.
+OFFLINE = os.environ.get("SANDBOX_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
 MAX_ARGV_BYTES = 128 * 1024
 MAX_STDIN_BYTES = 2 * 1024 * 1024
 # Room for the largest stdin as JSON-escaped text.
@@ -38,7 +40,8 @@ MAX_LISTED = 500
 
 
 def command_env():
-    return {"HOME": str(HOME), "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
+    # ~/.local/bin first: what the agent installs with `pip install --user` lives there.
+    return {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
 
 
 def _phos_ids():
@@ -241,7 +244,7 @@ def list_files(path):
 
 
 def status_payload():
-    return {"allow_root": root_available(), "home": str(HOME)}
+    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME)}
 
 
 class Handler(BaseHTTPRequestHandler):

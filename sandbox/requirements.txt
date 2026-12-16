@@ -1,5 +1,5 @@
-# Python packages preinstalled for the agent's data work. The sandbox has no internet,
-# so the agent cannot install anything else; pin versions so builds are reproducible.
+# Python packages preinstalled for the agent's data work, so they are there even when the
+# sandbox runs offline (SANDBOX_OFFLINE=true); pin versions so builds are reproducible.
 numpy==2.5.5
 pandas==3.1.2
 matplotlib==3.11.2

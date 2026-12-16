@@ -5,7 +5,9 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine import EngineConfig, EngineRuntime
-from backend.integrations.engine.sandbox_tools import ROOT_PROMPT, SANDBOX_PROMPT
+from backend.integrations.engine.sandbox_tools import (
+    ROOT_PROMPT, SANDBOX_OFFLINE_PROMPT, SANDBOX_ONLINE_PROMPT, SANDBOX_PROMPT,
+)
 
 
 class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -71,7 +73,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         chat, engine = object(), object()
         tool = SimpleNamespace(name="bash", handler=SimpleNamespace(close=Mock()))
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine._workspace_tools", return_value=([tool], False)
+            "backend.integrations.engine._workspace_tools", return_value=([tool], False, False)
         ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
             factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY, max_iterations=ANY)
@@ -87,7 +89,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         config = EngineConfig("m", "k", "openai", "url", user_id=7, agent_id=3, allow_task_creation=False,
                               tool_policies={"bash": "deny", "update_memory": "ask"})
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine._workspace_tools", return_value=([tool], False)
+            "backend.integrations.engine._workspace_tools", return_value=([tool], False, False)
         ), patch("backend.integrations.engine.update_memory_tool", return_value=memory), patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as factory:
@@ -102,7 +104,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         tool = SimpleNamespace(name="bash", handler=SimpleNamespace(close=Mock()))
         for root in (False, True):
             with patch("backend.integrations.engine.build_chat", return_value=object()), patch(
-                "backend.integrations.engine._workspace_tools", return_value=([tool], root)
+                "backend.integrations.engine._workspace_tools", return_value=([tool], root, False)
             ), patch("backend.integrations.engine.AgentEngine", return_value=object()):
                 runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", allow_task_creation=False))
             prompt = runtime._prompt(None)
@@ -118,7 +120,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         agent_tool = SimpleNamespace(name="create_agent", handler=SimpleNamespace(close=Mock()))
         config = EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8)
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine._workspace_tools", return_value=([], False)
+            "backend.integrations.engine._workspace_tools", return_value=([], False, False)
         ), patch("backend.integrations.engine.create_task_tool", return_value=tool) as factory, patch(
             "backend.integrations.engine.create_agent_tool", return_value=agent_tool
         ) as agent_factory, patch(
@@ -136,7 +138,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             tool.handler.close.assert_called_once_with()
 
         with patch("backend.integrations.engine.build_chat", return_value=chat), patch(
-            "backend.integrations.engine._workspace_tools", return_value=([], False)
+            "backend.integrations.engine._workspace_tools", return_value=([], False, False)
         ), patch("backend.integrations.engine.create_task_tool") as factory, patch(
             "backend.integrations.engine.create_agent_tool"
         ) as agent_factory, patch(
@@ -167,21 +169,31 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_web_tools_are_always_offered_and_sandbox_tools_only_when_on(self):
         from backend.integrations.engine import _workspace_tools
         with patch.dict("os.environ", {"SANDBOX_ENABLED": "false"}):
-            tools, root = _workspace_tools()
+            tools, root, internet = _workspace_tools()
         self.assertEqual(([tool.name for tool in tools], root), (["ask_user", "web_search", "web_fetch"], False))
         env = {"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox.invalid:1", "SANDBOX_SECRET": "s"}
-        with patch.dict("os.environ", env), patch("backend.integrations.engine.SandboxClient.root_available", return_value=True):
-            tools, root = _workspace_tools()
+        with patch.dict("os.environ", env), patch("backend.integrations.engine.SandboxClient.status",
+                                                  return_value={"allow_root": True, "internet": True}):
+            tools, root, internet = _workspace_tools()
         self.assertEqual([tool.name for tool in tools][3:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image", "send_file"])
         self.assertTrue(root)
+        self.assertTrue(internet)
         self.assertIn("as_root", tools[3].parameters["properties"])
+
+    def test_the_prompt_says_whether_the_sandbox_has_internet(self):
+        offline = EngineRuntime._system_prompt(sandbox_enabled=True)
+        online = EngineRuntime._system_prompt(sandbox_enabled=True, internet_enabled=True)
+        self.assertIn(SANDBOX_OFFLINE_PROMPT, offline)
+        self.assertNotIn(SANDBOX_ONLINE_PROMPT, offline)
+        self.assertIn(SANDBOX_ONLINE_PROMPT, online)
+        self.assertNotIn(SANDBOX_ONLINE_PROMPT, EngineRuntime._system_prompt(internet_enabled=True))
 
     async def test_run_and_close(self):
         chat = SimpleNamespace(aclose=AsyncMock())
         engine = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(final_content="answer")))
         with patch("backend.integrations.engine.build_chat", return_value=chat) as build, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
-        ) as factory, patch("backend.integrations.engine._workspace_tools", return_value=([], False)):
+        ) as factory, patch("backend.integrations.engine._workspace_tools", return_value=([], False, False)):
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
             result = await runtime.run([{"role": "user", "content": "hello"}])
             self.assertEqual(result, "answer")

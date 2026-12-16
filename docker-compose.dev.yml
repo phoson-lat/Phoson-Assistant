@@ -97,6 +97,8 @@ services:
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
       # Root execution is off unless both are set: SANDBOX_USER=0:0 and SANDBOX_ALLOW_ROOT=true.
       SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
+      # Tells the agent whether it has internet; must match the sandbox_egress network below.
+      SANDBOX_OFFLINE: ${SANDBOX_OFFLINE:-false}
     expose:
       - "8765"
     volumes:
@@ -115,6 +117,9 @@ services:
     cpus: 1.0
     networks:
       - sandbox_internal
+      # Internet for the agent's commands. Only the sandbox is on this network, so it cannot reach
+      # the database, server or worker through it. SANDBOX_OFFLINE=true cuts it off.
+      - sandbox_egress
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 1).close()"]
       interval: 5s
@@ -145,3 +150,5 @@ volumes:
 networks:
   sandbox_internal:
     internal: true
+  sandbox_egress:
+    internal: ${SANDBOX_OFFLINE:-false}

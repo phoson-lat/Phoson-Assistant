@@ -1,16 +1,25 @@
 # Sandbox
 
 A small internal HTTP service that runs agent commands and moves files in an isolated
-container. It has no internet access (it is only on the `sandbox_internal` network) and
-answers only requests carrying `SANDBOX_INTERNAL_SECRET`. It is not a security boundary
-against kernel or container escapes.
+container. It answers only requests carrying `SANDBOX_INTERNAL_SECRET`, which come from the
+worker over the `sandbox_internal` network. It is not a security boundary against kernel or
+container escapes.
+
+## Network
+
+In development the sandbox is also on `sandbox_egress`, a network no other service joins, so
+the agent's commands reach the internet but not the database, server or worker. Set
+`SANDBOX_OFFLINE=true` to make that network internal: the sandbox then has no internet, and
+`GET /v1/status` reports `"internet": false` so the agent is told. Commands still reach
+whatever the host or its local network exposes; production needs an egress policy (block
+private ranges and cloud metadata addresses, or an allowlisting proxy) before this is safe.
 
 ## Tooling
 
 The image ships git, ripgrep, fd (`fdfind`), jq, sqlite3, ffmpeg, ImageMagick, and archive
 tools, plus the Python packages pinned in `requirements.txt` (numpy, pandas, matplotlib,
-pillow). With no internet, the agent cannot install anything else; add packages there and
-rebuild the image. matplotlib falls back to its headless Agg backend.
+pillow). With internet, the agent can add packages for its user (`pip install --user`, kept in
+the persistent home and on `PATH`); offline, add them there and rebuild the image. matplotlib falls back to its headless Agg backend.
 
 ## Endpoints
 

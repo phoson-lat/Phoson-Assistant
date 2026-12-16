@@ -62,6 +62,7 @@ class ExecuteTests(unittest.TestCase):
             # Enabled, but this test does not run as root: still refused.
             self.assertEqual(server.root_available(), server.is_root())
             self.assertEqual(server.status_payload()["allow_root"], server.is_root())
+            self.assertEqual(server.status_payload()["internet"], not server.OFFLINE)
         finally:
             server.ALLOW_ROOT = original
 

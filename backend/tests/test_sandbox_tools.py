@@ -139,8 +139,11 @@ class SandboxToolTests(unittest.TestCase):
 
 class RootTests(unittest.TestCase):
     def test_root_adds_as_root_to_bash_and_every_root_call_asks(self):
-        client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"allow_root": True})))
+        client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"allow_root": True, "internet": True})))
         self.assertTrue(SandboxClient(SETTINGS, client).root_available())
+        self.assertEqual(SandboxClient(SETTINGS, client).status(), {"allow_root": True, "internet": True})
+        listing = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=["not", "a", "dict"])))
+        self.assertEqual(SandboxClient(SETTINGS, listing).status(), {})
         bash = build_sandbox_tools(SETTINGS, client, root=True)[0]
         self.assertIn("as_root", bash.parameters["properties"])
         policies = PolicyMiddleware({"bash": "allow", "read_file": "deny"})

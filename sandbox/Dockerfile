@@ -7,7 +7,7 @@ RUN apt-get update \
         sqlite3 tree unzip xz-utils zip \
     && rm -rf /var/lib/apt/lists/*
 
-# The agent's Python data stack: it has no internet to install anything later.
+# The agent's Python data stack, available even when the sandbox runs offline.
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
