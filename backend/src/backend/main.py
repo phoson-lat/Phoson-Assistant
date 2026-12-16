@@ -19,6 +19,7 @@ from backend.api.chatgpt_device_authorization import router as chatgpt_device_au
 from backend.api.task_stream import router as task_stream_router
 from backend.api.agents import router as agents_router
 from backend.api.delegated_tasks import router as delegated_tasks_router, webhook_router
+from backend.api.telegram import router as telegram_router
 from backend.api.version import router as version_router
 
 app = FastAPI()
@@ -39,6 +40,7 @@ app.include_router(approvals_router)
 app.include_router(attachments_router)
 app.include_router(github_router)
 app.include_router(github_webhook_router)
+app.include_router(telegram_router)
 app.include_router(delegated_tasks_router)
 app.include_router(webhook_router)
 app.include_router(version_router)

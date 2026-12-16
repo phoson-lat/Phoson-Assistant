@@ -688,3 +688,24 @@ export const listGitHubRepositories = (installationId: number, signal?: AbortSig
   request<GitHubRepository[]>(`/github/installations/${installationId}/repositories`, { signal })
 
 export const disconnectGitHub = () => request<null>('/github', { method: 'DELETE' })
+
+/* ── Telegram ────────────────────────────────────────────────────────────── */
+
+export type TelegramStatus = {
+  bot: { username: string; name: string; url: string } | null
+  chat: { name: string; linked_at: string } | null
+  /** Whether the listener heard from Telegram recently: without it nothing arrives. */
+  listening: boolean
+}
+
+export type TelegramLink = { url: string; expires_at: string }
+
+export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/telegram', { signal })
+
+export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
+
+export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
+
+export const unlinkTelegramChat = () => request<TelegramStatus>('/telegram/link', { method: 'DELETE' })
+
+export const disconnectTelegram = () => request<null>('/telegram', { method: 'DELETE' })

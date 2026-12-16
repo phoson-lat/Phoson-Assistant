@@ -1,0 +1,110 @@
+"""Connecting the user's Telegram bot and linking their private chat to it."""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.api.auth import current_user
+from backend.github.app import encrypt
+from backend.infrastructure.database.session import SessionLocal
+from backend.models.telegram import TelegramBot
+from backend.schemas.auth import CurrentUser
+from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus
+from backend.telegram.client import BotApi, TelegramError, valid_token
+from backend.telegram.linking import link_url, new_link_code
+
+router = APIRouter(prefix="/telegram", tags=["telegram"])
+
+# The listener long-polls for 25 seconds at a time; older than this, it is not running.
+LISTENING_WINDOW = timedelta(seconds=90)
+
+bot_api = BotApi  # Replaced in tests.
+
+
+def _owned(session: Session, user_id: int, *, for_update: bool = False) -> TelegramBot | None:
+    query = select(TelegramBot).where(TelegramBot.user_id == user_id)
+    return session.scalar(query.with_for_update() if for_update else query)
+
+
+def _status(bot: TelegramBot | None) -> TelegramStatus:
+    if bot is None:
+        return TelegramStatus(bot=None, chat=None, listening=False)
+    return TelegramStatus(
+        bot=TelegramBotView(username=bot.username, name=bot.name, url=f"https://t.me/{bot.username}"),
+        chat=TelegramChatView(name=bot.chat_name or "", linked_at=bot.linked_at)
+        if bot.chat_id is not None and bot.linked_at is not None else None,
+        listening=bot.polled_at is not None and datetime.now(UTC) - bot.polled_at < LISTENING_WINDOW,
+    )
+
+
+@router.get("", response_model=TelegramStatus)
+def get_status(user: CurrentUser = Depends(current_user)):
+    with SessionLocal() as session:
+        return _status(_owned(session, user.id))
+
+
+@router.put("/bot", response_model=TelegramStatus)
+def connect_bot(payload: TelegramBotUpdate, user: CurrentUser = Depends(current_user)):
+    if not valid_token(payload.token):
+        raise HTTPException(status_code=422, detail="That does not look like a bot token from BotFather.")
+    try:
+        with bot_api(payload.token) as api:
+            me = api.get_me()
+            api.delete_webhook()
+    except TelegramError as exc:
+        if exc.status in (401, 404):
+            raise HTTPException(status_code=400, detail="Telegram rejected this token.") from None
+        raise HTTPException(status_code=502, detail="Could not reach Telegram. Try again.") from None
+    if not isinstance(me, dict) or not me.get("is_bot") or not isinstance(me.get("id"), int) or not me.get("username"):
+        raise HTTPException(status_code=502, detail="Telegram returned an unexpected answer.")
+    with SessionLocal.begin() as session:
+        taken = session.scalar(select(TelegramBot).where(TelegramBot.bot_id == me["id"], TelegramBot.user_id != user.id))
+        if taken is not None:
+            raise HTTPException(status_code=409, detail="This bot is already connected to another account.")
+        bot = _owned(session, user.id, for_update=True)
+        if bot is not None and bot.bot_id != me["id"]:
+            # Another bot: the old chat link and offset belong to the old one.
+            session.delete(bot)
+            session.flush()
+            bot = None
+        if bot is None:
+            bot = TelegramBot(user_id=user.id, bot_id=me["id"], username="", name="", token_encrypted="")
+            session.add(bot)
+        bot.username = str(me["username"])[:64]
+        bot.name = str(me.get("first_name") or me["username"])[:200]
+        bot.token_encrypted = encrypt(payload.token)
+        session.flush()
+        return _status(bot)
+
+
+@router.post("/link", response_model=TelegramLinkView)
+def start_link(user: CurrentUser = Depends(current_user)):
+    with SessionLocal.begin() as session:
+        bot = _owned(session, user.id, for_update=True)
+        if bot is None:
+            raise HTTPException(status_code=404, detail="Connect a Telegram bot first.")
+        code, expires = new_link_code(bot)
+        return TelegramLinkView(url=link_url(bot, code), expires_at=expires)
+
+
+@router.delete("/link", response_model=TelegramStatus)
+def unlink_chat(user: CurrentUser = Depends(current_user)):
+    with SessionLocal.begin() as session:
+        bot = _owned(session, user.id, for_update=True)
+        if bot is None:
+            raise HTTPException(status_code=404, detail="No Telegram bot is connected.")
+        bot.chat_id = bot.chat_name = bot.linked_at = None
+        bot.link_code_digest = bot.link_code_expires_at = None
+        session.flush()
+        return _status(bot)
+
+
+@router.delete("", status_code=204)
+def disconnect(user: CurrentUser = Depends(current_user)):
+    with SessionLocal.begin() as session:
+        bot = _owned(session, user.id, for_update=True)
+        if bot is not None:
+            session.delete(bot)

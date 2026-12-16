@@ -72,6 +72,13 @@
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
 - In development GitHub cannot reach `127.0.0.1`: use a smee.io channel as the webhook URL and forward it with `npx smee-client -u <url> -t http://127.0.0.1:8080/api/webhooks/github`.
 
+### Telegram
+
+- Each user connects their own bot from BotFather on the Channels page (`PUT /api/telegram/bot`): the token is checked with `getMe`, any webhook is removed, and the token is stored encrypted with `PHOSON_CREDENTIAL_KEY` (`telegram_bots`, migration 0029). One bot belongs to one account.
+- Linking: `POST /api/telegram/link` makes a one-time `t.me/<bot>?start=<code>` link valid for 10 minutes (only the code's digest is stored). The private chat that sends it becomes the linked chat; other chats are told the bot is private, and groups get no answer. `DELETE /api/telegram/link` unlinks; `DELETE /api/telegram` removes the bot.
+- The `telegram` service (`python -m backend.telegram`) long-polls every bot, so it needs no public URL or extra port. Each update is handled in one transaction with the bot's offset, so a restart never handles one twice. The bot token is in every request URL, so the client never logs URLs or raises transport errors with them. The Channels page warns when the listener has not polled in the last 90 seconds.
+- Chatting with the primary agent from Telegram, notifications, and approvals come next; the linked chat gets a placeholder answer until then.
+
 ### Sandbox
 
 - The sandbox runs as the unprivileged `phos` user (home `/home/phos`) with tooling for code, data, and media (git, ripgrep, jq, sqlite, ffmpeg, imagemagick, and more). Besides commands (now with `stdin`, so file contents are not bound by the per-argument limit), it writes, downloads, and lists files in its home, always as `phos` in a child process.
@@ -145,7 +152,7 @@
 
 - Backend tests with PostgreSQL: **208 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **213 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **215 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

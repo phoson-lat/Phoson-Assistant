@@ -1,0 +1,158 @@
+"""The Telegram listener: long-polls each user's bot and handles what it receives.
+
+Long polling needs no public URL, so the deployment keeps its single public port. One
+thread per bot; the bot list is re-read every few seconds, so connecting, replacing or
+removing a bot in the web app takes effect without a restart. Each update is handled in
+its own transaction with the bot's offset, so a restart never handles one twice.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from backend.github.app import decrypt
+from backend.infrastructure.database.session import SessionLocal
+from backend.models.telegram import TelegramBot
+from backend.telegram.client import BotApi, TelegramError
+from backend.telegram.linking import Reply, handle_link, is_linked_chat
+
+logger = logging.getLogger(__name__)
+
+POLL_TIMEOUT = 25
+REFRESH_SECONDS = 5
+NOT_YET = "Chatting with your agent from Telegram is coming soon. This chat is linked, and will get its replies."
+
+# Handles an update from the linked chat, inside the update's transaction; returns replies to send.
+ChatHandler = Callable[..., list[Reply]]
+
+
+def _linked_chat_placeholder(session, bot: TelegramBot, update: dict) -> list[Reply]:
+    message = update.get("message") or {}
+    return [Reply(bot.chat_id, NOT_YET)] if message.get("text") and bot.chat_id is not None else []
+
+
+def process_update(bot_row_id: int, update: dict, on_chat: ChatHandler = _linked_chat_placeholder,
+                   sessions=None) -> list[Reply]:
+    """Handle one update and move the bot's offset past it, in one transaction."""
+    sessions = sessions or SessionLocal
+    update_id = update.get("update_id")
+    if not isinstance(update_id, int):
+        return []
+    with sessions.begin() as session:
+        bot = session.get(TelegramBot, bot_row_id, with_for_update=True)
+        if bot is None or update_id < bot.update_offset:
+            return []
+        reply = handle_link(bot, update)
+        if reply is not None:
+            replies = [reply]
+        elif is_linked_chat(bot, update):
+            replies = on_chat(session, bot, update)
+        else:
+            replies = []
+        bot.update_offset = update_id + 1
+        bot.polled_at = datetime.now(UTC)
+    return replies
+
+
+def send(api: BotApi, replies: list[Reply]) -> None:
+    for reply in replies:
+        try:
+            api.send_message(reply.chat_id, reply.text, reply_markup=reply.reply_markup)
+        except TelegramError as exc:
+            logger.warning("Could not send a Telegram message: %s", exc)
+
+
+class BotListener(threading.Thread):
+    """Polls one bot until it is removed or the listener stops."""
+
+    def __init__(self, bot_row_id: int, on_chat: ChatHandler = _linked_chat_placeholder,
+                 api_factory: Callable[[str], BotApi] = BotApi, sessions=None):
+        super().__init__(name=f"telegram-bot-{bot_row_id}", daemon=True)
+        self.bot_row_id = bot_row_id
+        self.stopping = threading.Event()
+        self._on_chat, self._api_factory, self._sessions = on_chat, api_factory, sessions or SessionLocal
+        self._api: BotApi | None = None
+        self._token_encrypted: str | None = None
+
+    def _bot_api(self) -> tuple[BotApi, int] | None:
+        with self._sessions() as session:
+            bot = session.get(TelegramBot, self.bot_row_id)
+            if bot is None:
+                return None
+            encrypted, offset = bot.token_encrypted, bot.update_offset
+        if self._api is None or encrypted != self._token_encrypted:
+            if self._api is not None:
+                self._api.close()
+            self._api, self._token_encrypted = self._api_factory(decrypt(encrypted)), encrypted
+        return self._api, offset
+
+    def poll_once(self, timeout: int = POLL_TIMEOUT) -> bool:
+        """One long poll; False once the bot is gone."""
+        current = self._bot_api()
+        if current is None:
+            return False
+        api, offset = current
+        updates = api.get_updates(offset, timeout=timeout)
+        for update in updates:
+            send(api, process_update(self.bot_row_id, update, self._on_chat, self._sessions))
+        if not updates:
+            with self._sessions.begin() as session:
+                bot = session.get(TelegramBot, self.bot_row_id)
+                if bot is not None:
+                    bot.polled_at = datetime.now(UTC)
+        return True
+
+    def run(self) -> None:
+        failures = 0
+        while not self.stopping.is_set():
+            try:
+                if not self.poll_once():
+                    break
+                failures = 0
+            except TelegramError as exc:
+                failures += 1
+                if exc.status == 409 and self._api is not None:
+                    # A webhook blocks polling; another poller for the same bot also gives 409.
+                    try:
+                        self._api.delete_webhook()
+                    except TelegramError:
+                        pass
+                    wait = 5
+                elif exc.status in (401, 404):
+                    logger.warning("Telegram rejected bot %s's token; waiting for a new one", self.bot_row_id)
+                    wait = 60
+                else:
+                    wait = exc.retry_after or min(60, 2 ** min(failures, 6))
+                    logger.warning("Telegram polling failed for bot %s: %s", self.bot_row_id, exc)
+                self.stopping.wait(wait)
+            except Exception:  # noqa: BLE001 - keep listening after an unexpected error
+                failures += 1
+                logger.exception("Telegram update handling failed for bot %s", self.bot_row_id)
+                self.stopping.wait(min(60, 2 ** min(failures, 6)))
+        if self._api is not None:
+            self._api.close()
+
+
+def run_listener(on_chat: ChatHandler = _linked_chat_placeholder) -> None:
+    listeners: dict[int, BotListener] = {}
+    logger.info("Telegram listener started")
+    while True:
+        try:
+            with SessionLocal() as session:
+                ids = set(session.scalars(select(TelegramBot.id)).all())
+        except Exception:  # noqa: BLE001 - the database may be restarting
+            logger.exception("Could not read Telegram bots")
+            ids = set(listeners)
+        for row_id, listener in list(listeners.items()):
+            if row_id not in ids or not listener.is_alive():
+                listener.stopping.set()
+                del listeners[row_id]
+        for row_id in ids - set(listeners):
+            listeners[row_id] = BotListener(row_id, on_chat)
+            listeners[row_id].start()
+        time.sleep(REFRESH_SECONDS)

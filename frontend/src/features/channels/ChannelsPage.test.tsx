@@ -1,17 +1,84 @@
-import { fireEvent, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderAt } from '@/test/render'
 import ChannelsPage from './ChannelsPage'
 
+type Reply = { status: number; body: unknown }
+const ok = (body: unknown) => ({ status: 200, body })
+const BOT = { username: 'phoson_test_bot', name: 'Phoson', url: 'https://t.me/phoson_test_bot' }
+
+/** Answers by "METHOD path"; the last reply in a list repeats. */
+function mockServer(routes: Record<string, Reply | Reply[]>) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`
+    const entry = routes[key]
+    const reply = Array.isArray(entry) ? (entry.length > 1 ? entry.shift() : entry[0]) : entry
+    if (!reply) throw new Error(`Unexpected request: ${key}`)
+    return new Response(reply.status === 204 ? null : JSON.stringify(reply.body), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+const renderPage = () => renderAt('/channels', '/channels', <ChannelsPage />)
+
 describe('ChannelsPage', () => {
-  it('shows web and Telegram channels with delivery preferences', () => {
-    renderAt('/channels', '/channels', <ChannelsPage />)
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows web and Telegram channels with delivery preferences', async () => {
+    mockServer({ 'GET /api/telegram': ok({ bot: null, chat: null, listening: false }) })
+    renderPage()
     expect(screen.getByRole('heading', { name: 'Telegram' })).toBeInTheDocument()
+    expect(await screen.findByText('Not connected')).toBeInTheDocument()
     const proactive = screen.getByRole('switch', { name: 'Proactive messages' })
     expect(proactive).toBeChecked()
     fireEvent.click(proactive)
     expect(proactive).not.toBeChecked()
     expect(screen.getByText('WhatsApp')).toBeInTheDocument()
+  })
+
+  it('connects a bot from its BotFather token and says when it is refused', async () => {
+    const fetchMock = mockServer({
+      'GET /api/telegram': ok({ bot: null, chat: null, listening: false }),
+      'PUT /api/telegram/bot': [{ status: 400, body: { detail: 'Telegram rejected this token.' } }, ok({ bot: BOT, chat: null, listening: true })],
+    })
+    renderPage()
+    const form = await screen.findByRole('form', { name: 'Connect a Telegram bot' })
+    const token = within(form).getByLabelText('Bot token')
+    expect(token).toHaveAttribute('type', 'password')
+    fireEvent.change(token, { target: { value: ' 123:bad ' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Connect bot' }))
+    expect(await screen.findByText('Telegram rejected this token.')).toBeInTheDocument()
+    fireEvent.click(within(form).getByRole('button', { name: 'Connect bot' }))
+    expect(await screen.findByRole('link', { name: '@phoson_test_bot' })).toBeInTheDocument()
+    expect(screen.getByText('Not linked')).toBeInTheDocument()
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ token: '123:bad' })
+  })
+
+  it('links the chat with a one-time link and shows it once Start is pressed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockServer({
+      'GET /api/telegram': [ok({ bot: BOT, chat: null, listening: false }), ok({ bot: BOT, chat: null, listening: true }), ok({ bot: BOT, chat: { name: 'Ada (@ada)', linked_at: new Date().toISOString() }, listening: true })],
+      'POST /api/telegram/link': ok({ url: 'https://t.me/phoson_test_bot?start=abc', expires_at: new Date(Date.now() + 600_000).toISOString() }),
+      'DELETE /api/telegram/link': ok({ bot: BOT, chat: null, listening: true }),
+    })
+    renderPage()
+    // No listener yet: the panel says nothing will arrive.
+    expect(await screen.findByText(/listener is not running/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Link my Telegram' }))
+    expect(await screen.findByRole('link', { name: 'Open in Telegram' })).toHaveAttribute('href', 'https://t.me/phoson_test_bot?start=abc')
+    await act(async () => vi.advanceTimersByTimeAsync(3100))
+    await act(async () => vi.advanceTimersByTimeAsync(3100))
+    expect(await screen.findByText('Ada (@ada)')).toBeInTheDocument()
+    expect(screen.getByText('Linked')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open in Telegram' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink account' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Link my Telegram' })).toBeInTheDocument())
   })
 })

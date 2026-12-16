@@ -63,6 +63,23 @@ services:
       sandbox:
         condition: service_healthy
 
+  telegram:
+    # Long-polls each user's Telegram bot: no public URL or extra port needed.
+    profiles: ["agent"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    command: ["python", "-m", "backend.telegram"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      # Development-only key; set PHOSON_CREDENTIAL_KEY in .env to override it.
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs=}
+    volumes:
+      - ./backend/src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+
   web:
     build:
       context: ./frontend
