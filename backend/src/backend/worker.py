@@ -36,6 +36,7 @@ from backend.approvals.catalog import user_policies
 from backend.integrations.engine.approval import (
     CANCELLED_TOOL_RESULT, DENIED_LABEL, REJECTED_LABEL, REJECTED_RESULT, denied_result,
 )
+from backend.integrations.engine.questions import ASK_USER, SKIPPED_RESULT, format_answers, normalize_questions
 from backend.integrations.engine.turns import clip_result
 from backend.models.approval import Approval
 from backend.tasks.cancel import finish_cancelled, streamed_text
@@ -384,9 +385,13 @@ def _resume_state(task_id: int, token: str) -> tuple[dict | None, dict | None]:
         if task is None or task.resume is None:
             return None, None
         decided = session.scalar(select(Approval).where(
-            Approval.worker_task_id == task_id, Approval.status.in_(("approved", "rejected")),
+            Approval.worker_task_id == task_id, Approval.status.in_(("approved", "rejected", "answered")),
         ).order_by(Approval.decided_at.desc(), Approval.id.desc()).limit(1))
-        decision = None if decided is None else {"call_id": decided.call_id, "approved": decided.status == "approved"}
+        decision = None if decided is None else {
+            "call_id": decided.call_id, "approved": decided.status in ("approved", "answered"),
+            # For ask_user: what was asked and the answers.
+            "asked": decided.args, "answer": decided.answer,
+        }
         return dict(task.resume), decision
 
 
@@ -411,7 +416,9 @@ def _suspend(task_id: int, token: str, request: dict, turn: list, text: str, age
                             args=args)
         session.add(approval)
         session.flush()
-        preview, truncated = _preview(args, TOOL_ARGS_PREVIEW_CHARS)
+        # Questions are shown whole so the user can answer them; their size is bounded.
+        limit = MAX_APPROVAL_ARGS_CHARS if approval.tool_name == ASK_USER else TOOL_ARGS_PREVIEW_CHARS
+        preview, truncated = _preview(args, limit)
         _event(session, task_id, task.attempts, "approval.requested", {
             "approval_id": approval.id, "tool": approval.tool_name, "call_id": approval.call_id,
             "args": preview, "args_truncated": truncated})
@@ -453,11 +460,24 @@ async def _settle(runtime: Any, turn: list, decision: dict | None, emit) -> dict
         else:
             level = runtime.policy(name, args)
         if level == "ask":
-            return {"type": "approval.requested", "tool": name, "call_id": item["id"], "args": args}
+            if name != ASK_USER:
+                return {"type": "approval.requested", "tool": name, "call_id": item["id"], "args": args}
+            try:
+                return {"type": "approval.requested", "tool": name, "call_id": item["id"], "args": normalize_questions(args)}
+            except ValueError as exc:
+                # Like the middleware: a malformed question goes back to the model.
+                level, invalid = "invalid", f"ask_user was not sent: {exc}"
         event = {"tool": name, "call_id": item["id"], "index": 0}
         await emit({**event, "type": "tool.started", "args": args})
         started = datetime.now(timezone.utc)
-        if level == "allow":
+        if level == "invalid":
+            result, error = invalid, True
+        elif name == ASK_USER and level != "deny":
+            # Answered by the user, not run: the answers, or a note that they skipped.
+            answered = decision is not None and item["id"] == decision["call_id"] and decision.get("answer")
+            result = format_answers(decision["asked"], decision["answer"]) if answered else SKIPPED_RESULT
+            error, level = False, "allow"
+        elif level == "allow":
             result, error = await runtime.run_tool(name, args)
         else:
             result, error = (REJECTED_RESULT if level == "rejected" else denied_result(name)), True

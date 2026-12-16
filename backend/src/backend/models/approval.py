@@ -31,7 +31,7 @@ class Approval(Base):
     """
     __tablename__ = "approvals"
     __table_args__ = (
-        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'cancelled')", name="ck_approvals_status"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'answered', 'cancelled')", name="ck_approvals_status"),
         # A paused run waits for one decision at a time.
         Index("uq_approvals_pending_task", "worker_task_id", unique=True, postgresql_where=text("status = 'pending'")),
         Index("ix_approvals_user_status", "user_id", "status"),
@@ -47,3 +47,5 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # For ask_user: the user's answers, {question id: {"selected": [...], "other": "..."}}.
+    answer: Mapped[dict | None] = mapped_column(JSONB)

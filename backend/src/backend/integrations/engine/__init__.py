@@ -27,6 +27,7 @@ from backend.integrations.engine.sandbox_tools import (
     ROOT_PROMPT, SANDBOX_PROMPT, SANDBOX_TOOL_NAMES, SandboxClient, build_sandbox_tools, new_client, sandbox_settings, web_tools,
 )
 from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
+from backend.integrations.engine.questions import ASK_USER, ASK_USER_PROMPT, ask_user_tool
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
 from backend.agents.tool import AGENT_CREATION_PROMPT, create_agent_tool
@@ -139,8 +140,8 @@ def _off_loop(tool: AgentTool) -> AgentTool:
 
 
 def _workspace_tools() -> tuple[list[AgentTool], bool]:
-    """The web tools, plus the sandbox tools when the sandbox is on; and whether it offers root."""
-    tools = list(web_tools())
+    """ask_user and the web tools, plus the sandbox tools when the sandbox is on; and whether it offers root."""
+    tools = [ask_user_tool(), *web_tools()]
     settings = sandbox_settings()
     if settings is None:
         return tools, False
@@ -154,7 +155,8 @@ class EngineRuntime:
 
     def __init__(self, engine: Any, chat: Any, model: str, tools: list[Any] | None = None, *,
                  agent: AgentProfile | None = None, task_instructions: str = "", team: tuple[AgentProfile, ...] = (),
-                 sandbox_enabled: bool | None = None, root_enabled: bool = False, task_tool_enabled: bool = False,
+                 sandbox_enabled: bool | None = None, root_enabled: bool = False, questions_enabled: bool = False,
+                 task_tool_enabled: bool = False,
                  memory_enabled: bool = False, policies: Mapping[str, str] | None = None) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._tools = tools or []
@@ -166,6 +168,7 @@ class EngineRuntime:
         self._input_count: int | None = None
         self._sandbox_enabled = bool(self._tools) if sandbox_enabled is None else sandbox_enabled
         self._root_enabled = root_enabled
+        self._questions_enabled = questions_enabled
         self._task_tool_enabled = task_tool_enabled
 
     @classmethod
@@ -196,6 +199,7 @@ class EngineRuntime:
         return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)]), chat, config.model, tools,
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
                    sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
+                   questions_enabled=ASK_USER in names,
                    task_tool_enabled=task_tool is not None and task_tool.name in names,
                    memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies)
 
@@ -203,12 +207,15 @@ class EngineRuntime:
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,
                        agent: AgentProfile | None = None, task_instructions: str = "",
                        task_tool_enabled: bool = False, team: tuple[AgentProfile, ...] = (),
-                       now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False) -> str:
+                       now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False,
+                       questions_enabled: bool = False) -> str:
         base_prompt = SYSTEM_PROMPT
         if sandbox_enabled:
             base_prompt += "\n\n" + SANDBOX_PROMPT
             if root_enabled:
                 base_prompt += "\n\n" + ROOT_PROMPT
+        if questions_enabled:
+            base_prompt += "\n\n" + ASK_USER_PROMPT
         if task_tool_enabled:
             base_prompt += "\n\n" + TASK_CREATION_PROMPT + "\n\n" + AGENT_CREATION_PROMPT
         if memory_enabled:
@@ -245,7 +252,7 @@ class EngineRuntime:
     def _prompt(self, context: Mapping[str, str] | None) -> str:
         return self._system_prompt(context, self._sandbox_enabled, self._agent, self._task_instructions,
                                    self._task_tool_enabled, self._team, memory_enabled=self._memory_enabled,
-                                   root_enabled=self._root_enabled)
+                                   root_enabled=self._root_enabled, questions_enabled=self._questions_enabled)
 
     async def run(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None) -> Any:
         if self._closed:

@@ -13,7 +13,7 @@ export type TaskEvent =
   | { type: 'attempt.resumed'; attempt: number }
   /** The run paused until the user approves or rejects this tool call. */
   | { type: 'approval.requested'; attempt: number; approvalId: number; tool: string; callId: string; args?: string; argsTruncated?: boolean }
-  | { type: 'approval.decided'; attempt: number; approvalId: number; approved: boolean }
+  | { type: 'approval.decided'; attempt: number; approvalId: number; approved: boolean; answered?: boolean }
   | { type: 'assistant.delta'; attempt: number; content: string }
   | { type: 'assistant.completed'; attempt: number; content: string }
   | { type: 'attempt.failed'; attempt: number }
@@ -102,7 +102,7 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     }
     if (type === 'approval.decided') {
       if (typeof payload.approval_id !== 'number' || typeof payload.approved !== 'boolean') return null
-      return { type, attempt, approvalId: payload.approval_id, approved: payload.approved }
+      return { type, attempt, approvalId: payload.approval_id, approved: payload.approved, ...(payload.answered === true ? { answered: true } : {}) }
     }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null

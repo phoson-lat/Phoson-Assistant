@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
+import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
 import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
@@ -275,7 +276,11 @@ export function ReplyParts({ parts, streaming = false }: { parts: ReplyPart[]; s
     <>
       {segments.map((segment, i) =>
         segment.kind === 'approval' ? (
-          <ApprovalCard key={`approval-${segment.approval.id}`} approval={segment.approval} />
+          segment.approval.tool === 'ask_user' ? (
+            <QuestionCard key={`approval-${segment.approval.id}`} approval={segment.approval} />
+          ) : (
+            <ApprovalCard key={`approval-${segment.approval.id}`} approval={segment.approval} />
+          )
         ) : segment.kind === 'tools' ? (
           // Closed once text follows or the reply finished.
           <ToolGroup key={`tools-${segment.index}`} tools={segment.tools} closed={i < segments.length - 1 || !streaming} />

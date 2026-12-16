@@ -7,6 +7,8 @@ from typing import Any
 from phoson_agent.middleware import AgentMiddleware
 from phoson_agent.permissions import ToolBlockedError
 
+from backend.integrations.engine.questions import ASK_USER, normalize_questions
+
 # What the engine records for a tool call that was interrupted before it answered.
 # A paused run's turn holds it for the calls still to run when it resumes.
 try:
@@ -56,7 +58,8 @@ class PolicyMiddleware(AgentMiddleware):
     def decide(self, tool_name: str, args: Mapping[str, Any]) -> str:
         """What happens to this call: the tool's policy, except that a root command always asks."""
         level = self.policy(tool_name)
-        if level != "deny" and needs_root(args):
+        # Questions are always answered by the user; root commands always need approval.
+        if level != "deny" and (tool_name == ASK_USER or needs_root(args)):
             return "ask"
         return level
 
@@ -66,5 +69,12 @@ class PolicyMiddleware(AgentMiddleware):
         if level == "deny":
             raise ToolBlockedError(denied_result(call.tool_name))
         if level == "ask":
+            if call.tool_name == ASK_USER:
+                try:
+                    # The user sees the questions in a fixed, bounded shape; a malformed call
+                    # goes back to the model to fix instead of pausing the run.
+                    args = normalize_questions(args)
+                except ValueError as exc:
+                    raise ToolBlockedError(f"ask_user was not sent: {exc}") from None
             raise ApprovalNeeded(call.tool_name, call.tool_call_id, args)
         return call

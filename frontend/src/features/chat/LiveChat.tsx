@@ -13,7 +13,7 @@ import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { useDeleteConversation } from './use-delete-conversation'
-import type { ReplyPart } from './reply-parts'
+import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
@@ -22,6 +22,7 @@ import { useLiveConversation, type PendingReply } from './useLiveConversation'
 const HINT = 'Agents can make mistakes. Sensitive actions always ask for approval.'
 const BUSY_HINT = 'Wait for the reply to finish, or stop it, before sending another message.'
 const APPROVAL_HINT = 'The agent is waiting for your approval above. Approve, reject, or stop it to send another message.'
+const QUESTION_HINT = 'The agent asked you something above. Answer, skip, or stop it to send another message.'
 /** After this long without a worker picking the reply up, say so. */
 const SLOW_START_MS = 20_000
 
@@ -116,7 +117,7 @@ function statusText(reply: PendingReply, slow: boolean) {
     case 'streaming':
       return 'Writing…'
     case 'approval':
-      return 'Waiting for your approval'
+      return pendingApproval(reply.parts)?.tool === 'ask_user' ? 'Waiting for your answers' : 'Waiting for your approval'
   }
 }
 
@@ -279,7 +280,7 @@ function Conversation({ id }: { id: number }) {
         placeholder="Message your agent…"
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
-        busyHint={pending ? (pending.phase === 'approval' ? APPROVAL_HINT : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+        busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
         // Stopping needs the reply's task, which exists once the message was accepted.
         onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
         stopping={stopping}

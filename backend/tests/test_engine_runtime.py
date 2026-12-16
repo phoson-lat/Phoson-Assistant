@@ -156,13 +156,13 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         from backend.integrations.engine import _workspace_tools
         with patch.dict("os.environ", {"SANDBOX_ENABLED": "false"}):
             tools, root = _workspace_tools()
-        self.assertEqual(([tool.name for tool in tools], root), (["web_search", "web_fetch"], False))
+        self.assertEqual(([tool.name for tool in tools], root), (["ask_user", "web_search", "web_fetch"], False))
         env = {"SANDBOX_ENABLED": "true", "SANDBOX_URL": "http://sandbox.invalid:1", "SANDBOX_SECRET": "s"}
         with patch.dict("os.environ", env), patch("backend.integrations.engine.SandboxClient.root_available", return_value=True):
             tools, root = _workspace_tools()
-        self.assertEqual([tool.name for tool in tools][2:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image"])
+        self.assertEqual([tool.name for tool in tools][3:], ["bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image"])
         self.assertTrue(root)
-        self.assertIn("as_root", tools[2].parameters["properties"])
+        self.assertIn("as_root", tools[3].parameters["properties"])
 
     async def test_run_and_close(self):
         chat = SimpleNamespace(aclose=AsyncMock())

@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ReplyParts } from './tool-ui'
 import type { ApprovalAsk } from './reply-parts'
@@ -18,5 +18,53 @@ describe('ApprovalCard', () => {
   it('shows plain commands without the root warning', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'ls' }) }]} />)
     expect(screen.queryByText('as root')).not.toBeInTheDocument()
+  })
+})
+
+describe('QuestionCard', () => {
+  const question = (status: ApprovalAsk['status'] = 'pending'): ApprovalAsk => ({
+    id: 4, tool: 'ask_user', callId: 'q1', status,
+    args: JSON.stringify({ title: 'Project setup', questions: [
+      { id: 'db', header: 'Database', question: 'Which database?', options: [{ id: 'pg', label: 'PostgreSQL', description: 'Recommended' }, { id: 'my', label: 'MySQL' }], multi_select: false, allow_other: true },
+      { id: 'extras', header: 'Extras', question: 'Which extras?', options: [{ id: 'redis', label: 'Redis' }, { id: 's3', label: 'S3' }], multi_select: true, allow_other: false },
+    ] }),
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends the chosen options and written answers', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 4, status: 'answered' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question() }]} />)
+    const card = screen.getByRole('group', { name: 'Questions from the agent' })
+    expect(within(card).getByText('Project setup')).toBeInTheDocument()
+    const send = within(card).getByRole('button', { name: 'Send answers' })
+    expect(send).toBeDisabled()
+    fireEvent.click(within(card).getByRole('radio', { name: /PostgreSQL/ }))
+    fireEvent.click(within(card).getByRole('radio', { name: /MySQL/ }))
+    expect(within(card).getByRole('radio', { name: /PostgreSQL/ })).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'Redis' }))
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'S3' }))
+    // Only questions that allow it take a written answer.
+    expect(within(card).getAllByPlaceholderText('Something else…')).toHaveLength(1)
+    fireEvent.click(send)
+    expect(await within(card).findByText('You answered')).toBeInTheDocument()
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/approvals/4/answer')
+    expect(JSON.parse(init.body as string)).toEqual({ answers: { db: { selected: ['my'], other: '' }, extras: { selected: ['redis', 's3'], other: '' } } })
+  })
+
+  it('skips the questions', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 4, status: 'rejected' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question() }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(await screen.findByText('You skipped these questions')).toBeInTheDocument()
+    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual({ decision: 'reject' })
+  })
+
+  it('shows answered questions without the controls', () => {
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question('answered') }]} />)
+    expect(screen.getByText('You answered')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send answers' })).not.toBeInTheDocument()
   })
 })

@@ -515,6 +515,46 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         self.run_worker(runtime)
         return conversation_id, task_id, runtime
 
+    def ask_question(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "set up the app")
+        self.run_worker(AsksQuestions())
+        [pending] = self.client.get("/approvals").json()
+        self.assertEqual((pending["tool_name"], pending["label"], pending["args"]["questions"][0]["header"]),
+                         ("ask_user", "Ask you questions", "Database"))
+        return pending
+
+    def stored_result(self):
+        with self.sessions() as session:
+            reply = session.scalar(select(Message).where(Message.role == "assistant"))
+        return reply.content, reply.turn[1]["content"][0]
+
+    def test_answering_a_question_resumes_the_run_with_the_answers(self):
+        pending = self.ask_question()
+        # The whole question reaches the chat, not a clipped preview.
+        [requested] = [data for kind, _, data in self.events(pending["worker_task_id"]) if kind == "approval.requested"]
+        self.assertFalse(requested["args_truncated"])
+        self.assertEqual(self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "approve"}).status_code, 422)
+        bad = self.client.post(f"/approvals/{pending['id']}/answer", json={"answers": {"db": {"selected": ["oracle"]}}})
+        self.assertEqual(bad.status_code, 422)
+        answered = self.client.post(f"/approvals/{pending['id']}/answer", json={"answers": {"db": {"selected": ["pg"]}}})
+        self.assertEqual((answered.json()["status"], answered.json()["answer"]), ("answered", {"db": {"selected": ["pg"], "other": ""}}))
+        decided = [data for kind, _, data in self.events(pending["worker_task_id"]) if kind == "approval.decided"]
+        self.assertEqual(decided[-1], {"approval_id": pending["id"], "approved": True, "answered": True})
+        self.run_worker(AsksQuestions(resumed=True))
+        content, result = self.stored_result()
+        self.assertEqual(content, "Got it.")
+        self.assertEqual((result["result"], result["error"]), ("The user answered:\n- Database (Which database?): PostgreSQL", False))
+
+    def test_skipping_questions_lets_the_agent_continue_on_assumptions(self):
+        pending = self.ask_question()
+        self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "reject"})
+        self.run_worker(AsksQuestions(resumed=True))
+        _, result = self.stored_result()
+        self.assertIn("skipped these questions", result["result"])
+        self.assertFalse(result["error"])
+        self.assertEqual(self.client.post(f"/approvals/{pending['id']}/answer", json={"answers": {"db": {"selected": ["pg"]}}}).status_code, 409)
+
     def test_every_root_command_asks_even_when_bash_is_allowed(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id, "fix permissions")
@@ -621,6 +661,41 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(user_policies(session, self.user_id)["bash"], "deny")
             self.assertEqual(user_policies(session, self.user_id)["update_memory"], "allow")
+
+
+class AsksQuestions:
+    """A fake runtime: it asks the user a question, then answers with what it learned."""
+
+    ASKED = {"questions": [{"id": "db", "header": "Database", "question": "Which database?",
+                            "options": [{"id": "pg", "label": "PostgreSQL"}, {"id": "my", "label": "MySQL"}]}]}
+
+    def __init__(self, resumed=False):
+        from backend.integrations.engine.approval import PolicyMiddleware
+        self.middleware, self.resumed, self.streamed = PolicyMiddleware({}), resumed, False
+
+    def policy(self, name, args=None):
+        return self.middleware.decide(name, args or {})
+
+    async def run_tool(self, name, args):
+        raise AssertionError("ask_user never runs as a tool")
+
+    async def stream_events(self, history):
+        from backend.integrations.engine.questions import normalize_questions
+        self.streamed = True
+        if not self.resumed:
+            yield {"type": "approval.requested", "tool": "ask_user", "call_id": "q1", "args": normalize_questions(self.ASKED)}
+            return
+        yield "Got it."
+
+    def turn_messages(self):
+        if not self.streamed:
+            return []
+        if self.resumed:
+            return [{"role": "assistant", "content": "Got it."}]
+        return [
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "q1", "name": "ask_user", "args": self.ASKED}]},
+            {"role": "user", "content": [{"type": "tool_result", "id": "q1", "result": "Tool execution cancelled by user.", "error": True}]},
+        ]
 
 
 class RootTwice:

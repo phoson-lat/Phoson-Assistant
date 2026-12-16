@@ -335,10 +335,12 @@ export type AgentTool = {
 
 export type Approval = {
   id: number
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  status: 'pending' | 'approved' | 'rejected' | 'answered' | 'cancelled'
   tool_name: string
   label: string
   args: Record<string, unknown>
+  /** For questions: per question id, the chosen option ids and any written answer. */
+  answer?: Record<string, { selected: string[]; other: string }> | null
   created_at: string
   decided_at: string | null
   worker_task_id: number
@@ -356,6 +358,10 @@ export const setToolPolicy = (name: string, policy: ToolPolicy) =>
 export const listApprovals = () => request<Approval[]>('/approvals')
 
 /** 409 when it was already decided, or the run was stopped meanwhile. */
+/** Answers an agent's questions: per question id, the chosen option ids and any written answer. */
+export const answerQuestions = (id: number, answers: Record<string, { selected: string[]; other?: string }>) =>
+  request<Approval>(`/approvals/${id}/answer`, { method: 'POST', body: JSON.stringify({ answers }) })
+
 export const decideApproval = (id: number, decision: 'approve' | 'reject') =>
   request<Approval>(`/approvals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) })
 

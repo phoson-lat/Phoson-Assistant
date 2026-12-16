@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { BookOpen, Bot, Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+import { BookOpen, Bot, FileText, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
 
 /*
  * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
@@ -14,6 +14,14 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   bash: { verb: 'running command', icon: Terminal },
   web_search: { verb: 'searching the web', icon: Search },
   web_fetch: { verb: 'fetching page', icon: Globe },
+  ask_user: { verb: 'asking you', icon: MessageCircleQuestion },
+  read_file: { verb: 'reading', icon: FileText },
+  write_file: { verb: 'writing', icon: Pencil },
+  patch_file: { verb: 'editing', icon: Pencil },
+  list_dir: { verb: 'listing', icon: FolderTree },
+  grep: { verb: 'searching files', icon: Search },
+  glob: { verb: 'finding files', icon: Search },
+  view_image: { verb: 'viewing image', icon: Image },
 }
 
 const MCP_NAME = /^mcp[_-]/i

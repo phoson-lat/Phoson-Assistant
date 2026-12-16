@@ -57,6 +57,7 @@
 - `POST /api/approvals/{id}/decision` (`approve` or `reject`) queues the run again. On resume the worker runs the approved call (or tells the agent it was rejected), re-checks the other calls of that step against the policies (a second Ask pauses again), and continues the same attempt and reply. `GET /api/approvals` lists pending approvals.
 - Stopping a waiting run keeps its turn as a stopped reply and cancels the approval. A waiting run blocks new messages in its conversation until it is decided or stopped.
 - The chat and the task activity show an approval card with Approve and Reject; tasks waiting on one show "Needs approval".
+- Agents can ask the user up to 4 multiple-choice questions with `ask_user`. The call pauses the run like an approval; the chat shows the questions with their options and an optional written answer. `POST /api/approvals/{id}/answer` resumes the run with the answers as the call's result; rejecting skips them, and the agent continues on stated assumptions.
 
 ### GitHub App
 
@@ -111,7 +112,7 @@
 
 ### Database migrations
 
-`0001` through `0022` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0023` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -124,12 +125,13 @@
 - `0020_github_app`: adds `github_apps`, `github_installations`, and `github_deliveries`.
 - `0021_sandbox_tools`: moves saved `sandbox_exec` policies to `bash`.
 - `0022_attachments`: adds `message_attachments`.
+- `0023_agent_questions`: adds `approvals.answer` and the `answered` status.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **189 passed, 31 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **195 passed, 40 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **184 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **188 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

@@ -72,4 +72,10 @@ describe('reply parts', () => {
     const decided = applyPartEvent(asked, { type: 'approval.decided', attempt: 1, approvalId: 4, approved: false })
     expect(decided.at(-1)).toMatchObject({ kind: 'approval', approval: { status: 'rejected' } })
   })
+
+  it('marks answered questions', () => {
+    const asked = run({ type: 'approval.requested', attempt: 1, approvalId: 5, tool: 'ask_user', callId: 'q1', args: '{"questions":[]}' })
+    const answered = applyPartEvent(asked, { type: 'approval.decided', attempt: 1, approvalId: 5, approved: true, answered: true })
+    expect(answered.at(-1)).toMatchObject({ kind: 'approval', approval: { tool: 'ask_user', status: 'answered' } })
+  })
 })

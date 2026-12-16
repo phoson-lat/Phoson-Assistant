@@ -32,7 +32,7 @@ export type ApprovalAsk = {
   /** JSON string capped by the server. */
   args?: string
   argsTruncated?: boolean
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'approved' | 'rejected' | 'answered'
 }
 
 export type ReplyPart = { kind: 'text'; text: string } | { kind: 'tool'; tool: ToolCall } | { kind: 'approval'; approval: ApprovalAsk }
@@ -84,7 +84,7 @@ export function applyPartEvent(parts: ReplyPart[], event: TaskEvent): ReplyPart[
       ]
     case 'approval.decided':
       return parts.map(part =>
-        part.kind === 'approval' && part.approval.id === event.approvalId ? { kind: 'approval', approval: { ...part.approval, status: event.approved ? 'approved' : 'rejected' } } : part,
+        part.kind === 'approval' && part.approval.id === event.approvalId ? { kind: 'approval', approval: { ...part.approval, status: event.answered ? 'answered' : event.approved ? 'approved' : 'rejected' } } : part,
       )
     case 'tool.composing': {
       const at = findLast(parts, tool => tool.status === 'composing' && tool.index === event.index)
