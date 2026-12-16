@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from backend.api.auth import current_user
 from backend.github import app as github_app
 from backend.github import client as github
+from backend.github import events
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
 from backend.schemas.auth import CurrentUser
@@ -219,6 +220,9 @@ def _handle_delivery(event: str, delivery_id: str, signature: str | None, body: 
         elif event == "installation_repositories" and installation.get("id"):
             _save_installation(session, record.id, installation)
             outcome = "synced"
+        elif (pull_request := events.parse_event(event, payload, record.slug)) is not None:
+            queued, coalesced = events.dispatch(session, record.user_id, pull_request, delivery_id)
+            outcome = f"queued:{queued}" if queued else "coalesced" if coalesced else "filtered"
         session.execute(update(GitHubDelivery).where(GitHubDelivery.id == delivery).values(outcome=outcome))
         return {"outcome": outcome}
 

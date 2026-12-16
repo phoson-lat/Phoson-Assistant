@@ -63,7 +63,8 @@
 
 - Each installation of Phoson creates its own private GitHub App with GitHub's manifest flow, from the Integrations page: Phoson builds the manifest (permissions: metadata and contents read, pull requests and issues write; events: pull requests, reviews, review comments, issue comments), the browser posts it to GitHub, and GitHub sends the browser back to `/integrations/github/created` with a one-time code. `POST /api/github/manifest/complete` trades the code for the app's id, private key, client secret, and webhook secret, encrypted with `PHOSON_CREDENTIAL_KEY`. A signed, user-bound state token that expires after an hour protects the return.
 - After installing the app on GitHub, the browser returns to `/integrations/github/installed`; the backend confirms the installation with GitHub as the app (RS256 JWT) before recording it. Installation tokens are cached until shortly before they expire. `GET /api/github/installations/{id}/repositories` lists the repositories the installation can access.
-- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events", but do not start runs yet.
+- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome.
+- Tasks with the `github` trigger watch repositories (`github_filter`: repositories, optional base branches, required labels, ignored authors, drafts, bots, mentions). A pull request that opens, is reopened, leaves draft, or gets new commits wakes every matching task; bots and drafts are skipped unless allowed. A comment on a pull request that mentions `@<app slug>` wakes it too, past the pull request filters, but never the app's own comments. A push while a review of the same pull request is still queued joins it instead of queueing another. The run gets the event as untrusted data and is told to skip, in one line, events that do not fit its instructions and goals. Deliveries record `queued:N`, `coalesced`, or `filtered`.
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
 - In development GitHub cannot reach `127.0.0.1`: use a smee.io channel as the webhook URL and forward it with `npx smee-client -u <url> -t http://127.0.0.1:8080/api/webhooks/github`.
 
@@ -115,7 +116,7 @@
 
 ### Database migrations
 
-`0001` through `0024` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0025` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -130,10 +131,11 @@
 - `0022_attachments`: adds `message_attachments`.
 - `0023_agent_questions`: adds `approvals.answer` and the `answered` status.
 - `0024_agent_files`: adds `message_attachments.worker_task_id` and `call_id` for files the agent shares.
+- `0025_github_task_trigger`: adds `delegated_tasks.github_filter` for tasks woken by GitHub events.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **197 passed, 40 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **203 passed, 50 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
 - Frontend: **195 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
@@ -141,7 +143,7 @@
 ## Known limitations and pending work
 
 - No editing of task instructions or schedule after creation.
-- GitHub events are received and recorded, but no agent acts on them yet: event filters, the relevance decision, and pull request review tools come next.
+- GitHub tasks wake on pull request events, but the agent has no GitHub tools to read pull requests or post reviews yet, and the Tasks page cannot create GitHub tasks yet.
 - No rate limiting or abuse protection on auth, webhooks, scheduled runs, or task creation; no event-log retention or capacity limits.
 - Task conversation follow-ups are allowed to queue in the task API for task conversations, while normal chats still allow only one pending response.
 - Task completion is not pushed to the Tasks page; it polls every few seconds while agents are working.

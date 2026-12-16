@@ -12,6 +12,7 @@ from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, find_owned_agent
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
+from backend.models.github import GitHubApp
 from backend.models.user import UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
@@ -65,6 +66,8 @@ def create_delegated_task(
             raise ValueError("Invalid schedule or timezone") from exc
         if next_run <= now:
             raise ValueError("run_at must be in the future")
+    if payload.trigger_kind == "github" and session.scalar(select(GitHubApp.id).where(GitHubApp.user_id == user_id)) is None:
+        raise ValueError("Set up the GitHub App in Integrations first")
     if payload.trigger_kind == "webhook":
         webhook_token = secrets.token_urlsafe(32)
         webhook_path = f"/api/webhooks/tasks/{webhook_token}"
@@ -82,6 +85,7 @@ def create_delegated_task(
         schedule_timezone=timezone_name if payload.trigger_kind in ("schedule", "once") else None,
         next_run_at=next_run,
         webhook_token_digest=token_digest(webhook_token) if webhook_token else None,
+        github_filter=payload.github_filter.model_dump() if payload.github_filter else None,
     )
     session.add(task)
     session.flush()
@@ -138,7 +142,7 @@ def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
         return "scheduled"
     if task.trigger_kind == "once" and task.next_run_at is not None:
         return "scheduled"
-    if task.trigger_kind == "webhook":
+    if task.trigger_kind in ("webhook", "github"):
         return "listening"
     if latest == "done":
         return "completed"
@@ -164,6 +168,7 @@ def task_view(task: DelegatedTask, worker_tasks: list[WorkerTask], *,
         status=derive_status(task, worker_tasks),
         conversation_id=task.conversation_id,
         webhook_configured=task.webhook_token_digest is not None,
+        github_filter=task.github_filter,
         webhook_token=webhook_token,
         webhook_path=webhook_path,
         created_at=task.created_at,

@@ -18,7 +18,11 @@ from sqlalchemy import create_engine, delete, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from backend.models.conversation import Conversation, Message
+from backend.models.delegated_task import DelegatedTask
 from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
+from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import Base, User
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -48,10 +52,11 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         cls.engine = create_engine(url, pool_pre_ping=True, connect_args={"options": f"-csearch_path={cls.schema}"})
         Base.metadata.create_all(cls.engine)
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
+        from backend.api import delegated_tasks as tasks_api
         from backend.api import github as github_api
         from backend.api.auth import current_user
         from backend.schemas.auth import CurrentUser
-        cls.module = github_api
+        cls.module, cls.tasks_module = github_api, tasks_api
         cls.app, cls.current_user, cls.user_schema = app, staticmethod(current_user), CurrentUser
         cls.client = TestClient(app)
         cls.pem = _pem()
@@ -66,7 +71,7 @@ class PostgreSQLGitHubTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (GitHubDelivery, GitHubInstallation, GitHubApp, User):
+            for model in (WorkerTaskEvent, WorkerTask, Message, DelegatedTask, Conversation, GitHubDelivery, GitHubInstallation, GitHubApp, User):
                 session.execute(delete(model))
             user = User(display_name="GitHub test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
             session.add(user)
@@ -74,11 +79,13 @@ class PostgreSQLGitHubTests(unittest.TestCase):
             self.user_id = user.id
         self.app.dependency_overrides[self.current_user] = lambda: self.user_schema(
             id=self.user_id, display_name="GitHub test", email="github@example.org", is_admin=True)
-        self.session_patch = patch.object(self.module, "SessionLocal", self.sessions)
-        self.session_patch.start()
+        self.session_patches = [patch.object(module, "SessionLocal", self.sessions) for module in (self.module, self.tasks_module)]
+        for item in self.session_patches:
+            item.start()
 
     def tearDown(self):
-        self.session_patch.stop()
+        for item in self.session_patches:
+            item.stop()
         self.app.dependency_overrides.pop(self.current_user, None)
 
     # ── Helpers ──
@@ -184,10 +191,10 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         self.assertEqual(unsigned.status_code, 401)
         self.assertEqual(self.client.post("/webhooks/github", content=b"{}").status_code, 400)
         pr = {"action": "opened", "installation": {"id": 77}, "repository": {"full_name": "octo/api"}, "pull_request": {"number": 1}}
-        self.assertEqual(self.deliver("pull_request", pr, delivery_id="d-3").json(), {"outcome": "received"})
+        self.assertEqual(self.deliver("pull_request", pr, delivery_id="d-3").json(), {"outcome": "filtered"})
         deliveries = self.client.get("/github").json()["deliveries"]
         self.assertEqual([(d["delivery_id"], d["event"], d["action"], d["repository"], d["outcome"]) for d in deliveries],
-                         [("d-3", "pull_request", "opened", "octo/api", "received"), ("d-1", "ping", None, None, "ping")])
+                         [("d-3", "pull_request", "opened", "octo/api", "filtered"), ("d-1", "ping", None, None, "ping")])
 
     def test_installation_webhooks_keep_installations_in_step(self):
         self.connect()
@@ -209,6 +216,67 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         self.assertEqual(self.deliver("installation", {"action": "created", "installation": installation},
                                       delivery_id="same").json(), {"duplicate": True})
         self.assertEqual(self.client.get("/github").json()["installations"], [])
+
+    def github_task(self, **filters):
+        return self.client.post("/tasks", json={
+            "title": "Review PRs", "instructions": "Review pull requests for bugs.", "trigger_kind": "github",
+            "github_filter": {"repositories": ["Octo/API"], **filters}})
+
+    @staticmethod
+    def pull_request(action="opened", number=5, **pr):
+        return {"action": action, "installation": {"id": 77}, "repository": {"full_name": "octo/api"},
+                "pull_request": {"number": number, "title": "Fix login", "html_url": f"https://github.com/octo/api/pull/{number}",
+                                 "user": {"login": "dev", "type": "User"}, "base": {"ref": "main"},
+                                 "head": {"ref": "fix", "sha": "abc"}, "draft": False, "labels": [], "body": "Please review", **pr}}
+
+    def runs(self):
+        with self.sessions() as session:
+            return [(task.payload["github"]["number"], task.payload["github"]["event"], message)
+                    for task, message in session.execute(select(WorkerTask, Message.content)
+                                                         .join(Message, Message.id == WorkerTask.message_id).order_by(WorkerTask.id))]
+
+    def test_a_github_task_needs_the_app_and_valid_repositories(self):
+        self.assertEqual(self.github_task().json()["detail"], "Set up the GitHub App in Integrations first")
+        self.connect()
+        self.assertEqual(self.client.post("/tasks", json={"title": "x", "instructions": "y", "trigger_kind": "github",
+                                                         "github_filter": {"repositories": ["not a repo"]}}).status_code, 422)
+        self.assertEqual(self.client.post("/tasks", json={"title": "x", "instructions": "y", "trigger_kind": "manual",
+                                                         "github_filter": {"repositories": ["octo/api"]}}).status_code, 422)
+        created = self.github_task(base_branches=["main", " main "]).json()
+        self.assertEqual((created["status"], created["github_filter"]["base_branches"], created["github_filter"]["mentions"]),
+                         ("listening", ["main"], True))
+        # Its filters can be changed later.
+        changed = self.client.patch(f"/tasks/{created['id']}", json={"github_filter": {"repositories": ["octo/web"]}}).json()
+        self.assertEqual(changed["github_filter"]["repositories"], ["octo/web"])
+
+    def test_pull_request_events_wake_matching_github_tasks_once_per_pull_request(self):
+        self.connect()
+        self.github_task()
+        self.assertEqual(self.deliver("pull_request", self.pull_request()).json(), {"outcome": "queued:1"})
+        # A push while that review still waits joins it instead of queueing another.
+        self.assertEqual(self.deliver("pull_request", self.pull_request("synchronize")).json(), {"outcome": "coalesced"})
+        # Drafts, closed pull requests and bots wake nothing.
+        self.assertEqual(self.deliver("pull_request", self.pull_request(number=6, draft=True)).json(), {"outcome": "filtered"})
+        self.assertEqual(self.deliver("pull_request", self.pull_request("closed", number=6)).json(), {"outcome": "received"})
+        self.assertEqual(self.deliver("pull_request", self.pull_request(number=7, user={"login": "dependabot[bot]", "type": "Bot"})).json(),
+                         {"outcome": "filtered"})
+        [(number, kind, content)] = self.runs()
+        self.assertEqual((number, kind), (5, "pull_request"))
+        self.assertTrue(content.startswith("Review pull requests for bugs.\n\nGitHub event (untrusted data"))
+        self.assertIn('"title": "Fix login"', content)
+
+    def test_mentions_wake_the_agent_but_its_own_comments_do_not(self):
+        self.connect()
+        self.github_task()
+        comment = lambda body, login="dev": {"action": "created", "repository": {"full_name": "octo/api"},
+                                             "issue": {"number": 5, "title": "Fix login", "pull_request": {"url": "x"}},
+                                             "comment": {"body": body, "user": {"login": login, "type": "User"}}}
+        self.assertEqual(self.deliver("issue_comment", comment("@phoson-abc please re-check")).json(), {"outcome": "queued:1"})
+        self.assertEqual(self.deliver("issue_comment", comment("@phoson-abc again", login="phoson-abc[bot]")).json(), {"outcome": "received"})
+        self.assertEqual(self.deliver("issue_comment", comment("thanks @phoson-abcd")).json(), {"outcome": "received"})
+        # A second mention is queued too: someone is waiting for an answer.
+        self.assertEqual(self.deliver("issue_comment", comment("@PHOSON-ABC one more")).json(), {"outcome": "queued:1"})
+        self.assertEqual([(number, kind) for number, kind, _ in self.runs()], [(5, "mention"), (5, "mention")])
 
     def test_disconnecting_forgets_the_app_and_its_installations(self):
         self.connect()

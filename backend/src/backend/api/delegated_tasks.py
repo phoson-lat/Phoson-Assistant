@@ -67,13 +67,17 @@ def update_task(task_id: int, payload: TaskUpdate, user: CurrentUser = Depends(c
         task = find_owned_task(session, task_id, user.id, for_update=True)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
-        if payload.enabled != task.enabled and task.trigger_kind == "once":
+        if payload.github_filter is not None:
+            if task.trigger_kind != "github":
+                raise HTTPException(status_code=422, detail="Only GitHub tasks have GitHub filters")
+            task.github_filter = payload.github_filter.model_dump()
+        if payload.enabled is not None and payload.enabled != task.enabled and task.trigger_kind == "once":
             # A one-off task keeps its run time while paused; it cannot be resumed once that has passed.
             if task.next_run_at is None:
                 raise HTTPException(status_code=409, detail="This one-time task has already run")
             if payload.enabled and task.next_run_at <= utcnow():
                 raise HTTPException(status_code=409, detail="The scheduled time has passed; create a new task instead")
-        if payload.enabled != task.enabled:
+        if payload.enabled is not None and payload.enabled != task.enabled:
             task.enabled = payload.enabled
             if task.trigger_kind == "schedule":
                 if payload.enabled:
