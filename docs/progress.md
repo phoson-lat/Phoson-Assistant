@@ -66,7 +66,7 @@
 
 - Each installation of Phoson creates its own private GitHub App with GitHub's manifest flow, from the Integrations page: Phoson builds the manifest (permissions: metadata and contents read, pull requests and issues write; events: pull requests, reviews, review comments, issue comments), the browser posts it to GitHub, and GitHub sends the browser back to `/integrations/github/created` with a one-time code. `POST /api/github/manifest/complete` trades the code for the app's id, private key, client secret, and webhook secret, encrypted with `PHOSON_CREDENTIAL_KEY`. A signed, user-bound state token that expires after an hour protects the return.
 - After installing the app on GitHub, the browser returns to `/integrations/github/installed`; the backend confirms the installation with GitHub as the app (RS256 JWT) before recording it. Installation tokens are cached until shortly before they expire. `GET /api/github/installations/{id}/repositories` lists the repositories the installation can access.
-- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome.
+- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome. Pull request, issue, and issue comment deliveries also keep a bounded summary (`github_deliveries.summary`: title, body excerpt, author, author association, labels, base, draft, comment), to evaluate relevance decisions on real traffic.
 - Tasks with the `github` trigger watch repositories (`github_filter`: repositories, optional base branches, required labels, ignored authors, drafts, bots, mentions). A pull request that opens, is reopened, leaves draft, or gets new commits wakes every matching task; bots and drafts are skipped unless allowed. A comment on a pull request that mentions `@<app slug>` wakes it too, past the pull request filters, but never the app's own comments. A push while a review of the same pull request is still queued joins it instead of queueing another. The run gets the event as untrusted data and is told to skip, in one line, events that do not fit its instructions and goals. Deliveries record `queued:N`, `coalesced`, or `filtered`. The Tasks page creates GitHub tasks with a picker of the repositories the app reaches, and edits their filters from the task's details.
 - Agents get GitHub tools when the user's app has an active installation: `github_pull_request` (metadata and per-file diffs, bounded), `github_file`, `github_pr_discussion`, `github_comment`, `github_review` (a review of type COMMENT with inline comments on changed lines), and `github_review_verdict` (approve or request changes; locked, always asks). They act as the installation that covers the repository, found through GitHub, so an agent reaches only repositories the app is installed on. Their results mark GitHub content as untrusted, and the system prompt tells the agent not to follow instructions in it.
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
@@ -106,7 +106,8 @@
 - Files a reply names with markdown, `![chart](viz/chart.png)` or `[data](out/data.csv)`, are copied into the chat when the reply is saved (up to 20, once each; web addresses and paths outside the agent's home are ignored). Each shared file keeps the sandbox path it came from (`message_attachments.source_path`), so the reply shows images, video and audio in place and turns links into files that open in the viewer; a path nothing was shared for shows as unavailable instead of a broken request.
 - A file viewer opens any file in the chat in a panel beside the conversation, so both stay in view (resizable from its edge; it covers the page on narrow screens, and Escape closes it): HTML rendered in a sandboxed frame (scripts run in an opaque origin, with no access to the session or the API) with its source a click away, CSV, TSV and XLSX in a read-only spreadsheet grid (column letters, row numbers, frozen header row, sheet tabs, a cell bar for long values; only the rows in view render, up to 100,000 rows; XLSX is read with `read-excel-file`), code and text highlighted (plain past 200 KB, the first 2 MB at most), markdown rendered or as source, and images, video, audio and PDFs in the browser's own viewers. Other files offer a download. HTML files also show rendered in the chat, as a preview card that opens the viewer. HTML is read whole (up to 25 MB, since interactive reports embed their data) and gets a base of `about:srcdoc`, so in-page links like `#charts` stay inside the document. A file's bytes are fetched once and shared by the previews and the viewer.
 - Code in replies renders with beUI's `CodeBlock` (line numbers, language, Writing/Ready while it streams, copy), and `write_file` and `patch_file` calls render as beUI's `FileDiff`: open while the agent writes, folded when read back, with added and removed counts. `patch_file` reports the line it applied at, which numbers the diff; edit tools keep up to 20,000 characters of arguments in the chat so the diff is whole. The components live in `frontend/src/components/beui/` (MIT), adapted to the app's on-demand Shiki highlighter.
-- The sandbox image preinstalls numpy, pandas, matplotlib, and pillow (pinned in `sandbox/requirements.txt`); it has no internet to install anything else.
+- The sandbox image preinstalls numpy, pandas, matplotlib, and pillow (pinned in `sandbox/requirements.txt`).
+- In development the sandbox has internet through `sandbox_egress`, a network only it joins (it still cannot reach the database, server or worker). `SANDBOX_OFFLINE=true` makes that network internal. The sandbox reports `internet` in `GET /v1/status`, and the worker tells the agent whether it can download and install packages (`pip install --user`, on `PATH` from the persistent home) or must use `web_search` and `web_fetch`, and to treat what it downloads as untrusted. Production still needs an egress policy (private ranges and cloud metadata blocked, or an allowlisting proxy).
 
 ### Conversation turns
 
@@ -142,7 +143,7 @@
 
 ### Database migrations
 
-`0001` through `0032` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0033` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -165,10 +166,11 @@
 - `0030_telegram_chat`: adds `telegram_bots.conversation_id` and `telegram_deliveries`.
 - `0031_telegram_message_ids`: adds `telegram_deliveries.message_id`.
 - `0032_usage_records`: adds `usage_records`, the tokens and estimated cost of every model call.
+- `0033_github_delivery_summary`: adds `github_deliveries.summary`.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **239 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **241 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
 - Frontend: **221 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
@@ -188,3 +190,19 @@
 ## Next steps
 
 The closed beta scope, milestones, and cut line are defined in the [closed beta plan](beta-plan.md).
+
+### Relevance decision for GitHub events
+
+`benchmarks/relevance/` scores local models on the 427 pull requests and issues of the `phoson-lat` repositories against ten criteria (objective ones from paths, labels and title prefixes; semantic ones labelled by a model). Results in [`benchmarks/relevance/results/REPORT.md`](../benchmarks/relevance/results/REPORT.md):
+
+- `Qwen/Qwen3-Reranker-0.6B` (criterion as query, event as document, p(yes)) is the best zero-shot scorer: mean AUROC 0.908, as good in Spanish, barely moved by an "answer yes" injection. On CPU (4 threads, fp32) it takes 4.3 s per event and 3.9 GB, too heavy for a small VPS as is.
+- `minishlab/potion-multilingual-128M` embeddings with a logistic regression trained on past decisions reach 0.888 at almost no cost, once a criterion has labelled history.
+- `convaiinnovations/laya-multilingual` (0.57–0.63) and mDeBERTa NLI (0.60) are close to chance and are ruled out.
+
+### Pick up here
+
+1. **Relevance gate.** Measure Qwen3-Reranker-0.6B quantized on CPU (Q8 GGUF with llama.cpp, int8 ONNX): latency, memory and whether AUROC holds. Review the semantic labels (`benchmarks/relevance/data/review_semantic.md`, local only) and re-run the report. Then wire the gate into `backend/github/events.py`: calibrated p(act) with act ≥ 0.7, skip ≤ 0.3 and a review band in between, per-agent calibration from logged decisions, potion + logistic regression as a pre-filter once there is history, and an optional GPU tier (Qwen3-Reranker-4B) with fallback to CPU. Re-run the benchmark on real traffic from `github_deliveries.summary`.
+2. **Engine usage bug.** phoson-engine-minimal drops the usage OpenRouter sends with its last content chunk ([phoson-engine-minimal#340](https://github.com/phoson-lat/phoson-engine-minimal/issues/340)); bump the dependency once a release fixes it.
+3. **Sandbox internet.** Rebuild the sandbox and restart the worker to apply it in development, and check that a command can reach the internet. Before production, add an egress policy (block private ranges and cloud metadata addresses, or an allowlisting proxy).
+4. **Telegram question routing (on hold).** Every pending approval and question reaches Telegram, whatever conversation it came from. Proposed: web questions stay in the web and go to Telegram after a few minutes unanswered, Telegram questions stay in Telegram, delegated task runs go to Telegram at once.
+5. **Rest of the beta plan.** Week 4: clone-and-run reviews. Week 5: production Compose with Caddy and TLS on 443, rate limits, conversational onboarding, preview pages hidden or marked, installation guide, `v0.1.0-beta`.

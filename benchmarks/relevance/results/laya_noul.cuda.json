@@ -1,0 +1,11 @@
+{
+ "scorer": "laya_noul",
+ "device": "cuda",
+ "threads": 4,
+ "load_seconds": 10.8,
+ "pairs_scored": 4330,
+ "latency_p50_s": 0.0413,
+ "latency_p95_s": 0.0597,
+ "peak_rss_mb": 2747,
+ "torch": "2.11.0+cu128"
+}

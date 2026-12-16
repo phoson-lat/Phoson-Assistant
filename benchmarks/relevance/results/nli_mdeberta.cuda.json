@@ -1,0 +1,11 @@
+{
+ "scorer": "nli_mdeberta",
+ "device": "cuda",
+ "threads": 4,
+ "load_seconds": 6.1,
+ "pairs_scored": 4300,
+ "latency_p50_s": 0.0441,
+ "latency_p95_s": 0.0513,
+ "peak_rss_mb": 1665,
+ "torch": "2.11.0+cu128"
+}

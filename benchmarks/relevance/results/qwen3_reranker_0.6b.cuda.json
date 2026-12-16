@@ -1,0 +1,11 @@
+{
+ "scorer": "qwen3_reranker_0.6b",
+ "device": "cuda",
+ "threads": 4,
+ "load_seconds": 6.1,
+ "pairs_scored": 4300,
+ "latency_p50_s": 0.149,
+ "latency_p95_s": 0.2086,
+ "peak_rss_mb": 3049,
+ "torch": "2.11.0+cu128"
+}
