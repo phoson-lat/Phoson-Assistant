@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import logging
 import os
+import sys
 from datetime import datetime, timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dataclasses import dataclass, field, replace
@@ -36,6 +37,21 @@ from backend.agents.tool import AGENT_CREATION_PROMPT, create_agent_tool
 from backend.tasks.tool import TASK_CREATION_PROMPT, create_task_tool
 
 logger = logging.getLogger(__name__)
+
+# The engine stops a run after this many model calls. Agents work until they answer, so by
+# default there is no limit (PHOSON_AGENT_MAX_ITERATIONS, 0 = none); the run timeout and
+# the stop button bound a run instead.
+UNLIMITED_ITERATIONS = sys.maxsize
+
+
+def max_iterations(environ: Mapping[str, str] | None = None) -> int:
+    raw = (os.environ if environ is None else environ).get("PHOSON_AGENT_MAX_ITERATIONS", "").strip()
+    try:
+        value = int(raw) if raw else 0
+    except ValueError:
+        logger.warning("PHOSON_AGENT_MAX_ITERATIONS is not a number; running without a limit")
+        value = 0
+    return value if value > 0 else UNLIMITED_ITERATIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +230,8 @@ class EngineRuntime:
         policies = dict(config.tool_policies)
         tools = [_off_loop(tool) for tool in tools if policies.get(tool.name, "allow") != "deny"]
         names = {tool.name for tool in tools}
-        return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)]), chat, config.model, tools,
+        return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)],
+                               max_iterations=max_iterations()), chat, config.model, tools,
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
                    sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
                    questions_enabled=ASK_USER in names, github_enabled=any(name in names for name in GITHUB_TOOL_NAMES),

@@ -56,6 +56,12 @@ class TurnTests(unittest.TestCase):
         messages = conversation([{"role": "assistant", "content": "", "stopped": True, "turn": [tool_call, tool_result]}])
         self.assertEqual(messages[-1], Message(role="assistant", content=STOPPED_NOTE))
 
+    def test_a_failed_turn_keeps_its_work_and_says_why_it_ended(self):
+        tool_call, tool_result = serialize_turn(_turn()[:2])
+        messages = conversation([{"role": "assistant", "content": "", "failure": "Provider timed out", "turn": [tool_call, tool_result]}])
+        self.assertEqual(messages[:2], _turn()[:2])
+        self.assertEqual(messages[-1].content, "[This reply failed here (Provider timed out). Anything not shown above was not done.]")
+
     def test_a_stopped_reply_without_a_turn_keeps_its_text(self):
         [message] = conversation([{"role": "assistant", "content": "Partial", "stopped": True, "turn": None}])
         self.assertEqual(message.content, "Partial\n\n" + STOPPED_NOTE)

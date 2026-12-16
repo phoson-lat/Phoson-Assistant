@@ -264,6 +264,8 @@ export type ServerMessage = {
   created_at: string
   /** The user stopped this reply; it keeps what the agent did and wrote until then. */
   stopped?: boolean
+  /** Why the reply failed partway; it keeps what the agent did and wrote until then. */
+  failure?: string | null
   /** For replies that used tools: text and tool calls in order. */
   parts?: ReplyPart[] | null
   /** Files the user attached to this message. */

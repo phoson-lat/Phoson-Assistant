@@ -38,6 +38,8 @@ class MessageResult(BaseModel):
     role: str
     content: str
     stopped: bool = False
+    # Set when the reply failed partway; it shows what the agent did until then.
+    failure: str | None = None
     created_at: datetime
     # For assistant replies that used tools: the reply's text and tool calls in order.
     parts: list[dict] | None = None

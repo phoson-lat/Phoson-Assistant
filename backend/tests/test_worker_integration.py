@@ -18,7 +18,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, update, func
+from sqlalchemy import create_engine, select, text, update, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -175,7 +175,7 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         runtime = Runtime()
         with patch("backend.worker.SessionLocal", self.sessions):
             self.assertTrue(asyncio.run(__import__("backend.worker", fromlist=["process_one"]).process_one(runtime)))
-            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello", "turn": None, "stopped": False})
+            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello", "turn": None, "stopped": False, "failure": None})
             with self.sessions() as session:
                 task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("done", 1))
@@ -261,9 +261,16 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 yield {"type": "tool.started", "tool": "create_task", "call_id": "call-1", "index": 0, "args": {}}
                 yield {"type": "tool.completed", "tool": "create_task", "call_id": "call-1", "index": 0,
                        "success": True, "result": "{}"}
+                yield "Task created, now"
                 raise RuntimeError("upstream error")
+
+            def turn_messages(self):
+                return [{"role": "assistant", "content": [{"type": "tool_use", "id": "call-1", "name": "create_task", "input": {}}]},
+                        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call-1", "content": "{}"}]}]
+        seen = []
         class Answers:
             async def stream(self, history):
+                seen.extend(history)
                 yield "ok"
         from backend import worker
         with patch.object(worker, "SessionLocal", self.sessions):
@@ -273,11 +280,33 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 self.assertEqual((task.status, task.attempts), ("failed", 1))
                 event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.failed")).one()
                 self.assertEqual(event.data, {"reason": "stopped_after_tools", "detail": "upstream error"})
+                # What it did and wrote stays in the conversation, marked as failed.
+                kept = session.scalar(select(Message).where(Message.role == "assistant"))
+                self.assertEqual((kept.content, kept.failure, kept.turn[-1]),
+                                 ("Task created, now", "upstream error", {"role": "assistant", "content": "Task created, now"}))
             # A later message in the same conversation is still answered.
             self.post_message(conversation_id, "are you there?")
             self.assertTrue(asyncio.run(worker.process_one(Answers())))
             with self.sessions() as session:
-                self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "ok")
+                self.assertEqual(session.scalars(select(Message).where(Message.role == "assistant").order_by(Message.id)).all()[-1].content, "ok")
+            # ...and the agent remembers the failed attempt when it answers next.
+            self.assertEqual(seen[1]["failure"], "upstream error")
+
+    def test_a_long_run_renews_its_lease_so_it_is_not_taken_for_a_dead_one(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id, "work for a long time")
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            task_id, token = worker._claim(lease_seconds=1)
+            with self.sessions.begin() as session:
+                session.execute(text("UPDATE worker_tasks SET lease_expires_at = now() - interval '1 minute' WHERE id = :id"), {"id": task_id})
+            worker._renew_lease(task_id, token)
+            self.assertIsNone(worker._claim())  # still its own, not reclaimed
+            worker._renew_lease(task_id, "someone-else")  # a stale claim renews nothing
+            with self.sessions() as session:
+                remaining = session.scalar(text("SELECT extract(epoch FROM lease_expires_at - now()) FROM worker_tasks WHERE id = :id"),
+                                           {"id": task_id})
+            self.assertGreater(remaining, worker.DEFAULT_LEASE_SECONDS - 30)
 
     def task_ids(self):
         with self.sessions() as session:

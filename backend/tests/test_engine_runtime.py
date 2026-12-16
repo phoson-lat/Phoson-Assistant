@@ -62,7 +62,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine._workspace_tools", return_value=([tool], False)
         ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
-            factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY)
+            factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY, max_iterations=ANY)
             self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=bool(runtime._tools)))
             await runtime.aclose()
             tool.handler.close.assert_called_once_with()
@@ -115,7 +115,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(user_id=7, conversation_id=8)
             agent_factory.assert_called_once_with(user_id=7, conversation_id=8)
-            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool], middlewares=ANY)
+            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool], middlewares=ANY, max_iterations=ANY)
             prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
                                             task_tool_enabled=runtime._task_tool_enabled)
             self.assertIn(TASK_CREATION_PROMPT, prompt)
@@ -134,7 +134,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                                    allow_task_creation=False))
             factory.assert_not_called()
             agent_factory.assert_not_called()
-            engine_factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY)
+            engine_factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY, max_iterations=ANY)
 
     async def test_ollama_config_does_not_pass_api_key(self):
         chat = object()
@@ -176,7 +176,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await runtime.aclose()
             await runtime.aclose()
             build.assert_called_once_with("openai", "k", "url")
-            factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY)
+            factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY, max_iterations=ANY)
             self.assertEqual(engine.run.await_args.args[0][0].content, "hello")
             self.assertEqual(engine.run.await_args.args[1].system, SYSTEM_PROMPT)
             chat.aclose.assert_awaited_once()
@@ -314,3 +314,17 @@ class StoppedTurnTests(unittest.IsolatedAsyncioTestCase):
                          {"c1": "safe ok", "c2": CANCELLED_TOOL_RESULT})
         self.assertEqual(await runtime.run_tool("risky", {"path": "/x"}), ("risky ok", False))
         self.assertEqual(await runtime.run_tool("missing", {}), ("Tool 'missing' is not available.", True))
+
+
+class IterationLimitTests(unittest.TestCase):
+    def test_agents_run_until_they_answer_unless_a_limit_is_set(self):
+        import sys
+        from backend.integrations.engine import max_iterations
+        from backend.worker import DEFAULT_RUN_TIMEOUT, run_timeout
+
+        for raw, expected in (("", sys.maxsize), ("0", sys.maxsize), ("-3", sys.maxsize), ("many", sys.maxsize), ("40", 40)):
+            with self.subTest(raw=raw):
+                self.assertEqual(max_iterations({"PHOSON_AGENT_MAX_ITERATIONS": raw}), expected)
+        self.assertEqual(run_timeout({}), DEFAULT_RUN_TIMEOUT)
+        self.assertEqual(run_timeout({"PHOSON_AGENT_RUN_TIMEOUT": "0"}), 0)
+        self.assertEqual(run_timeout({"PHOSON_AGENT_RUN_TIMEOUT": "90"}), 90)

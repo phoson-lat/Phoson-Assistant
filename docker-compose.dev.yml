@@ -43,6 +43,9 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+      # Model calls per run before the agent gives up (0 = no limit) and seconds per run (0 = no limit).
+      PHOSON_AGENT_MAX_ITERATIONS: ${PHOSON_AGENT_MAX_ITERATIONS:-0}
+      PHOSON_AGENT_RUN_TIMEOUT: ${PHOSON_AGENT_RUN_TIMEOUT:-3600}
       SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
       # Development-only secret shared with the sandbox service.

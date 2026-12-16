@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import type { Attachment } from '@/lib/api'
 import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
 import { useThrottledValue } from '@/lib/use-throttled-value'
+import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
 import { AttachmentPreview, PendingFiles, addFiles } from './attachments'
 
@@ -204,6 +205,7 @@ export function Message({
         </div>
       )}
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
+      {message.failure && <TurnError message={describeFailure('stopped_after_tools', message.failure)} />}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
         {message.stopped && (

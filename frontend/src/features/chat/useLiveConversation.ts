@@ -124,8 +124,12 @@ export function useLiveConversation(conversationId: number) {
           return
         }
         if (outcome.status === 'failed') {
+          // A reply that failed after using tools is kept, with its error: show it in place.
+          const history = await listMessages(conversationId, signal).catch(() => null)
+          if (history) setMessages(history)
           setReply(null)
-          setFailure(describeFailure(outcome.reason, outcome.detail))
+          if (!history?.at(-1)?.failure) setFailure(describeFailure(outcome.reason, outcome.detail))
+          touch(conversationId)
           return
         }
         // Keep the tool activity with the finished reply, in order.

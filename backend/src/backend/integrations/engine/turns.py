@@ -15,6 +15,7 @@ from phoson_llm.schemas.inputs import TextBlock, ToolResultBlock, ToolUseBlock
 # Bounds what one stored tool result can add to every later prompt and to the database.
 MAX_STORED_RESULT_CHARS = 20_000
 STOPPED_NOTE = "[The user stopped this reply here. Anything not shown above was not done.]"
+FAILED_NOTE = "[This reply failed here ({reason}). Anything not shown above was not done.]"
 
 
 def clip_result(text: str) -> str:
@@ -70,7 +71,7 @@ def deserialize_turn(turn: Sequence[Mapping[str, Any]]) -> list[Message]:
     return messages
 
 
-def stopped_turn(turn: Sequence[Mapping[str, Any]] | None, partial_text: str) -> list[Message]:
+def stopped_turn(turn: Sequence[Mapping[str, Any]] | None, partial_text: str, note: str = STOPPED_NOTE) -> list[Message]:
     """The turn as the model should remember it after the user stopped it.
 
     Ends with an assistant message carrying the text it had streamed and a note that it
@@ -78,10 +79,10 @@ def stopped_turn(turn: Sequence[Mapping[str, Any]] | None, partial_text: str) ->
     the work is unfinished.
     """
     messages = deserialize_turn(turn or [])
-    tail = (partial_text + "\n\n" if partial_text else "") + STOPPED_NOTE
+    tail = (partial_text + "\n\n" if partial_text else "") + note
     last = messages[-1] if messages else None
     if last is not None and last.role == "assistant" and isinstance(last.content, str) and not _has_tool_use(last):
-        messages[-1] = Message(role="assistant", content=(last.content + "\n\n" + STOPPED_NOTE) if last.content else tail,
+        messages[-1] = Message(role="assistant", content=(last.content + "\n\n" + note) if last.content else tail,
                                reasoning=last.reasoning, reasoning_signature=last.reasoning_signature)
     else:
         messages.append(Message(role="assistant", content=tail))
@@ -97,7 +98,10 @@ def conversation(messages: Iterable[Mapping[str, Any]]) -> list[Message]:
     result: list[Message] = []
     for item in messages:
         turn = item.get("turn")
-        if item.get("stopped"):
+        if item.get("failure"):
+            note = FAILED_NOTE.format(reason=str(item["failure"])[:300])
+            result.extend(stopped_turn(turn, item.get("content", "") if not turn else "", note))
+        elif item.get("stopped"):
             result.extend(stopped_turn(turn, item.get("content", "") if not turn else ""))
         elif turn:
             result.extend(deserialize_turn(turn))

@@ -26,6 +26,8 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # An assistant message that keeps what a run produced before the user stopped it.
     stopped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # Why the reply failed, when it failed after the agent used tools: it keeps what it did.
+    failure: Mapped[str | None] = mapped_column(Text, nullable=True)
     # For assistant messages: the turn's structured history (tool calls and results), so later
     # turns see what the agent did. Null for replies stored before turns were kept.
     turn: Mapped[list | None] = mapped_column(JSONB, nullable=True)

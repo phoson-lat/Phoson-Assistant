@@ -39,7 +39,7 @@ export type ApprovalRequest = { id: string; action: string; detail: string; risk
 
 export type ChatMessage =
   | { id: string; role: 'user'; text: string; time: string }
-  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest; stopped?: boolean }
+  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest; stopped?: boolean; failure?: string | null }
 
 export type Thread = {
   id: string

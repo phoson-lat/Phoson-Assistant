@@ -289,6 +289,32 @@ describe('LiveChat', () => {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
   })
 
+  it('keeps what a reply did when it failed after using tools', async () => {
+    rememberConversation()
+    const kept = {
+      ...agentMessage(12, 'Two files read, now'),
+      failure: 'Provider timed out',
+      parts: [
+        { kind: 'tool', tool: { callId: 'c1', tool: 'read_file', status: 'completed', args: '{"path":"a.txt"}', result: 'hi' } },
+        { kind: 'text', text: 'Two files read, now' },
+      ],
+    }
+    mockServer({
+      'GET /api/conversations/7/messages': [ok([userMessage(11, 'Hello')]), ok([userMessage(11, 'Hello'), kept])],
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'running', attempts: 1 }),
+      'GET /api/worker-tasks/5/events': () => sseResponse(
+        sse(1, 'attempt.started', { attempt: 1 }),
+        sse(2, 'task.failed', { attempt: 1, reason: 'stopped_after_tools', detail: 'Provider timed out' }),
+      ),
+    })
+    renderChat('/chat/7')
+    expect(await screen.findByText('Two files read, now')).toBeInTheDocument()
+    // One error, under the reply it belongs to.
+    const [alert] = screen.getAllByRole('alert')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(alert).toHaveTextContent(/failed after using tools.*Provider timed out/i)
+  })
+
   it('keeps the message in the box when another reply is still pending', async () => {
     rememberConversation()
     mockServer({

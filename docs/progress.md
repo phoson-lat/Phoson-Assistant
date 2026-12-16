@@ -27,6 +27,8 @@
 - Durable worker with leases, retries (three attempts, waiting 10 s and then 60 s between them), and fencing tokens.
 - A failed attempt records a reason code and a short, secret-redacted error detail in its events and logs; the web app shows them.
 - An attempt that already ran tools is never retried automatically, after an error or an expired lease, so tool effects are not repeated; a failed run no longer blocks later messages in its conversation.
+- A run that fails after using tools keeps what it did and wrote as its reply, with the error (`messages.failure`): the chat shows its tool calls and text with the error under them, and the agent remembers the unfinished work in later turns.
+- Agents have no limit on model calls per run (`PHOSON_AGENT_MAX_ITERATIONS`, 0 = none; the engine's default was 12). A run may take up to an hour (`PHOSON_AGENT_RUN_TIMEOUT`, 0 = no limit), and renews its five-minute lease every minute, so a long run is not taken for a dead worker's.
 - The worker loop survives errors while claiming work (for example, an unmigrated database) and retries after a short backoff.
 - Replayable Server-Sent Events for worker jobs at `GET /api/worker-tasks/{id}/events`, including tool lifecycle events with bounded previews.
 - Coding tools compatible with phoson-cli, backed by the isolated development sandbox: `bash`, `read_file`, `write_file`, `patch_file`, `list_dir`, `grep`, `glob`, `view_image`, and `send_file` (they replaced `sandbox_exec`, whose saved policies moved to `bash`). `web_search` and `web_fetch` run in the worker; `web_fetch` refuses private, loopback, and metadata addresses.
@@ -117,7 +119,7 @@
 
 ### Database migrations
 
-`0001` through `0025` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0026` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -133,12 +135,13 @@
 - `0023_agent_questions`: adds `approvals.answer` and the `answered` status.
 - `0024_agent_files`: adds `message_attachments.worker_task_id` and `call_id` for files the agent shares.
 - `0025_github_task_trigger`: adds `delegated_tasks.github_filter` for tasks woken by GitHub events.
+- `0026_failed_replies`: adds `messages.failure` for replies that failed after the agent used tools.
 
 ## Verification
 
-- Backend tests with PostgreSQL: **204 passed, 50 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **207 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
-- Frontend: **198 passed**, `tsc -b` clean, `npm run build` succeeds.
+- Frontend: **199 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
 
 ## Known limitations and pending work

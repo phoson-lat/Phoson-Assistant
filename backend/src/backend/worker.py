@@ -8,9 +8,10 @@ import json
 import mimetypes
 import re
 import signal
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
@@ -48,7 +49,10 @@ from backend.tasks.service import enqueue_message
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 300
-DEFAULT_RUN_TIMEOUT = 240
+# A run renews its lease this often, so a long run is not taken for a dead worker's.
+LEASE_RENEW_SECONDS = 60
+# How long one run may take, in seconds (PHOSON_AGENT_RUN_TIMEOUT; 0 means no limit).
+DEFAULT_RUN_TIMEOUT = 3600
 # Seconds to wait before the second and third attempts; later attempts reuse the last delay.
 RETRY_DELAYS = (10, 60)
 # How long the worker loop waits after an unexpected error (for example, the database
@@ -267,7 +271,7 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
         notes.setdefault(item.message_id, []).append(_attachment_note(item, available))
     return task.conversation_id, [
         {"role": message.role, "content": "\n\n".join([message.content, *notes.get(message.id, [])]).strip(),
-         "turn": message.turn, "stopped": message.stopped}
+         "turn": message.turn, "stopped": message.stopped, "failure": message.failure}
         for message in messages
     ]
 
@@ -417,6 +421,13 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
         return True
 
 
+def _renew_lease(task_id: int, token: str, lease_seconds: int = DEFAULT_LEASE_SECONDS) -> None:
+    with SessionLocal.begin() as session:
+        session.execute(update(WorkerTask).where(
+            WorkerTask.id == task_id, WorkerTask.claim_token == token, WorkerTask.status.in_(("running", "cancelling")),
+        ).values(lease_expires_at=func.now() + timedelta(seconds=lease_seconds)))
+
+
 def _cancel_requested(task_id: int, token: str) -> bool:
     with SessionLocal() as session:
         return session.scalar(select(WorkerTask.id).where(
@@ -547,8 +558,13 @@ async def _settle(runtime: Any, turn: list, decision: dict | None, emit, share=N
     return None
 
 
-def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "error", retryable: bool = True) -> None:
-    """Record a failed attempt; retry later unless retries are exhausted or the attempt must not repeat."""
+def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "error", retryable: bool = True,
+          partial: tuple[str, list] | None = None) -> None:
+    """Record a failed attempt; retry later unless retries are exhausted or the attempt must not repeat.
+
+    A final failure keeps what the attempt wrote and did (`partial`: its text and turn) as
+    the reply, so the conversation shows and remembers the work instead of losing it.
+    """
     with SessionLocal.begin() as session:
         task = session.scalar(select(WorkerTask).where(
             WorkerTask.id == task_id, WorkerTask.status == "running", WorkerTask.claim_token == token,
@@ -564,6 +580,12 @@ def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "erro
         else:
             delay = RETRY_DELAYS[min(task.attempts, len(RETRY_DELAYS)) - 1] if RETRY_DELAYS else 0
             task.retry_after = func.now() + timedelta(seconds=delay)
+        if final and partial is not None and (partial[0] or partial[1]):
+            message = Message(conversation_id=task.conversation_id, role="assistant", content=partial[0],
+                              turn=partial[1] or None, failure=detail or type(error).__name__)
+            session.add(message)
+            session.flush()
+            link_run_files(session, task_id, message.id)
         _event(session, task_id, task.attempts, "task.failed" if final else "attempt.failed", {"reason": reason, "detail": detail})
         task.resume = None
         task.claim_token = None
@@ -622,6 +644,7 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
     # has not recorded in its history yet when the attempt is stopped mid-sentence.
     segment: list[str] = []
     task_runtime: Any = None
+    settled: list = []
     try:
         snapshot = await asyncio.to_thread(_history, task_id, token)
         if snapshot is None:
@@ -714,16 +737,20 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
 
         async def watch():
             # Stop the agent where it is, as soon as the user asks: mid-sentence or mid-tool.
+            renewed = time.monotonic()
             while not work.done():
                 await asyncio.sleep(CANCEL_POLL_SECONDS)
                 if await asyncio.to_thread(_cancel_requested, task_id, token):
                     work.cancel()
                     return
+                if time.monotonic() - renewed >= LEASE_RENEW_SECONDS:
+                    renewed = time.monotonic()
+                    await asyncio.to_thread(_renew_lease, task_id, token)
 
         watcher = asyncio.create_task(watch())
         try:
             try:
-                await asyncio.wait_for(asyncio.shield(work), timeout=timeout)
+                await asyncio.wait_for(asyncio.shield(work), timeout=timeout or None)
             except TimeoutError:
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
@@ -779,7 +806,13 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             reason = "timeout"
         else:
             reason = "error"
-        await asyncio.to_thread(_fail, task_id, token, exc, reason=reason, retryable=not tools_ran)
+        partial = None
+        if tools_ran and task_runtime is not None:
+            turn = settled + _turn(task_runtime)
+            if segment:
+                turn.append({"role": "assistant", "content": "".join(segment)})
+            partial = ("".join(chunks), turn)
+        await asyncio.to_thread(_fail, task_id, token, exc, reason=reason, retryable=not tools_ran, partial=partial)
     return True
 
 
@@ -826,5 +859,15 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 pass
 
 
+def run_timeout(environ: Mapping[str, str] | None = None) -> int:
+    """Seconds one run may take, from PHOSON_AGENT_RUN_TIMEOUT; 0 means no limit."""
+    raw = (os.environ if environ is None else environ).get("PHOSON_AGENT_RUN_TIMEOUT", "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_RUN_TIMEOUT
+    except ValueError:
+        logger.warning("PHOSON_AGENT_RUN_TIMEOUT is not a number; using %ss", DEFAULT_RUN_TIMEOUT)
+        return DEFAULT_RUN_TIMEOUT
+
+
 if __name__ == "__main__":
-    asyncio.run(run_worker())
+    asyncio.run(run_worker(timeout=run_timeout()))
