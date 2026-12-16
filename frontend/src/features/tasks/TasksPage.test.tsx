@@ -403,6 +403,62 @@ describe('TasksPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent('/api/webhooks/tasks/token-value')
   })
 
+  it('creates a GitHub task for the repositories picked', async () => {
+    const filter = { repositories: ['octo/web'], base_branches: ['main'], labels: [], ignore_authors: [], include_drafts: false, ignore_bots: true, mentions: true }
+    const created: DelegatedTask = { ...baseTask, id: 7, title: 'PR reviews', trigger_kind: 'github', conversation_id: 17, status: 'listening', github_filter: filter }
+    const fetchMock = mockServer({
+      'GET /api/tasks': { status: 200, body: [] },
+      'GET /api/github': { status: 200, body: { app: { slug: 'phoson-bot' }, installations: [{ id: 9, suspended: false }], deliveries: [] } },
+      'GET /api/github/installations/9/repositories': { status: 200, body: [
+        { full_name: 'octo/web', private: true, default_branch: 'main', html_url: 'https://github.com/octo/web' },
+        { full_name: 'octo/api', private: false, default_branch: 'main', html_url: 'https://github.com/octo/api' },
+      ] },
+      'POST /api/tasks': { status: 201, body: { ...created, webhook_token: null, webhook_path: null } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    await screen.findByText('No tasks yet')
+    fireEvent.click(screen.getByRole('button', { name: /New task/ }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'PR reviews' } })
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Review for bugs.' } })
+    fireEvent.change(screen.getByLabelText('Trigger'), { target: { value: 'github' } })
+    expect(await screen.findByLabelText('Answer comments that mention @phoson-bot')).toBeChecked()
+    // Without a repository there is nothing to watch.
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Pick at least one repository.')
+    fireEvent.click(screen.getByLabelText('octo/web'))
+    fireEvent.change(screen.getByLabelText('Base branches'), { target: { value: 'main, ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+
+    await waitFor(() => expect(screen.getByText('PR reviews')).toBeInTheDocument())
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ trigger_kind: 'github', github_filter: filter })
+    expect(screen.getByText('GitHub · octo/web')).toBeInTheDocument()
+  })
+
+  it('edits the filters of a GitHub task', async () => {
+    const filter = { repositories: ['octo/web'], base_branches: [], labels: [], ignore_authors: [], include_drafts: false, ignore_bots: true, mentions: true }
+    const task: DelegatedTask = { ...baseTask, id: 8, title: 'PR reviews', trigger_kind: 'github', status: 'listening', github_filter: filter }
+    const fetchMock = mockServer({
+      'GET /api/tasks': { status: 200, body: [task] },
+      'GET /api/tasks/8': { status: 200, body: { ...task, executions: [] } },
+      'GET /api/github': { status: 200, body: { app: { slug: 'phoson-bot' }, installations: [{ id: 9, suspended: false }], deliveries: [] } },
+      'GET /api/github/installations/9/repositories': { status: 200, body: [{ full_name: 'octo/api', private: false, default_branch: 'main', html_url: '' }] },
+      'PATCH /api/tasks/8': { status: 200, body: { ...task, github_filter: { ...filter, repositories: ['octo/api'], include_drafts: true } } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /PR reviews/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit filters' }))
+    // A repository the app no longer reaches still shows, so it can be dropped.
+    fireEvent.click(await screen.findByLabelText(/octo\/web/))
+    fireEvent.click(screen.getByLabelText('octo/api'))
+    fireEvent.click(screen.getByLabelText('Include draft pull requests'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save filters' }))
+
+    await waitFor(() => expect(screen.getByText('GitHub · octo/api')).toBeInTheDocument())
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ github_filter: { ...filter, repositories: ['octo/api'], include_drafts: true } })
+  })
+
   it('shows an error and retries loading', async () => {
     let first = true
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

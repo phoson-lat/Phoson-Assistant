@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { Activity, AlarmClock, Bot, CalendarClock, ChevronRight, Hand, ListChecks, Pause, Play, Plus, RefreshCw, Target, Trash2, Webhook, X } from 'lucide-react'
+import { Activity, AlarmClock, Bot, CalendarClock, ChevronRight, GitPullRequest, Hand, ListChecks, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Target, Trash2, Webhook, X } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Notice, Page, PageHeader, Panel, Segmented, Stat, StatusBadge, useNotice, type Tone } from '@/components/page'
@@ -12,11 +12,12 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
   type Agent, type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
-  type TaskTriggerKind,
+  type GitHubFilter, type TaskTriggerKind,
 } from '@/lib/api'
 import { useConversations, relativeTime } from '@/lib/conversations'
 import { cn } from '@/lib/utils'
 import { AgentAvatar, AgentPulse, InstructAgent, RunTimeline } from './task-ui'
+import { DEFAULT_GITHUB_FILTER, GitHubTriggerFields, githubTriggerLabel } from './github-trigger'
 
 const stateMeta: Record<DelegatedTaskStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
@@ -35,6 +36,7 @@ const triggerIcon: Record<TaskTriggerKind, ComponentType<{ className?: string }>
   schedule: CalendarClock,
   once: AlarmClock,
   webhook: Webhook,
+  github: GitPullRequest,
 }
 
 /** A date and time as the task's timezone sees it, e.g. "Dec 24, 09:00". */
@@ -66,6 +68,7 @@ function triggerLabel(task: DelegatedTask): string {
     return at ? `Once · ${formatInZone(at, task.schedule_timezone)} (${task.schedule_timezone ?? 'UTC'})` : 'Once'
   }
   if (task.trigger_kind === 'webhook') return 'Webhook endpoint'
+  if (task.trigger_kind === 'github') return githubTriggerLabel(task.github_filter)
   return 'Manual'
 }
 
@@ -92,8 +95,10 @@ function TaskRow({
   onDelete,
   onInstruct,
   onRunSettled,
+  onUpdated,
 }: {
   task: DelegatedTask
+  onUpdated: (task: DelegatedTask) => void
   onOpen: (task: DelegatedTask) => void
   onToggle: (task: DelegatedTask) => Promise<void>
   onDelete: (task: DelegatedTask) => Promise<void>
@@ -106,6 +111,7 @@ function TaskRow({
   const [detailKey, setDetailKey] = useState(0)
   const [acting, setActing] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [editingFilters, setEditingFilters] = useState(false)
   const meta = stateMeta[task.status]
   const TriggerIcon = triggerIcon[task.trigger_kind]
   const times = taskTime(task)
@@ -237,6 +243,35 @@ function TaskRow({
             </div>
           </div>
 
+          {task.trigger_kind === 'github' && task.github_filter && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  <GitPullRequest className="size-3" />
+                  Watching
+                </p>
+                {!editingFilters && (
+                  <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setEditingFilters(true)}>
+                    <SlidersHorizontal />
+                    Edit filters
+                  </Button>
+                )}
+              </div>
+              {editingFilters ? (
+                <GitHubFilterEditor
+                  task={task}
+                  onCancel={() => setEditingFilters(false)}
+                  onSaved={updated => {
+                    onUpdated(updated)
+                    setEditingFilters(false)
+                  }}
+                />
+              ) : (
+                <p className="mt-1 font-mono text-xs">{task.github_filter.repositories.join(', ')}</p>
+              )}
+            </div>
+          )}
+
           <p className="mt-4 flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
             <Activity className="size-3" />
             Runs
@@ -255,6 +290,43 @@ function TaskRow({
         </div>
       )}
     </li>
+  )
+}
+
+function GitHubFilterEditor({ task, onCancel, onSaved }: { task: DelegatedTask; onCancel: () => void; onSaved: (task: DelegatedTask) => void }) {
+  const [filter, setFilter] = useState<GitHubFilter>({ ...DEFAULT_GITHUB_FILTER, ...task.github_filter })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save() {
+    if (filter.repositories.length === 0) {
+      setError('Pick at least one repository.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      onSaved(await updateTask(task.id, { github_filter: filter }))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save the filters.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-3 rounded-md border border-[var(--dashboard-border)] bg-background/40 p-3">
+      <GitHubTriggerFields value={filter} onChange={setFilter} />
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      <div className="flex justify-end gap-1.5">
+        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onCancel} disabled={saving}>
+          Cancel
+        </Button>
+        <Button size="sm" className="h-7 text-xs" onClick={() => void save()} disabled={saving}>
+          {saving ? 'Saving…' : 'Save filters'}
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -284,6 +356,7 @@ function CreateTaskDialog({
   const [trigger, setTrigger] = useState<TaskTriggerKind>('manual')
   const [cron, setCron] = useState('')
   const [runAt, setRunAt] = useState('')
+  const [githubFilter, setGitHubFilter] = useState<GitHubFilter>(DEFAULT_GITHUB_FILTER)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -306,6 +379,10 @@ function CreateTaskDialog({
         return
       }
     }
+    if (trigger === 'github' && githubFilter.repositories.length === 0) {
+      setError('Pick at least one repository.')
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -316,6 +393,7 @@ function CreateTaskDialog({
         trigger_kind: trigger,
         schedule_cron: trigger === 'schedule' ? cron : null,
         run_at: trigger === 'once' ? runAt : null,
+        github_filter: trigger === 'github' ? githubFilter : null,
       })
       onCreated(created)
       setTitle('')
@@ -323,6 +401,7 @@ function CreateTaskDialog({
       setTrigger('manual')
       setCron('')
       setRunAt('')
+      setGitHubFilter(DEFAULT_GITHUB_FILTER)
       onOpenChange(false)
     } catch (failure) {
       if (failure instanceof ApiError && Object.keys(failure.fields).length > 0) {
@@ -379,6 +458,7 @@ function CreateTaskDialog({
               <option value="once">Once (date &amp; time)</option>
               <option value="schedule">Schedule (cron)</option>
               <option value="webhook">Webhook</option>
+              <option value="github">GitHub pull requests</option>
             </select>
           </div>
           {trigger === 'schedule' && (
@@ -398,6 +478,7 @@ function CreateTaskDialog({
           {trigger === 'webhook' && (
             <p className="text-xs text-muted-foreground">A webhook URL will be generated and shown once after creation.</p>
           )}
+          {trigger === 'github' && <GitHubTriggerFields value={githubFilter} onChange={setGitHubFilter} />}
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
@@ -537,7 +618,7 @@ export default function TasksPage() {
       <PageHeader
         eyebrow={<AgentPulse running={count(task => task.status === 'running')} queued={count(task => task.status === 'queued')} />}
         title="Tasks"
-        subtitle="Missions your agents run on their own: right away, at a set time, on a schedule or from a webhook, with every run traced."
+        subtitle="Missions your agents run on their own: right away, at a set time, on a schedule, from a webhook or on GitHub pull requests, with every run traced."
         action={
           <div className="flex items-center gap-2">
             <Button variant="outline" size="icon" onClick={() => setReloadKey(key => key + 1)} aria-label="Refresh tasks" title="Refresh tasks">
@@ -611,7 +692,7 @@ export default function TasksPage() {
         {load === 'ready' && (visible.length > 0 ? (
           <ul className="phoson-stagger">
             {visible.map(task => (
-              <TaskRow key={task.id} task={task} onOpen={openConversation} onToggle={toggleTask} onDelete={deleteTaskAction} onInstruct={instructAgent} onRunSettled={refreshQuietly} />
+              <TaskRow key={task.id} task={task} onOpen={openConversation} onToggle={toggleTask} onDelete={deleteTaskAction} onInstruct={instructAgent} onRunSettled={refreshQuietly} onUpdated={updated => setTasks(current => current.map(item => (item.id === updated.id ? updated : item)))} />
             ))}
           </ul>
         ) : (

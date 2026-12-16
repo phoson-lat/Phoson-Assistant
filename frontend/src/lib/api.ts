@@ -431,7 +431,19 @@ export const saveAgentMemory = (agentId: number, content: string, version: numbe
 
 /* Delegated tasks */
 
-export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook'
+export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook' | 'github'
+
+/** Which pull request events wake a GitHub task. Empty lists mean any. */
+export type GitHubFilter = {
+  repositories: string[]
+  base_branches: string[]
+  labels: string[]
+  ignore_authors: string[]
+  include_drafts: boolean
+  ignore_bots: boolean
+  /** Wake on comments on a pull request that mention the app. */
+  mentions: boolean
+}
 export type DelegatedTaskStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'scheduled' | 'listening' | 'paused'
 
 export type TaskExecution = {
@@ -458,6 +470,7 @@ export type DelegatedTask = {
   status: DelegatedTaskStatus
   conversation_id: number
   webhook_configured: boolean
+  github_filter?: GitHubFilter | null
   created_at: string
   updated_at: string
 }
@@ -479,6 +492,7 @@ export type DelegatedTaskCreate = {
   schedule_timezone?: string | null
   /** One-time run for `once` tasks; without an offset the server reads it in the profile timezone. */
   run_at?: string | null
+  github_filter?: GitHubFilter | null
 }
 
 export const listTasks = (signal?: AbortSignal) => request<DelegatedTask[]>('/tasks', { signal })
@@ -489,7 +503,7 @@ export const getTask = (taskId: number, signal?: AbortSignal) =>
 export const createTask = (payload: DelegatedTaskCreate) =>
   request<DelegatedTaskCreateResult>('/tasks', { method: 'POST', body: JSON.stringify(payload) })
 
-export const updateTask = (taskId: number, payload: { enabled: boolean }) =>
+export const updateTask = (taskId: number, payload: { enabled?: boolean; github_filter?: GitHubFilter }) =>
   request<DelegatedTask>(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) })
 
 /** Queues a follow-up message in the task conversation after the current turn. */
