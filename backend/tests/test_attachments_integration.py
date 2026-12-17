@@ -151,6 +151,20 @@ class PostgreSQLAttachmentTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/conversations/{conversation_id}").status_code, 204)
         self.assertFalse((Path(self.storage.name) / str(conversation_id)).exists())
 
+    def test_files_of_an_approved_run_outlive_a_long_wait(self):
+        conversation_id = self.conversation()
+        shared = self.upload(conversation_id).json()
+        self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "Plot it"})
+        for status, kept in (("waiting", True), ("queued", True), ("running", True), ("failed", False)):
+            with self.sessions.begin() as session:
+                task = session.scalar(select(WorkerTask).where(WorkerTask.conversation_id == conversation_id))
+                task.status = status
+                session.execute(update(MessageAttachment).where(MessageAttachment.id == shared["id"]).values(
+                    worker_task_id=task.id, created_at=datetime.now(timezone.utc) - timedelta(days=2)))
+            self.upload(conversation_id)
+            with self.sessions() as session:
+                self.assertEqual(session.get(MessageAttachment, shared["id"]) is not None, kept, status)
+
     def test_the_worker_copies_new_files_into_the_sandbox_and_notes_them(self):
         conversation_id = self.conversation()
         first = self.upload(conversation_id, name="photo.png", data=b"png-bytes", mime="image/png").json()

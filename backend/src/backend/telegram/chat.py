@@ -114,13 +114,16 @@ def _waiting_question(session, bot: TelegramBot) -> Approval | None:
 
 
 def _album_message(session, bot: TelegramBot, group: str) -> Message | None:
-    """The user message an album's earlier photo started, while its run has not begun."""
+    """The user message an album's earlier photo started, while its run has not begun.
+
+    Locks the run, so the worker cannot claim it and read its files before this photo joins.
+    """
     if bot.conversation_id is None:
         return None
     return session.scalar(select(Message).join(WorkerTask, WorkerTask.message_id == Message.id).where(
         WorkerTask.conversation_id == bot.conversation_id, WorkerTask.status == "queued", WorkerTask.attempts == 0,
         WorkerTask.payload["media_group"].astext == group,
-    ).order_by(WorkerTask.id.desc()).limit(1))
+    ).order_by(WorkerTask.id.desc()).limit(1).with_for_update(of=WorkerTask))
 
 
 def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = ()) -> list[Reply]:

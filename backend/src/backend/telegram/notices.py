@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import html
 import json
+import re
 
 from backend.approvals.catalog import CATALOG
 from backend.integrations.engine.questions import ASK_USER
 from backend.models.approval import Approval
 
-MAX_DETAIL = 700
+MAX_DETAIL = 2500
+# Visible characters of a question message, leaving room under 4096 for its outcome.
+MAX_QUESTION = 3500
 MAX_RESULT = 1500
 
 OUTCOMES = {"approved": "✅ Approved", "rejected": "❌ Rejected", "cancelled": "⏹ No longer needed"}
@@ -45,29 +48,44 @@ def _call_detail(approval: Approval) -> str:
         detail = command
     else:
         detail = json.dumps(args, ensure_ascii=False, indent=1) if args else ""
-    return f"<pre>{_esc(_clip(detail, MAX_DETAIL))}</pre>" if detail else ""
+    if not detail:
+        return ""
+    more = "\n<i>Cut here: open the web app to see all of it.</i>" if len(detail) > MAX_DETAIL else ""
+    return f"<pre>{_esc(_clip(detail, MAX_DETAIL))}</pre>{more}"
 
 
 def approval_text(approval: Approval, agent_name: str | None, title: str | None) -> str:
     who = _esc(agent_name or "Your agent")
     where = f" · {_esc(_clip(title, 80))}" if title else ""
     if approval.tool_name == ASK_USER:
-        asked = approval.args or {}
-        lines = [f"❓ <b>{who}</b> has a question{where}"]
-        for question in asked.get("questions") or []:
-            lines.append(f"\n<b>{_esc(question.get('header') or '')}</b>: {_esc(question.get('question') or '')}")
-            for option in question.get("options") or []:
-                description = f" — {_esc(option['description'])}" if option.get("description") else ""
-                lines.append(f"• {_esc(option['label'])}{description}")
-        if single_question(approval) is None:
-            lines.append("\n<i>Answer in the web app, or skip.</i>")
-        elif (single_question(approval) or {}).get("allow_other"):
-            lines.append("\n<i>Pick an option, or reply with your own answer.</i>")
-        return "\n".join(lines)
+        text = _question_text(approval, f"❓ <b>{who}</b> has a question{where}", short=False)
+        if _visible(text) > MAX_QUESTION:
+            text = _question_text(approval, f"❓ <b>{who}</b> has a question{where}", short=True)
+        return text
     tool = CATALOG.get(approval.tool_name)
     label = tool.label if tool else approval.tool_name
     root = " as root" if (approval.args or {}).get("as_root") is True else ""
     return f"🔐 <b>{who}</b> wants to: <b>{_esc(label)}</b>{root}{where}\n{_call_detail(approval)}".rstrip()
+
+
+def _visible(text: str) -> int:
+    """Length as Telegram counts it: without tags, with entities resolved."""
+    return len(html.unescape(re.sub(r"<[^>]+>", "", text)))
+
+
+def _question_text(approval: Approval, head: str, *, short: bool) -> str:
+    text_limit, label_limit = (250, 60) if short else (1000, 100)
+    lines = [head]
+    for question in (approval.args or {}).get("questions") or []:
+        lines.append(f"\n<b>{_esc(question.get('header') or '')}</b>: {_esc(_clip(question.get('question') or '', text_limit))}")
+        for option in question.get("options") or []:
+            description = f" — {_esc(option['description'])}" if not short and option.get("description") else ""
+            lines.append(f"• {_esc(_clip(option['label'], label_limit))}{description}")
+    if single_question(approval) is None:
+        lines.append("\n<i>Answer in the web app, or skip.</i>")
+    elif (single_question(approval) or {}).get("allow_other"):
+        lines.append("\n<i>Pick an option, or reply with your own answer.</i>")
+    return "\n".join(lines)
 
 
 def approval_markup(approval: Approval) -> dict:
