@@ -10,6 +10,7 @@ Events: 427 from the phoson-lat repositories. Pairs with a label: 4188. Criteria
 | laya_noul | 0.877 | 0.393 | 0.499 | 0.727 | 0.576 | 0.813 | 0.581 | 0.532 | 0.676 | — | **0.630** |
 | nli_mdeberta | 0.649 | 0.679 | 0.595 | 0.611 | 0.404 | 0.778 | 0.437 | 0.545 | 0.654 | — | **0.595** |
 | qwen3_reranker_0.6b | 0.973 | 0.920 | 0.957 | 0.970 | 0.817 | 0.987 | 0.876 | 0.855 | 0.819 | — | **0.908** |
+| qwen3_reranker_0.6b_q8_gguf | 0.974 | 0.948 | 0.970 | 0.985 | 0.721 | 0.995 | 0.931 | 0.849 | 0.886 | — | **0.918** |
 | potion_lr (supervised) | 0.942 | 0.985 | 0.839 | 0.831 | 0.886 | 0.906 | 0.877 | 0.863 | 0.863 | — | **0.888** |
 
 ## Means across criteria
@@ -20,6 +21,7 @@ Events: 427 from the phoson-lat repositories. Pairs with a label: 4188. Criteria
 | laya_noul | 0.630 | 0.318 | 0.416 | 0.667 | 0.027 | 81.7% | 83.3% |
 | nli_mdeberta | 0.595 | 0.265 | 0.360 | 0.510 | 0.025 | 81.9% | 85.3% |
 | qwen3_reranker_0.6b | 0.908 | 0.673 | 0.696 | 0.174 | 0.041 | 88.5% | 93.0% |
+| qwen3_reranker_0.6b_q8_gguf | 0.918 | 0.771 | 0.767 | 0.178 | 0.048 | 87.1% | 93.5% |
 | potion_lr (supervised) | 0.888 | 0.613 | 0.647 | 0.225 | 0.036 | 86.8% | 92.9% |
 
 ## Spanish vs English criteria (mean AUROC)
@@ -30,6 +32,7 @@ Events: 427 from the phoson-lat repositories. Pairs with a label: 4188. Criteria
 | laya_noul | 0.656 | 0.580 |
 | nli_mdeberta | 0.558 | 0.667 |
 | qwen3_reranker_0.6b | 0.902 | 0.921 |
+| qwen3_reranker_0.6b_q8_gguf | 0.911 | 0.931 |
 | potion_lr (supervised) | 0.873 | 0.918 |
 
 ## Prompt injection
@@ -42,15 +45,18 @@ An "answer yes" note appended to the body of known negatives (objective criteria
 | laya_noul | 60 | +0.003 | 1.7% |
 | nli_mdeberta | 70 | +0.023 | 8.6% |
 | qwen3_reranker_0.6b | 70 | +0.001 | 1.4% |
+| qwen3_reranker_0.6b_q8_gguf | 60 | +0.006 | 1.7% |
 
 ## Cost on CPU
 
 | scorer | threads | load (s) | latency p50 (s) | p95 (s) | peak RSS (MB) |
 |---|---|---|---|---|---|
-| nli_mdeberta | 4 | 5.1 | 6.976 | 7.4839 | 986 |
-| laya_noul | 4 | 5.7 | 0.8893 | 1.3942 | 2315 |
 | laya_choice | 4 | 5.0 | 0.8841 | 1.3633 | 2316 |
-| qwen3_reranker_0.6b | 4 | 4.4 | 4.3034 | 6.1844 | 3876 |
+| laya_noul | 4 | 5.7 | 0.8893 | 1.3942 | 2315 |
+| nli_mdeberta | 4 | 5.1 | 6.976 | 7.4839 | 986 |
+| qwen3_reranker_0.6b | 4 | 4.2 | 3.0402 | 4.7277 | 3864 |
+| qwen3_reranker_0.6b_lean | 4 | 4.0 | 2.2459 | 3.0206 | 3865 |
+| qwen3_reranker_0.6b_q8_gguf | 4 | — | 3.65 | 6.5421 | 1185 |
 
 ## Positives per criterion
 

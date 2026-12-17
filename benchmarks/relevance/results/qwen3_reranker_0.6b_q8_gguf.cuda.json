@@ -1,0 +1,12 @@
+{
+ "scorer": "qwen3_reranker_0.6b_q8_gguf",
+ "device": "cuda",
+ "threads": 4,
+ "load_seconds": null,
+ "pairs_scored": 4330,
+ "latency_p50_s": 0.1043,
+ "latency_p95_s": 0.1372,
+ "peak_rss_mb": 560,
+ "steady_rss_mb": 560,
+ "runtime": "llama.cpp"
+}

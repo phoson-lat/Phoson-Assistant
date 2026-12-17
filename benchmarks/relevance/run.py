@@ -11,16 +11,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import resource
 import statistics
 import time
 from pathlib import Path
 
+import psutil
 import torch
 
 from criteria import BY_ID, CRITERIA, render
-from scorers import ZERO_SHOT, build
+from scorers import LLAMA, ZERO_SHOT, build
 
 HERE = Path(__file__).parent
 DATA, RESULTS = HERE / "data", HERE / "results"
@@ -105,8 +107,15 @@ def main() -> None:
             "latency_p95_s": round(ordered[int(0.95 * (len(ordered) - 1))], 4),
             # ru_maxrss is in KiB on Linux.
             "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
+            # Peak includes loading the fp32 weights; this is what stays resident afterwards.
+            "steady_rss_mb": round(psutil.Process().memory_info().rss / 2**20),
             "torch": torch.__version__,
         })
+        if args.scorer in LLAMA:
+            server = psutil.Process(int(os.environ["LLAMA_PID"])) if "LLAMA_PID" in os.environ else None
+            memory = server.memory_info().rss // 2**20 if server else None
+            meta.update({"runtime": "llama.cpp", "load_seconds": None, "peak_rss_mb": memory, "steady_rss_mb": memory})
+            meta.pop("torch")
         meta_path.write_text(json.dumps(meta, indent=1))
     print(json.dumps(meta, indent=1))
 

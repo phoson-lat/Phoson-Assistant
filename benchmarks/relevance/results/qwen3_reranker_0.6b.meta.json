@@ -2,10 +2,11 @@
  "scorer": "qwen3_reranker_0.6b",
  "device": "cpu",
  "threads": 4,
- "load_seconds": 4.4,
- "pairs_scored": 60,
- "latency_p50_s": 4.3034,
- "latency_p95_s": 6.1844,
- "peak_rss_mb": 3876,
+ "load_seconds": 4.2,
+ "pairs_scored": 40,
+ "latency_p50_s": 3.0402,
+ "latency_p95_s": 4.7277,
+ "peak_rss_mb": 3864,
+ "steady_rss_mb": 3074,
  "torch": "2.15.0+cpu"
 }

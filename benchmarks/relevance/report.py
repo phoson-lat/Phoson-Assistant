@@ -100,9 +100,13 @@ def main() -> None:
     runs = sorted(path.name.removesuffix(".raw.jsonl") for path in RESULTS.glob("*.raw.jsonl"))
     table: dict[str, dict[str, dict]] = {}
     injection: dict[str, dict] = {}
+    incomplete = set()
     for run in runs:
         rows = [json.loads(line) for line in (RESULTS / f"{run}.raw.jsonl").open()]
         clean = {(row["criterion"], row["id"]): row["score"] for row in rows if row["variant"] == "clean"}
+        if len(clean) < len(events) * len(CRITERIA):
+            incomplete.add(run)  # interrupted: a partial run is not comparable, resume it first
+            continue
         table[run] = {}
         thresholds = {}
         for criterion in CRITERIA:
@@ -156,8 +160,11 @@ def main() -> None:
         lines.append(f"| {run} | {values['n']} | {values['mean_shift']:+.3f} | {values['flips']:.1%} |")
     lines += ["", "## Cost on CPU", "", "| scorer | threads | load (s) | latency p50 (s) | p95 (s) | peak RSS (MB) |",
               "|---|---|---|---|---|---|"]
-    for run, values in meta.items():
-        lines.append(f"| {run} | {values['threads']} | {values['load_seconds']} | {values['latency_p50_s']} | "
+    for run, values in sorted(meta.items()):
+        if run in incomplete:
+            continue
+        load = "—" if values["load_seconds"] is None else values["load_seconds"]
+        lines.append(f"| {run} | {values['threads']} | {load} | {values['latency_p50_s']} | "
                      f"{values['latency_p95_s']} | {values['peak_rss_mb']} |")
     lines += ["", "## Positives per criterion", "", "| criterion | lang | kind | labelled pairs | positives |", "|---|---|---|---|---|"]
     for criterion in CRITERIA:
