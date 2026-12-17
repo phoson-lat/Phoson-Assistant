@@ -170,7 +170,7 @@
 
 ## Verification
 
-- Backend tests with PostgreSQL: **241 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
+- Backend tests with PostgreSQL: **245 passed, 55 subtests passed** (`uv run pytest` with `TEST_DATABASE_URL`).
 - Backend tests without `TEST_DATABASE_URL`: unit tests pass; PostgreSQL integration tests are skipped.
 - Frontend: **221 passed**, `tsc -b` clean, `npm run build` succeeds.
 - Live development verification: onboarding, provider configuration, chat streaming, sandbox tools, manual tasks, cron execution, webhook trigger, pause/resume, delete, and agent-created tasks.
@@ -206,3 +206,5 @@ The closed beta scope, milestones, and cut line are defined in the [closed beta 
 3. **Sandbox internet.** Rebuild the sandbox and restart the worker to apply it in development, and check that a command can reach the internet. Before production, add an egress policy (block private ranges and cloud metadata addresses, or an allowlisting proxy).
 4. **Telegram question routing (on hold).** Every pending approval and question reaches Telegram, whatever conversation it came from. Proposed: web questions stay in the web and go to Telegram after a few minutes unanswered, Telegram questions stay in Telegram, delegated task runs go to Telegram at once.
 5. **Rest of the beta plan.** Week 4: clone-and-run reviews. Week 5: production Compose with Caddy and TLS on 443, rate limits, conversational onboarding, preview pages hidden or marked, installation guide, `v0.1.0-beta`.
+6. **Ideas kept from pull request #3** (closed as superseded by this branch; its code stays in `chore/p0-baseline-and-sandbox`): a global "pause all agents" switch for the beta, then a browser for the sandbox home, and server settings editable from the web app.
+7. **Release gaps.** `compose.yaml` has no sandbox service, and the repository has no `LICENSE` file.
