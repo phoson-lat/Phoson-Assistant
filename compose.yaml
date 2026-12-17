@@ -22,6 +22,7 @@ services:
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
     volumes:
       - avatar_data:/app/data/avatars
+      - attachments_data:/app/data/attachments
     expose:
       - "8000"
     depends_on:
@@ -40,6 +41,12 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+      # Model calls per run before the agent gives up (0 = no limit) and seconds per run (0 = no limit).
+      PHOSON_AGENT_MAX_ITERATIONS: ${PHOSON_AGENT_MAX_ITERATIONS:-0}
+      PHOSON_AGENT_RUN_TIMEOUT: ${PHOSON_AGENT_RUN_TIMEOUT:-3600}
+    volumes:
+      # Shared with the server, which stores the uploads the worker copies into the sandbox.
+      - attachments_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -69,3 +76,4 @@ services:
 volumes:
   postgres_data:
   avatar_data:
+  attachments_data:

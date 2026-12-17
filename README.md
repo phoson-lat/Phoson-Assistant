@@ -4,7 +4,7 @@ Self-hosted Phoson Assistant with a FastAPI backend, PostgreSQL, worker, and sta
 
 ## Technical proposal
 
-See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for scope, verified baseline, security boundaries, and delivery stages.
+See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for scope, verified baseline, security boundaries, and delivery stages, and [implementation progress](docs/progress.md) for the current state.
 
 ## Requirements
 

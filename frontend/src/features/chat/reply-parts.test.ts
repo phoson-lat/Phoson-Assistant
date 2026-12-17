@@ -34,7 +34,7 @@ describe('reply parts', () => {
 
   it('keeps text and tools in the order they happened, and rows in place as they update', () => {
     const parts = run(delta('Let me check. '), started('c1', 0), started('c2', 1), completed('c1'), delta('Done: '), delta('all good.'), completed('c2', { success: false, error: 'boom' }))
-    expect(parts.map(part => (part.kind === 'text' ? `text:${part.text}` : `tool:${part.tool.callId}:${part.tool.status}`))).toEqual([
+    expect(parts.map(part => (part.kind === 'text' ? `text:${part.text}` : part.kind === 'tool' ? `tool:${part.tool.callId}:${part.tool.status}` : `approval:${part.approval.id}`))).toEqual([
       'text:Let me check. ',
       'tool:c1:completed',
       'tool:c2:failed',
@@ -60,5 +60,28 @@ describe('reply parts', () => {
 
   it('handles calls seen only when completed (resumed streams) by appending them', () => {
     expect(tools(run(completed('c9', { durationMs: 5 })))).toMatchObject([{ callId: 'c9', status: 'completed', durationMs: 5 }])
+  })
+
+  it('adds an approval request and marks it decided', () => {
+    const asked = run(delta('Cleaning up. '), { type: 'tool.composing', attempt: 1, tool: 'sandbox_exec', index: 1 }, { type: 'approval.requested', attempt: 1, approvalId: 4, tool: 'sandbox_exec', callId: 'c1', args: '{"command":["rm","x"]}' })
+    // The call still being composed is dropped: nothing runs while the run is paused.
+    expect(asked.some(part => part.kind === 'tool')).toBe(false)
+    expect(asked.at(-1)).toEqual({ kind: 'approval', approval: { id: 4, tool: 'sandbox_exec', callId: 'c1', args: '{"command":["rm","x"]}', argsTruncated: undefined, status: 'pending' } })
+    // A replay does not add it twice.
+    expect(applyPartEvent(asked, { type: 'approval.requested', attempt: 1, approvalId: 4, tool: 'sandbox_exec', callId: 'c1' })).toBe(asked)
+    const decided = applyPartEvent(asked, { type: 'approval.decided', attempt: 1, approvalId: 4, approved: false })
+    expect(decided.at(-1)).toMatchObject({ kind: 'approval', approval: { status: 'rejected' } })
+  })
+
+  it('keeps the files a completed call shared', () => {
+    const file = { id: 9, filename: 'plot.png', mime_type: 'image/png', size_bytes: 10 }
+    const parts = run({ type: 'tool.started', attempt: 1, tool: 'view_image', callId: 'v1' }, completed('v1', { files: [file] }))
+    expect(tools(parts)).toMatchObject([{ callId: 'v1', status: 'completed', files: [file] }])
+  })
+
+  it('marks answered questions', () => {
+    const asked = run({ type: 'approval.requested', attempt: 1, approvalId: 5, tool: 'ask_user', callId: 'q1', args: '{"questions":[]}' })
+    const answered = applyPartEvent(asked, { type: 'approval.decided', attempt: 1, approvalId: 5, approved: true, answered: true })
+    expect(answered.at(-1)).toMatchObject({ kind: 'approval', approval: { tool: 'ask_user', status: 'answered' } })
   })
 })

@@ -8,13 +8,16 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.worker_status import FINISHED
+from backend.agents.service import ensure_primary_agent, find_owned_agent
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
+from backend.models.github import GitHubApp
 from backend.models.user import UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.delegated_task import DelegatedTaskCreate, DelegatedTaskCreateResult, DelegatedTaskDetailView, TaskExecutionView
-from backend.tasks.scheduling import next_run_at, normalize_timezone
+from backend.tasks.scheduling import next_run_at, normalize_timezone, resolve_run_at
 
 
 def token_digest(token: str) -> str:
@@ -42,6 +45,9 @@ def create_delegated_task(
 ) -> tuple[DelegatedTask, list[WorkerTask], str | None, str | None]:
     """Create a task, its linked conversation, and (for manual tasks) its first run."""
     now = now or utcnow()
+    agent = find_owned_agent(session, payload.agent_id, user_id) if payload.agent_id else ensure_primary_agent(session, user_id)
+    if agent is None:
+        raise ValueError("Agent not found")
     webhook_token: str | None = None
     webhook_path: str | None = None
     next_run = None
@@ -52,6 +58,16 @@ def create_delegated_task(
             next_run = next_run_at(payload.schedule_cron or "", timezone_name, after=now)
         except ValueError as exc:
             raise ValueError("Invalid schedule or timezone") from exc
+    if payload.trigger_kind == "once":
+        timezone_name = timezone_name or user_timezone(session, user_id)
+        try:
+            next_run = resolve_run_at(payload.run_at, timezone_name)
+        except ValueError as exc:
+            raise ValueError("Invalid schedule or timezone") from exc
+        if next_run <= now:
+            raise ValueError("run_at must be in the future")
+    if payload.trigger_kind == "github" and session.scalar(select(GitHubApp.id).where(GitHubApp.user_id == user_id)) is None:
+        raise ValueError("Set up the GitHub App in Integrations first")
     if payload.trigger_kind == "webhook":
         webhook_token = secrets.token_urlsafe(32)
         webhook_path = f"/api/webhooks/tasks/{webhook_token}"
@@ -63,12 +79,13 @@ def create_delegated_task(
         conversation_id=conversation.id,
         title=payload.title,
         instructions=payload.instructions,
-        subagent_name=payload.subagent_name,
+        agent_id=agent.id,
         trigger_kind=payload.trigger_kind,
         schedule_cron=payload.schedule_cron if payload.trigger_kind == "schedule" else None,
-        schedule_timezone=timezone_name if payload.trigger_kind == "schedule" else None,
+        schedule_timezone=timezone_name if payload.trigger_kind in ("schedule", "once") else None,
         next_run_at=next_run,
         webhook_token_digest=token_digest(webhook_token) if webhook_token else None,
+        github_filter=payload.github_filter.model_dump() if payload.github_filter else None,
     )
     session.add(task)
     session.flush()
@@ -108,7 +125,9 @@ def worker_tasks_for_conversation(session: Session, conversation_id: int) -> lis
 
 def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
     statuses = [item.status for item in worker_tasks]
-    if any(status == "running" for status in statuses):
+    if any(status == "waiting" for status in statuses):
+        return "waiting"
+    if any(status in ("running", "cancelling") for status in statuses):
         return "running"
     if any(status == "queued" for status in statuses):
         return "queued"
@@ -117,9 +136,13 @@ def derive_status(task: DelegatedTask, worker_tasks: list[WorkerTask]) -> str:
     latest = worker_tasks[-1].status if worker_tasks else None
     if latest == "failed":
         return "failed"
+    if latest == "cancelled" and task.trigger_kind == "manual":
+        return "cancelled"
     if task.trigger_kind == "schedule":
         return "scheduled"
-    if task.trigger_kind == "webhook":
+    if task.trigger_kind == "once" and task.next_run_at is not None:
+        return "scheduled"
+    if task.trigger_kind in ("webhook", "github"):
         return "listening"
     if latest == "done":
         return "completed"
@@ -134,7 +157,8 @@ def task_view(task: DelegatedTask, worker_tasks: list[WorkerTask], *,
         id=task.id,
         title=task.title,
         instructions=task.instructions,
-        subagent_name=task.subagent_name,
+        agent_id=task.agent_id,
+        agent_name=task.agent.name,
         trigger_kind=task.trigger_kind,
         schedule_cron=task.schedule_cron,
         schedule_timezone=task.schedule_timezone,
@@ -144,6 +168,7 @@ def task_view(task: DelegatedTask, worker_tasks: list[WorkerTask], *,
         status=derive_status(task, worker_tasks),
         conversation_id=task.conversation_id,
         webhook_configured=task.webhook_token_digest is not None,
+        github_filter=task.github_filter,
         webhook_token=webhook_token,
         webhook_path=webhook_path,
         created_at=task.created_at,
@@ -174,7 +199,7 @@ def task_executions(session: Session, conversation_id: int) -> list[TaskExecutio
             status=worker_task.status,
             attempts=worker_task.attempts,
             created_at=worker_task.created_at,
-            finished_at=finished_at if worker_task.status in {"done", "failed"} else None,
+            finished_at=finished_at if worker_task.status in FINISHED else None,
             prompt_preview=preview,
         ))
     return executions

@@ -1,0 +1,12 @@
+{
+ "scorer": "qwen3_reranker_0.6b_q8_gguf",
+ "device": "cpu",
+ "threads": 4,
+ "load_seconds": null,
+ "pairs_scored": 40,
+ "latency_p50_s": 3.65,
+ "latency_p95_s": 6.5421,
+ "peak_rss_mb": 1185,
+ "steady_rss_mb": 1185,
+ "runtime": "llama.cpp"
+}

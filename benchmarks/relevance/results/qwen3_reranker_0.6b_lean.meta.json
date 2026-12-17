@@ -1,0 +1,12 @@
+{
+ "scorer": "qwen3_reranker_0.6b_lean",
+ "device": "cpu",
+ "threads": 4,
+ "load_seconds": 4.0,
+ "pairs_scored": 40,
+ "latency_p50_s": 2.2459,
+ "latency_p95_s": 3.0206,
+ "peak_rss_mb": 3865,
+ "steady_rss_mb": 2813,
+ "torch": "2.15.0+cpu"
+}

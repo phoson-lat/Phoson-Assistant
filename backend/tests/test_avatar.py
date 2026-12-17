@@ -27,3 +27,27 @@ def test_avatar_rejects_fake_image(monkeypatch):
         assert response.status_code == 400
     finally:
         app.dependency_overrides.clear()
+
+
+def test_no_avatar_is_an_empty_answer_not_an_error(monkeypatch):
+    from backend.api import avatar as avatar_api
+    from backend.api.auth import current_user
+    from backend.schemas.auth import CurrentUser
+
+    class NoRows:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, model, key):
+            return None
+
+    monkeypatch.setattr(avatar_api, "SessionLocal", NoRows)
+    app.dependency_overrides[current_user] = lambda: CurrentUser(id=1, display_name="Test", email="test@example.com", is_admin=True)
+    try:
+        response = TestClient(app).get("/users/me/avatar")
+        assert (response.status_code, response.content) == (204, b"")
+    finally:
+        app.dependency_overrides.clear()

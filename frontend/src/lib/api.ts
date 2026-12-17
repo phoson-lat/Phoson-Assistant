@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from '@/lib/reasoning'
+import type { ReplyPart } from '@/features/chat/reply-parts'
 /*
  * Minimal client for the Phoson server API. Requests go to `/api`, which Vite
  * proxies in development and the reverse proxy serves in production.
@@ -235,8 +237,10 @@ export const updatePreferences = (patch: UserPreferencesPatch) =>
 /** The profile photo, or null when none was uploaded. Needs the bearer token, so it cannot be a plain <img src>. */
 export async function getAvatar(): Promise<Blob | null> {
   try {
-    return await (await send('/users/me/avatar', { headers: { Accept: 'image/*' } })).blob()
+    const response = await send('/users/me/avatar', { headers: { Accept: 'image/*' } })
+    return response.status === 204 ? null : await response.blob()
   } catch (error) {
+    // Older servers answer 404 when there is no photo.
     if (error instanceof ApiError && error.status === 404) return null
     throw error
   }
@@ -259,9 +263,36 @@ export type ServerMessage = {
   role: 'user' | 'assistant' | string
   content: string
   created_at: string
+  /** The user stopped this reply; it keeps what the agent did and wrote until then. */
+  stopped?: boolean
+  /** Why the reply failed partway; it keeps what the agent did and wrote until then. */
+  failure?: string | null
+  /** For replies that used tools: text and tool calls in order. */
+  parts?: ReplyPart[] | null
+  /** Files the user attached to this message. */
+  attachments?: Attachment[]
+  /** For replies: the tokens and estimated cost of the run that wrote it. */
+  usage?: MessageUsage | null
 }
 
-export type TaskStatus = 'queued' | 'running' | 'done' | 'failed'
+export type Attachment = {
+  id: number
+  filename: string
+  mime_type: string
+  size_bytes: number
+  /** For files the agent shared: the sandbox path they came from, as replies name them. */
+  source_path?: string | null
+}
+
+/** The most a single attachment may weigh, and how many one message can carry (the server's limits). */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+export const MAX_ATTACHMENTS = 10
+
+/**
+ * "cancelling": the user stopped it and its worker is saving what it produced.
+ * "waiting": paused until the user approves or rejects a tool call.
+ */
+export type TaskStatus = 'queued' | 'running' | 'cancelling' | 'waiting' | 'done' | 'failed' | 'cancelled'
 
 export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
 
@@ -275,10 +306,81 @@ export const listMessages = (conversationId: number, signal?: AbortSignal) =>
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
 
 /** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
-export const postMessage = (conversationId: number, content: string) =>
-  request<ServerMessage>(`/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ content }) })
+export const postMessage = (conversationId: number, content: string, attachmentIds: number[] = []) =>
+  request<ServerMessage>(`/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(attachmentIds.length ? { content, attachment_ids: attachmentIds } : { content }),
+  })
+
+/** Uploads a file to a conversation; send its id with the next message to attach it. */
+export async function uploadAttachment(conversationId: number, file: File): Promise<Attachment> {
+  const form = new FormData()
+  form.append('file', file)
+  return (await (await send(`/conversations/${conversationId}/attachments`, { method: 'POST', body: form })).json()) as Attachment
+}
+
+/** Uploads the files, then sends the message with them. */
+export async function postMessageWithFiles(conversationId: number, content: string, files: File[] = []) {
+  const uploaded: Attachment[] = []
+  for (const file of files) uploaded.push(await uploadAttachment(conversationId, file))
+  return postMessage(conversationId, content, uploaded.map(item => item.id))
+}
+
+/** An attachment's bytes, fetched with the session token (a plain <img src> would not send it). */
+export const getAttachmentBlob = async (id: number) => (await send(`/users/me/attachments/${id}`, { headers: { Accept: '*/*' } })).blob()
 
 /** The task answering a user message. Needed for its id: postMessage does not return it. */
+/* ── Tool policies and approvals ─────────────────────────────────────────── */
+
+export type ToolPolicy = 'allow' | 'ask' | 'deny'
+
+export type AgentTool = {
+  name: string
+  label: string
+  description: string
+  group: string
+  policy: ToolPolicy
+  default: ToolPolicy
+  /** Always asks; its policy cannot change. */
+  locked: boolean
+}
+
+export type Approval = {
+  id: number
+  status: 'pending' | 'approved' | 'rejected' | 'answered' | 'cancelled'
+  tool_name: string
+  label: string
+  args: Record<string, unknown>
+  /** For questions: per question id, the chosen option ids and any written answer. */
+  answer?: Record<string, { selected: string[]; other: string }> | null
+  created_at: string
+  decided_at: string | null
+  worker_task_id: number
+  conversation_id: number
+  task_id: number | null
+  title: string | null
+  agent_name: string | null
+}
+
+export const listTools = () => request<AgentTool[]>('/tools')
+
+export const setToolPolicy = (name: string, policy: ToolPolicy) =>
+  request<AgentTool>(`/tools/${encodeURIComponent(name)}/policy`, { method: 'PUT', body: JSON.stringify({ policy }) })
+
+export const listApprovals = () => request<Approval[]>('/approvals')
+
+/** 409 when it was already decided, or the run was stopped meanwhile. */
+/** Answers an agent's questions: per question id, the chosen option ids and any written answer. */
+export const answerQuestions = (id: number, answers: Record<string, { selected: string[]; other?: string }>) =>
+  request<Approval>(`/approvals/${id}/answer`, { method: 'POST', body: JSON.stringify({ answers }) })
+
+export const decideApproval = (id: number, decision: 'approve' | 'reject') =>
+  request<Approval>(`/approvals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) })
+
+/** Stops a queued or running execution; 409 when it already finished. */
+export const cancelWorkerTask = (taskId: number) =>
+  request<{ id: number; status: TaskStatus }>(`/worker-tasks/${taskId}/cancel`, { method: 'POST' })
+
 export const getMessageTask = (conversationId: number, messageId: number, signal?: AbortSignal) =>
   request<TaskInfo>(`/conversations/${conversationId}/messages/${messageId}/task`, { signal })
 
@@ -289,10 +391,72 @@ export const openTaskEvents = (taskId: number, lastEventId: string | undefined, 
     headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) },
   })
 
+/* Agents */
+
+/** A persistent agent. Every user has one primary agent, the one they chat with. */
+export type Agent = {
+  id: number
+  name: string
+  role: string
+  instructions: string
+  goals: string
+  is_primary: boolean
+  /** The agent's own provider and model; all null when it uses the default model. */
+  provider_connection_id: number | null
+  provider_connection_name: string | null
+  provider: ProviderId | null
+  model: string | null
+  task_count: number
+  running_count: number
+  queued_count: number
+  created_at: string
+  updated_at: string
+}
+
+export type AgentInput = {
+  name: string
+  role: string
+  instructions: string
+  goals: string
+  /** Set both, or both null to use the default model. The primary agent always uses the default. */
+  provider_connection_id?: number | null
+  model?: string | null
+}
+
+export const listAgents = (signal?: AbortSignal) => request<Agent[]>('/agents', { signal })
+
+export const createAgent = (payload: AgentInput) => request<Agent>('/agents', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateAgent = (agentId: number, payload: Partial<AgentInput>) =>
+  request<Agent>(`/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify(payload) })
+
+export const deleteAgent = (agentId: number) => request<null>(`/agents/${agentId}`, { method: 'DELETE' })
+
+/** An agent's Markdown memory. `version` changes on every write, by the agent or the user. */
+export type AgentMemory = { content: string; version: number; updated_at: string | null; limit: number }
+
+export const getAgentMemory = (agentId: number, signal?: AbortSignal) => request<AgentMemory>(`/agents/${agentId}/memory`, { signal })
+
+/** 409 when the memory changed since `version` was read. */
+export const saveAgentMemory = (agentId: number, content: string, version: number) =>
+  request<AgentMemory>(`/agents/${agentId}/memory`, { method: 'PUT', body: JSON.stringify({ content, version }) })
+
 /* Delegated tasks */
 
-export type TaskTriggerKind = 'manual' | 'schedule' | 'webhook'
-export type DelegatedTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'scheduled' | 'listening' | 'paused'
+export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook' | 'github'
+
+/** Which pull request events wake a GitHub task. Empty lists mean any. */
+export type GitHubFilter = {
+  repositories: string[]
+  base_branches: string[]
+  labels: string[]
+  ignore_authors: string[]
+  include_drafts: boolean
+  ignore_bots: boolean
+  /** Wake on comments on a pull request that mention the app. */
+  mentions: boolean
+}
+export type DelegatedTaskStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'scheduled' | 'listening' | 'paused'
 
 export type TaskExecution = {
   id: number
@@ -307,7 +471,8 @@ export type DelegatedTask = {
   id: number
   title: string
   instructions: string
-  subagent_name: string
+  agent_id: number
+  agent_name: string
   trigger_kind: TaskTriggerKind
   schedule_cron: string | null
   schedule_timezone: string | null
@@ -317,6 +482,7 @@ export type DelegatedTask = {
   status: DelegatedTaskStatus
   conversation_id: number
   webhook_configured: boolean
+  github_filter?: GitHubFilter | null
   created_at: string
   updated_at: string
 }
@@ -331,10 +497,14 @@ export type DelegatedTaskCreateResult = DelegatedTask & {
 export type DelegatedTaskCreate = {
   title: string
   instructions: string
-  subagent_name?: string
+  /** Owner of the task; the primary agent when omitted. */
+  agent_id?: number
   trigger_kind: TaskTriggerKind
   schedule_cron?: string | null
   schedule_timezone?: string | null
+  /** One-time run for `once` tasks; without an offset the server reads it in the profile timezone. */
+  run_at?: string | null
+  github_filter?: GitHubFilter | null
 }
 
 export const listTasks = (signal?: AbortSignal) => request<DelegatedTask[]>('/tasks', { signal })
@@ -345,7 +515,7 @@ export const getTask = (taskId: number, signal?: AbortSignal) =>
 export const createTask = (payload: DelegatedTaskCreate) =>
   request<DelegatedTaskCreateResult>('/tasks', { method: 'POST', body: JSON.stringify(payload) })
 
-export const updateTask = (taskId: number, payload: { enabled: boolean }) =>
+export const updateTask = (taskId: number, payload: { enabled?: boolean; github_filter?: GitHubFilter }) =>
   request<DelegatedTask>(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) })
 
 /** Queues a follow-up message in the task conversation after the current turn. */
@@ -381,7 +551,14 @@ export type ProviderConnectionUpdate = { name?: string; api_key?: string; base_u
 
 export type ProviderModel = { id: string; name: string }
 
-export type AgentModel = { provider_connection_id: number; provider_connection_name: string; provider: ProviderId; model: string }
+export type AgentModel = {
+  provider_connection_id: number
+  provider_connection_name: string
+  provider: ProviderId
+  model: string
+  /** low…max, or null for the model's own default. */
+  reasoning_effort?: ReasoningEffort | null
+}
 
 export const getProviderCatalog = () => request<ProviderCatalogEntry[]>('/providers/catalog')
 
@@ -412,8 +589,12 @@ export async function getAgentModel(): Promise<AgentModel | null> {
   }
 }
 
-export const setAgentModel = (connectionId: number, model: string) =>
-  request<AgentModel>('/users/me/agent/model', { method: 'PUT', body: JSON.stringify({ provider_connection_id: connectionId, model }) })
+/** Leaving reasoningEffort out keeps the current level; null hands it back to the model. */
+export const setAgentModel = (connectionId: number, model: string, reasoningEffort?: ReasoningEffort | null) =>
+  request<AgentModel>('/users/me/agent/model', {
+    method: 'PUT',
+    body: JSON.stringify({ provider_connection_id: connectionId, model, ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }) }),
+  })
 
 /*
  * ChatGPT sign-in with a device code. The server holds the OAuth tokens; the browser
@@ -456,3 +637,127 @@ export type VersionInfo = {
 export const getVersion = () => request<VersionInfo>('/version')
 
 export const forceVersionCheck = () => request<VersionInfo>('/version/check', { method: 'POST' })
+
+/* ── GitHub App ──────────────────────────────────────────────────────────── */
+
+export type GitHubApp = {
+  app_id: number
+  slug: string
+  name: string
+  html_url: string
+  owner_login: string
+  webhook_url: string
+  install_url: string
+  created_at: string
+}
+
+export type GitHubInstallation = {
+  id: number
+  account_login: string
+  account_type: string
+  repository_selection: 'all' | 'selected' | string
+  suspended: boolean
+  settings_url: string
+}
+
+export type GitHubDelivery = {
+  delivery_id: string
+  event: string
+  action: string | null
+  repository: string | null
+  outcome: string
+  received_at: string
+}
+
+export type GitHubStatus = { app: GitHubApp | null; installations: GitHubInstallation[]; deliveries: GitHubDelivery[] }
+
+export type GitHubRepository = { full_name: string; private: boolean; default_branch: string | null; html_url: string }
+
+export type GitHubManifestStart = { action: string; manifest: string; warning: string | null }
+
+export const getGitHub = (signal?: AbortSignal) => request<GitHubStatus>('/github', { signal })
+
+export const startGitHubManifest = (payload: { origin: string; webhook_url: string; organization?: string | null; name?: string | null }) =>
+  request<GitHubManifestStart>('/github/manifest', { method: 'POST', body: JSON.stringify(payload) })
+
+export const completeGitHubManifest = (code: string, state: string) =>
+  request<GitHubStatus>('/github/manifest/complete', { method: 'POST', body: JSON.stringify({ code, state }) })
+
+export const syncGitHubInstallation = (installationId: number) =>
+  request<GitHubStatus>(`/github/installations/${installationId}/sync`, { method: 'POST' })
+
+export const listGitHubRepositories = (installationId: number, signal?: AbortSignal) =>
+  request<GitHubRepository[]>(`/github/installations/${installationId}/repositories`, { signal })
+
+export const disconnectGitHub = () => request<null>('/github', { method: 'DELETE' })
+
+/* ── Telegram ────────────────────────────────────────────────────────────── */
+
+export type TelegramStatus = {
+  bot: { username: string; name: string; url: string } | null
+  chat: { name: string; linked_at: string } | null
+  /** Whether the listener heard from Telegram recently: without it nothing arrives. */
+  listening: boolean
+}
+
+export type TelegramLink = { url: string; expires_at: string }
+
+export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/telegram', { signal })
+
+export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
+
+export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
+
+export const unlinkTelegramChat = () => request<TelegramStatus>('/telegram/link', { method: 'DELETE' })
+
+export const disconnectTelegram = () => request<null>('/telegram', { method: 'DELETE' })
+
+/* Usage */
+
+/** How the user pays for a model: per token, through a subscription, or not at all. */
+export type Billing = 'api' | 'subscription' | 'local'
+
+export type UsageTotals = {
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  tokens: number
+  cost_usd: number
+  /** Calls to per-token models with no known price; their cost is not in cost_usd. */
+  unpriced_calls: number
+}
+
+export type MessageUsage = UsageTotals & { model: string; billing: Billing | string }
+
+export type AgentUsage = UsageTotals & { agent_id: number | null; name: string | null; runs: number }
+
+export type ModelUsage = UsageTotals & { provider: string; model: string; billing: Billing | string }
+
+export type UsageSummary = {
+  days: number
+  since: string
+  timezone: string
+  runs: number
+  totals: UsageTotals
+  agents: AgentUsage[]
+  models: ModelUsage[]
+  daily: { date: string; tokens: number; cost_usd: number }[]
+}
+
+export type RunUsage = UsageTotals & {
+  worker_task_id: number | null
+  conversation_id: number | null
+  title: string | null
+  agent_id: number | null
+  agent_name: string | null
+  task_id: number | null
+  task_title: string | null
+  model: string
+  billing: Billing | string
+  started_at: string
+}
+
+export const getUsage = (days: number, signal?: AbortSignal) => request<UsageSummary>(`/usage?days=${days}`, { signal })
+export const getUsageRuns = (limit = 20, signal?: AbortSignal) => request<RunUsage[]>(`/usage/runs?limit=${limit}`, { signal })

@@ -13,7 +13,8 @@ router = APIRouter(prefix="/users/me/agent/model", tags=["agent model"])
 
 def _view(selection, connection):
     return AgentModelView(provider_connection_id=connection.id, provider_connection_name=connection.name,
-                          provider=connection.provider, model=selection.model)
+                          provider=connection.provider, model=selection.model,
+                          reasoning_effort=selection.reasoning_effort)
 
 
 @router.get("", response_model=AgentModelView)
@@ -43,5 +44,7 @@ def put_agent_model(payload: AgentModelUpdate, user: CurrentUser = Depends(curre
         else:
             selection.provider_connection_id = connection.id
             selection.model = payload.model
+        if "reasoning_effort" in payload.model_fields_set:
+            selection.reasoning_effort = payload.reasoning_effort
         session.flush()
         return _view(selection, connection)

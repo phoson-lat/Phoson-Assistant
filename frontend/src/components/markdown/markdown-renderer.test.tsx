@@ -47,13 +47,15 @@ describe('MarkdownRenderer', () => {
   it('shows fenced code with its language and a copy button, then highlights it', async () => {
     const { container } = renderMarkdown('```python\nprint("hi")\n```')
     expect(screen.getByText('python')).toBeInTheDocument()
+    expect(container.querySelector('[data-state="complete"]')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument()
-    await waitFor(() => expect(container.querySelector('pre.shiki')).not.toBeNull(), { timeout: 5000 })
+    // Highlighted tokens carry their light and dark colors.
+    await waitFor(() => expect(container.querySelector('[style*="--agent-code-light"]')).not.toBeNull(), { timeout: 5000 })
   })
 
-  it('does not highlight while the reply is still streaming', () => {
+  it('shows code still streaming as being written', () => {
     const { container } = renderMarkdown('```js\nconst a = 1\n```', true)
-    expect(container.querySelector('pre.shiki')).toBeNull()
+    expect(container.querySelector('[data-state="streaming"]')).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByText('const a = 1')).toBeInTheDocument()
   })
 

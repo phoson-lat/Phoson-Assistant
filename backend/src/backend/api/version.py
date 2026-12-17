@@ -14,6 +14,7 @@ router = APIRouter(prefix="/version", tags=["version"])
 _latest_version_cache: Optional[str] = None
 _cache_timestamp: float = 0.0
 CACHE_TTL_SECONDS = 3600  # 1 hour
+DEFAULT_VERSION_REPO = "phoson-lat/Phoson-Assistant"
 
 
 class VersionInfo(BaseModel):
@@ -51,6 +52,11 @@ def _get_current_version() -> str:
     return "unknown"
 
 
+def _github_repo() -> str:
+    """Repository whose releases are checked. Compose passes an empty value when it is unset."""
+    return os.getenv("PHOSON_VERSION_REPO", "").strip() or DEFAULT_VERSION_REPO
+
+
 async def _fetch_latest_version() -> Optional[str]:
     """Fetch latest version from GitHub releases."""
     global _latest_version_cache, _cache_timestamp
@@ -61,8 +67,7 @@ async def _fetch_latest_version() -> Optional[str]:
     if _latest_version_cache and (now - _cache_timestamp) < CACHE_TTL_SECONDS:
         return _latest_version_cache
 
-    # Configurable via env var
-    repo = os.getenv("PHOSON_VERSION_REPO", "phoson-lat/Phoson-Assistant")
+    repo = _github_repo()
     url = f"https://api.github.com/repos/{repo}/releases/latest"
 
     try:
@@ -128,7 +133,7 @@ async def get_version() -> VersionInfo:
     if latest and current != "unknown":
         update_available = _compare_versions(current, latest)
         if update_available:
-            repo = os.getenv("PHOSON_VERSION_REPO", "phoson-lat/Phoson-Assistant")
+            repo = _github_repo()
             release_url = f"https://github.com/{repo}/releases/tag/v{latest}"
             notes = f"Version {latest} is available"
 

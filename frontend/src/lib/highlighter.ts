@@ -136,3 +136,32 @@ export async function highlight(code: string, lang: string | undefined, dark: bo
     defaultColor: dark ? 'dark' : 'light',
   })
 }
+
+/** A highlighted token with its light and dark colors. */
+export type CodeToken = { content: string; offset: number; light?: string; dark?: string }
+
+/** The language id Shiki knows for a fence or file extension, or 'text'. */
+export function languageId(lang: string | undefined): string {
+  const id = normalize(lang)
+  return id === 'text' || LANG_LOADERS[id] ? id : 'text'
+}
+
+/**
+ * Per-line tokens with both theme colors, for components that render the spans
+ * themselves; null when the language is not supported.
+ */
+export async function highlightTokens(code: string, lang: string | undefined): Promise<CodeToken[][] | null> {
+  const id = languageId(lang)
+  if (id === 'text') return null
+  const core = await getHighlighter()
+  if (!core.getLoadedLanguages().includes(id)) {
+    try {
+      await core.loadLanguage(LANG_LOADERS[id] as unknown as LanguageInput)
+    } catch {
+      return null
+    }
+  }
+  return core
+    .codeToTokensWithThemes(code, { lang: id, themes: { light: 'github-light', dark: 'github-dark' } })
+    .map(line => line.map(token => ({ content: token.content, offset: token.offset, light: token.variants.light?.color, dark: token.variants.dark?.color })))
+}

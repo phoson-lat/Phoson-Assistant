@@ -4,6 +4,8 @@
  * (Agent, Task, TaskExecution, Approval, Policy, channel threads).
  */
 
+import type { MessageUsage } from '@/lib/api'
+
 /* ── Agents ──────────────────────────────────────────────────────────────── */
 
 export type AgentStatus = 'Active' | 'Draft'
@@ -39,7 +41,7 @@ export type ApprovalRequest = { id: string; action: string; detail: string; risk
 
 export type ChatMessage =
   | { id: string; role: 'user'; text: string; time: string }
-  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest }
+  | { id: string; role: 'agent'; text: string; time: string; tools?: ToolCall[]; approval?: ApprovalRequest; stopped?: boolean; failure?: string | null; usage?: MessageUsage | null }
 
 export type Thread = {
   id: string
@@ -258,14 +260,13 @@ export type Integration = {
   description: string
   category: IntegrationCategory
   auth: 'OAuth' | 'API token' | 'MCP server'
-  connected?: { account: string; since: string; scopes: string[] }
 }
 
 export const integrations: Integration[] = [
-  { id: 'gmail', name: 'Gmail', description: 'Read, label and draft email.', category: 'Communication', auth: 'OAuth', connected: { account: 'admin@example.com', since: 'Nov 20', scopes: ['Read mail', 'Create drafts', 'Send (approval)'] } },
-  { id: 'google-calendar', name: 'Google Calendar', description: 'See your schedule and create events.', category: 'Productivity', auth: 'OAuth', connected: { account: 'admin@example.com', since: 'Nov 20', scopes: ['Read events', 'Create events (approval)'] } },
-  { id: 'github', name: 'GitHub', description: 'Pull requests, issues and repository events.', category: 'Development', auth: 'OAuth', connected: { account: 'phoson-org', since: 'Nov 22', scopes: ['Read repositories', 'Comment (approval)', 'Webhooks'] } },
-  { id: 'postgres', name: 'Postgres', description: 'Query a database you control.', category: 'Data', auth: 'MCP server', connected: { account: 'analytics (read-only)', since: 'Nov 24', scopes: ['SELECT'] } },
+  { id: 'gmail', name: 'Gmail', description: 'Read, label and draft email.', category: 'Communication', auth: 'OAuth' },
+  { id: 'google-calendar', name: 'Google Calendar', description: 'See your schedule and create events.', category: 'Productivity', auth: 'OAuth' },
+  { id: 'github', name: 'GitHub', description: 'Pull requests, issues and repository events.', category: 'Development', auth: 'OAuth' },
+  { id: 'postgres', name: 'Postgres', description: 'Query a database you control.', category: 'Data', auth: 'MCP server' },
   { id: 'google-drive', name: 'Google Drive', description: 'Search and read documents and files.', category: 'Productivity', auth: 'OAuth' },
   { id: 'notion', name: 'Notion', description: 'Read and update pages and databases.', category: 'Productivity', auth: 'OAuth' },
   { id: 'linear', name: 'Linear', description: 'Create and track issues.', category: 'Development', auth: 'API token' },

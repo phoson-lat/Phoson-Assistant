@@ -61,7 +61,7 @@ describe('deleting conversations', () => {
     renderApp('/chat/7', <App />)
     await screen.findByText('Hi!')
 
-    const header = screen.getByRole('heading', { name: 'Plan my week', level: 1 }).closest('div')!.parentElement!
+    const header = screen.getByRole('heading', { name: 'Plan my week', level: 1 }).closest('header')!
     fireEvent.click(within(header).getByRole('button', { name: 'Delete Plan my week' }))
     fireEvent.click(within(header).getByRole('button', { name: 'Delete' }))
 
@@ -104,7 +104,7 @@ describe('deleting conversations', () => {
       String(input) === '/api/worker-tasks/5/events' ? new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }) : original(input, init),
     )
     renderApp('/chat/7', <App />)
-    const header = (await screen.findByRole('heading', { name: 'Plan my week', level: 1 })).closest('div')!.parentElement!
+    const header = (await screen.findByRole('heading', { name: 'Plan my week', level: 1 })).closest('header')!
     await waitFor(() => expect(within(header).getByRole('button', { name: 'Delete Plan my week' })).toBeDisabled())
   })
 })

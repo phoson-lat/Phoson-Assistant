@@ -35,3 +35,10 @@ def next_run_at(cron: str, timezone_name: str, after: datetime | None = None) ->
     if upcoming.tzinfo is None:
         upcoming = upcoming.replace(tzinfo=tz)
     return upcoming.astimezone(timezone.utc)
+
+
+def resolve_run_at(value: datetime, timezone_name: str) -> datetime:
+    """Return a one-off run time in UTC; a time without an offset is read in `timezone_name`."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=ZoneInfo(normalize_timezone(timezone_name)))
+    return value.astimezone(timezone.utc)

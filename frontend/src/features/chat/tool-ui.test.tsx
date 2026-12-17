@@ -1,0 +1,131 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ReplyParts } from './tool-ui'
+import type { ApprovalAsk } from './reply-parts'
+
+const ask = (args: Record<string, unknown>): ApprovalAsk => ({ id: 1, tool: 'bash', callId: 'c1', args: JSON.stringify(args), status: 'pending' })
+
+describe('ApprovalCard', () => {
+  it('warns that a command runs as root', () => {
+    render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'chown -R phos .', as_root: true }) }]} />)
+    const card = screen.getByRole('group', { name: 'Approval request' })
+    expect(within(card).getByText('as root')).toBeInTheDocument()
+    expect(within(card).getByText('chown -R phos .')).toBeInTheDocument()
+    expect(within(card).getByText(/full control of the sandbox/)).toBeInTheDocument()
+  })
+
+  it('shows plain commands without the root warning', () => {
+    render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'ls' }) }]} />)
+    expect(screen.queryByText('as root')).not.toBeInTheDocument()
+  })
+})
+
+describe('QuestionCard', () => {
+  const question = (status: ApprovalAsk['status'] = 'pending'): ApprovalAsk => ({
+    id: 4, tool: 'ask_user', callId: 'q1', status,
+    args: JSON.stringify({ title: 'Project setup', questions: [
+      { id: 'db', header: 'Database', question: 'Which database?', options: [{ id: 'pg', label: 'PostgreSQL', description: 'Recommended' }, { id: 'my', label: 'MySQL' }], multi_select: false, allow_other: true },
+      { id: 'extras', header: 'Extras', question: 'Which extras?', options: [{ id: 'redis', label: 'Redis' }, { id: 's3', label: 'S3' }], multi_select: true, allow_other: false },
+    ] }),
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends the chosen options and written answers', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 4, status: 'answered' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question() }]} />)
+    const card = screen.getByRole('group', { name: 'Questions from the agent' })
+    expect(within(card).getByText('Project setup')).toBeInTheDocument()
+    const send = within(card).getByRole('button', { name: 'Send answers' })
+    expect(send).toBeDisabled()
+    fireEvent.click(within(card).getByRole('radio', { name: /PostgreSQL/ }))
+    fireEvent.click(within(card).getByRole('radio', { name: /MySQL/ }))
+    expect(within(card).getByRole('radio', { name: /PostgreSQL/ })).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'Redis' }))
+    fireEvent.click(within(card).getByRole('checkbox', { name: 'S3' }))
+    // Only questions that allow it take a written answer.
+    expect(within(card).getAllByPlaceholderText('Something else…')).toHaveLength(1)
+    fireEvent.click(send)
+    expect(await within(card).findByText('You answered')).toBeInTheDocument()
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/approvals/4/answer')
+    expect(JSON.parse(init.body as string)).toEqual({ answers: { db: { selected: ['my'], other: '' }, extras: { selected: ['redis', 's3'], other: '' } } })
+  })
+
+  it('skips the questions', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 4, status: 'rejected' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question() }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(await screen.findByText('You skipped these questions')).toBeInTheDocument()
+    expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual({ decision: 'reject' })
+  })
+
+  it('shows answered questions without the controls', () => {
+    render(<ReplyParts parts={[{ kind: 'approval', approval: question('answered') }]} />)
+    expect(screen.getByText('You answered')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send answers' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Tool groups', () => {
+  it('stay folded while the agent works, counting calls by tool as they happen', () => {
+    const bash = (callId: string, status: 'running' | 'completed', command: string) =>
+      ({ kind: 'tool', tool: { callId, tool: 'bash', status, args: JSON.stringify({ command }) } }) as const
+    const { rerender } = render(<ReplyParts parts={[bash('b1', 'running', 'ls')]} streaming />)
+    const group = screen.getByRole('button', { name: /Using tools/ })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    expect(group).toHaveTextContent('bash ×1')
+    expect(group).toHaveTextContent('running command')
+    rerender(<ReplyParts parts={[bash('b1', 'completed', 'ls'), bash('b2', 'running', 'pwd')]} streaming />)
+    expect(screen.getByRole('button', { name: /Using tools/ })).toHaveTextContent('bash ×2')
+    expect(screen.getByRole('button', { name: /Using tools/ })).toHaveTextContent('pwd')
+    rerender(<ReplyParts parts={[bash('b1', 'completed', 'ls'), bash('b2', 'completed', 'pwd')]} />)
+    expect(screen.getByRole('button', { name: /2 tools used/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('Files from the agent', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the images and files a tool shared, even once its group is closed', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:shared'), revokeObjectURL: vi.fn() }))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['x'], { type: 'image/png' }), { status: 200 })))
+    const plot = { id: 7, filename: 'plot.png', mime_type: 'image/png', size_bytes: 10 }
+    const report = { id: 8, filename: 'report.csv', mime_type: 'text/csv', size_bytes: 2048 }
+    render(
+      <ReplyParts
+        parts={[
+          { kind: 'tool', tool: { callId: 'v1', tool: 'view_image', status: 'completed', files: [plot] } },
+          { kind: 'tool', tool: { callId: 's1', tool: 'send_file', status: 'completed', files: [report] } },
+          { kind: 'text', text: 'Here is your plot.' },
+        ]}
+      />,
+    )
+    const files = screen.getByLabelText('Files from the agent')
+    expect(await within(files).findByRole('img', { name: 'plot.png' })).toHaveAttribute('src', 'blob:shared')
+    expect(within(files).getByText('report.csv')).toBeInTheDocument()
+    expect(await within(files).findByRole('link', { name: 'Download report.csv' })).toBeInTheDocument()
+  })
+})
+
+describe('File edits', () => {
+  it('shows a file the agent wrote as a diff, and a failed edit as a row with its error', () => {
+    render(
+      <ReplyParts
+        parts={[
+          { kind: 'tool', tool: { callId: 'w1', tool: 'write_file', status: 'completed', args: JSON.stringify({ path: 'src/hello.py', content: 'print("hi")\nprint("bye")\n' }), result: 'Created src/hello.py (24 bytes)' } },
+          { kind: 'tool', tool: { callId: 'p1', tool: 'patch_file', status: 'failed', args: JSON.stringify({ path: 'a.ts', old_content: 'x', new_content: 'y' }), error: 'old_content not found in a.ts' } },
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /2 tools used/ }))
+    const diff = screen.getByRole('button', { name: /src\/hello\.py/ })
+    expect(diff).toHaveAttribute('aria-expanded', 'false')
+    expect(within(diff).getByText('+2')).toBeInTheDocument()
+    fireEvent.click(diff)
+    expect(screen.getByText('print("bye")')).toBeInTheDocument()
+    expect(screen.getByText('old_content not found in a.ts')).toBeInTheDocument()
+  })
+})

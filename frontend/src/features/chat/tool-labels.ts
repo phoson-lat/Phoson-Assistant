@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+import { BookOpen, Bot, FileText, GitPullRequest, MessageSquare, MessageSquareCode, MessagesSquare, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
 
 /*
  * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
@@ -9,9 +9,26 @@ import { Globe, ListPlus, Plug, Search, Sparkles, SquareTerminal, Terminal } fro
 const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   sandbox_exec: { verb: 'running command', icon: SquareTerminal },
   create_task: { verb: 'creating task', icon: ListPlus },
+  create_agent: { verb: 'creating agent', icon: Bot },
+  update_memory: { verb: 'updating memory', icon: BookOpen },
   bash: { verb: 'running command', icon: Terminal },
   web_search: { verb: 'searching the web', icon: Search },
+  github_pull_request: { verb: 'reading pull request', icon: GitPullRequest },
+  github_file: { verb: 'reading repository file', icon: FileText },
+  github_pr_discussion: { verb: 'reading the discussion', icon: MessagesSquare },
+  github_comment: { verb: 'commenting on GitHub', icon: MessageSquare },
+  github_review: { verb: 'posting a review', icon: MessageSquareCode },
+  github_review_verdict: { verb: 'submitting a verdict', icon: GitPullRequest },
   web_fetch: { verb: 'fetching page', icon: Globe },
+  ask_user: { verb: 'asking you', icon: MessageCircleQuestion },
+  read_file: { verb: 'reading', icon: FileText },
+  write_file: { verb: 'writing', icon: Pencil },
+  patch_file: { verb: 'editing', icon: Pencil },
+  list_dir: { verb: 'listing', icon: FolderTree },
+  grep: { verb: 'searching files', icon: Search },
+  glob: { verb: 'finding files', icon: Search },
+  view_image: { verb: 'viewing image', icon: Image },
+  send_file: { verb: 'sending file', icon: Paperclip },
 }
 
 const MCP_NAME = /^mcp[_-]/i
@@ -80,6 +97,12 @@ export function toolDetail(name: string, args: string | undefined, truncated: bo
     return clip(Array.isArray(parsed.command) ? shellLine(parsed.command) : argText(parsed.command))
   }
   if (name === 'create_task' && typeof parsed.title === 'string' && parsed.title) return clip(parsed.title)
+  if (name === 'create_agent' && typeof parsed.name === 'string' && parsed.name) return clip(parsed.name)
+  if (name === 'update_memory' && typeof parsed.text === 'string') return clip(parsed.text)
+  if (name.startsWith('github_') && typeof parsed.repository === 'string') {
+    const where = typeof parsed.number === 'number' ? `${parsed.repository}#${parsed.number}` : parsed.repository
+    return clip(typeof parsed.path === 'string' ? `${where} · ${parsed.path}` : where)
+  }
   for (const key of ['path', 'query', 'url', 'pattern', 'name']) {
     const value = parsed[key]
     if (typeof value === 'string' && value) return value
@@ -160,7 +183,7 @@ export function toolGroupSummary(tools: { tool: string; status: string; duration
   const counts = new Map<string, number>()
   for (const tool of tools) counts.set(tool.tool, (counts.get(tool.tool) ?? 0) + 1)
   const entries = [...counts.entries()]
-  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => `${name} ×${count}`)
   if (entries.length > SUMMARY_MAX_NAMES) names.push('…')
   return {
     count: tools.length,

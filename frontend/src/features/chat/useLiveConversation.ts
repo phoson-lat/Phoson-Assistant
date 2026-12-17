@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError, getMessageTask, listMessages, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, cancelWorkerTask, getMessageTask, listMessages, postMessageWithFiles, type ServerMessage } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
-import { followTask, type TaskEvent } from '@/lib/task-stream'
+import { describeFailure, followTask, type TaskEvent } from '@/lib/task-stream'
 import { applyPartEvent, hasTools, replyText, type ReplyPart } from './reply-parts'
 
 /*
@@ -21,13 +21,13 @@ export type ReplyPhase =
   | 'streaming'
   /** An attempt failed and the task will run again. */
   | 'retrying'
+  /** Paused until the user approves or rejects a tool call. */
+  | 'approval'
 
 /** The reply being generated: text and tool calls in the order they happened. */
 export type PendingReply = { phase: ReplyPhase; attempt: number; since: number; parts: ReplyPart[] }
 
 export type LoadState = 'loading' | 'ready' | 'not-found' | 'error'
-
-const MAX_ATTEMPTS = 3
 
 function applyEvent(current: PendingReply | null, event: TaskEvent): PendingReply | null {
   const base: PendingReply = current ?? { phase: 'waiting', attempt: 0, since: Date.now(), parts: [] }
@@ -43,6 +43,13 @@ function applyEvent(current: PendingReply | null, event: TaskEvent): PendingRepl
     case 'tool.started':
     case 'tool.completed':
       return { ...base, parts: applyPartEvent(base.parts, event) }
+    case 'approval.requested':
+      return { ...base, phase: 'approval', parts: applyPartEvent(base.parts, event) }
+    // Decided: the run continues the same reply, so nothing is cleared.
+    case 'approval.decided':
+      return { ...base, phase: 'waiting', parts: applyPartEvent(base.parts, event) }
+    case 'attempt.resumed':
+      return { ...base, phase: 'thinking', attempt: event.attempt }
     default:
       return base
   }
@@ -53,15 +60,16 @@ function applyEvent(current: PendingReply | null, event: TaskEvent): PendingRepl
  * streamed text differs (a retried model turn can leak partial text), keep the tools
  * and show the final text after them.
  */
+// The stored reply separates text around tool calls with blank lines; the parts already are.
+const squash = (text: string) => text.replace(/\s+/g, '')
+
 function finalParts(parts: ReplyPart[], content: string): ReplyPart[] {
-  if (replyText(parts) === content) return parts
-  return [...parts.filter(part => part.kind === 'tool'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
+  if (squash(replyText(parts)) === squash(content)) return parts
+  return [...parts.filter(part => part.kind !== 'text'), ...(content ? [{ kind: 'text' as const, text: content }] : [])]
 }
 
-function failureMessage(reason?: string) {
-  if (reason === 'lease_expired') return 'The agent stopped responding before finishing. Send your message again to retry.'
-  return `The agent could not answer after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
-}
+
+const STOPPED = 'You stopped this reply. Send a message to continue.'
 
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
@@ -75,8 +83,8 @@ export function useLiveConversation(conversationId: number) {
   const [notice, setNotice] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   /**
-   * Tool activity of finished replies, by the id of the user message they answer.
-   * The server keeps only the final text, so this lasts until the page reloads.
+   * Tool activity of replies finished in this session, by the id of the user message
+   * they answer, for replies the server returned without their parts.
    */
   const [turnParts, setTurnParts] = useState<Record<number, ReplyPart[]>>({})
   const controller = useRef<AbortController | null>(null)
@@ -88,6 +96,9 @@ export function useLiveConversation(conversationId: number) {
   const replyRef = useRef<PendingReply | null>(null)
   // Mirrors `pending` for event handlers that must not wait for a re-render.
   const busy = useRef(false)
+  /** The worker task being followed, so the reply can be stopped. */
+  const followed = useRef<number | null>(null)
+  const [stopping, setStopping] = useState(false)
 
   const setReply = useCallback((next: PendingReply | null | ((current: PendingReply | null) => PendingReply | null)) => {
     const value = typeof next === 'function' ? next(replyRef.current) : next
@@ -100,11 +111,25 @@ export function useLiveConversation(conversationId: number) {
   const follow = useCallback(
     async (taskId: number, userMessageId: number, signal: AbortSignal) => {
       setReply(current => ({ phase: 'waiting', attempt: 0, since: current?.since ?? Date.now(), parts: [] }))
+      followed.current = taskId
       try {
         const outcome = await followTask(taskId, event => setReply(current => applyEvent(current, event)), signal)
-        if (outcome.status === 'failed') {
+        if (outcome.status === 'cancelled') {
+          // The server kept what the reply had done and written; show it as stopped.
+          const history = await listMessages(conversationId, signal).catch(() => null)
+          if (history) setMessages(history)
           setReply(null)
-          setFailure(failureMessage(outcome.reason))
+          if (history?.at(-1)?.role !== 'assistant') setNotice(STOPPED)
+          touch(conversationId)
+          return
+        }
+        if (outcome.status === 'failed') {
+          // A reply that failed after using tools is kept, with its error: show it in place.
+          const history = await listMessages(conversationId, signal).catch(() => null)
+          if (history) setMessages(history)
+          setReply(null)
+          if (!history?.at(-1)?.failure) setFailure(describeFailure(outcome.reason, outcome.detail))
+          touch(conversationId)
           return
         }
         // Keep the tool activity with the finished reply, in order.
@@ -121,6 +146,9 @@ export function useLiveConversation(conversationId: number) {
         if (signal.aborted || isAbort(error)) return
         setReply(null)
         setFailure(error instanceof Error ? error.message : 'Lost track of the reply. Reload to check for it.')
+      } finally {
+        if (followed.current === taskId) followed.current = null
+        setStopping(false)
       }
     },
     [conversationId, setReply, touch],
@@ -144,7 +172,8 @@ export function useLiveConversation(conversationId: number) {
         const last = history.at(-1)
         if (last?.role !== 'user') return
         const task = await getMessageTask(conversationId, last.id, abort.signal)
-        if (task.status === 'failed') setFailure(failureMessage())
+        if (task.status === 'failed') setFailure(describeFailure())
+        else if (task.status === 'cancelled') setNotice(STOPPED)
         else if (task.status === 'done') setMessages(await listMessages(conversationId, abort.signal))
         else await follow(task.id, last.id, abort.signal)
       } catch (error) {
@@ -163,7 +192,7 @@ export function useLiveConversation(conversationId: number) {
 
   /** Sends a message. Resolves once the server accepted it (true) or refused it (false); the reply streams on. */
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, files: File[] = []): Promise<boolean> => {
       const signal = controller.current?.signal
       if (busy.current || !signal) return false
       setFailure(null)
@@ -174,7 +203,7 @@ export function useLiveConversation(conversationId: number) {
 
       let saved: ServerMessage
       try {
-        saved = await postMessage(conversationId, text)
+        saved = await postMessageWithFiles(conversationId, text, files)
       } catch (error) {
         setMessages(list => list.filter(message => message.id !== optimistic.id))
         setReply(null)
@@ -205,5 +234,22 @@ export function useLiveConversation(conversationId: number) {
     [conversationId, follow, setReply, touch],
   )
 
-  return { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send, reload: () => setReloadKey(key => key + 1) }
+  /** Stops the reply being generated; the stream then ends with the cancellation. */
+  const stop = useCallback(async () => {
+    const taskId = followed.current
+    if (taskId === null) return
+    setStopping(true)
+    try {
+      await cancelWorkerTask(taskId)
+    } catch (error) {
+      setStopping(false)
+      // 409: it finished on its own meanwhile, and the stream shows the result.
+      if (!(error instanceof ApiError && error.status === 409)) setNotice(error instanceof Error ? error.message : 'Could not stop the reply.')
+    }
+  }, [])
+
+  return {
+    messages, turnParts, load, loadError, pending, failure, notice, dismissNotice: () => setNotice(null), send,
+    reload: () => setReloadKey(key => key + 1), stop, stopping,
+  }
 }

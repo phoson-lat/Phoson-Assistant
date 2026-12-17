@@ -26,7 +26,7 @@ const completed = { status: 200, body: { completed: true } }
 const unauthorized = { status: 401, body: { detail: 'Invalid or expired session' } }
 const ALEX = { id: 1, display_name: 'Alex', email: 'alex@example.com', is_admin: true }
 const me = { status: 200, body: ALEX }
-const noAvatar = { status: 404, body: { detail: 'Avatar not found' } }
+const noAvatar = { status: 204, body: null }
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
 const loginOk = { status: 200, body: { access_token: 'token-123', token_type: 'bearer', expires_at: inHours(12), user: ALEX } }
 

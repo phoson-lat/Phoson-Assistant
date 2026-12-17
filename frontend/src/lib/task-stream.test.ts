@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from './api'
-import { followTask, type TaskEvent } from './task-stream'
+import { describeFailure, followTask, type TaskEvent } from './task-stream'
 import { sse, sseResponse } from '@/test/sse'
 
 const headerOf = (init: RequestInit | undefined, name: string) => (init?.headers as Record<string, string> | undefined)?.[name]
@@ -39,6 +39,12 @@ describe('followTask', () => {
   it('reports a failed task', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => sseResponse(sse(1, 'attempt.started', { attempt: 1 }), sse(2, 'attempt.failed', { attempt: 1 }), sse(3, 'task.failed', { attempt: 3, reason: 'lease_expired' }))))
     expect(await followTask(7, () => {}, new AbortController().signal, [0])).toEqual({ status: 'failed', reason: 'lease_expired' })
+  })
+
+  it('passes on the failure detail', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse(sse(1, 'task.failed', { attempt: 1, reason: 'stopped_after_tools', detail: 'upstream error' }))))
+    const outcome = await followTask(7, () => {}, new AbortController().signal, [0])
+    expect(outcome).toEqual({ status: 'failed', reason: 'stopped_after_tools', detail: 'upstream error' })
   })
 
   it('does not retry a task that does not exist', async () => {
@@ -84,5 +90,17 @@ describe('followTask', () => {
     expect(events[1]).toEqual({ type: 'tool.composing', attempt: 1, index: 0, tool: '' })
     expect(events[2]).toMatchObject({ type: 'tool.started', callId: 'c1', index: 0, label: 'Listing files', args: '{"command":["ls"]}', argsTruncated: false })
     expect(events[3]).toMatchObject({ type: 'tool.completed', callId: 'c1', success: false, durationMs: 1830, result: '{"stdout":""}', resultTruncated: true, error: 'Sandbox request failed' })
+  })
+})
+
+describe('describeFailure', () => {
+  it('explains each failure reason and adds the last error', () => {
+    expect(describeFailure()).toMatch(/could not answer after 3 attempts/)
+    expect(describeFailure('lease_expired')).toMatch(/stopped responding/)
+    expect(describeFailure('timeout')).toMatch(/timed out after 3 attempts/)
+    expect(describeFailure('stopped_after_tools', 'upstream error')).toBe(
+      'The agent failed after using tools. It was not retried so its actions are not repeated. Check what it did, then send your message again if needed. Last error: upstream error',
+    )
+    expect(describeFailure('interrupted_after_tools')).toMatch(/interrupted after using tools/)
   })
 })

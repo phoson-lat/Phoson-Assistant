@@ -1,13 +1,17 @@
-import { useState, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, X } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, Square, X } from 'lucide-react'
 
 import { Markdown } from '@/components/markdown'
 import { PhosonLogo } from '@/components/phoson-logo'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import type { Attachment } from '@/lib/api'
 import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
 import { useThrottledValue } from '@/lib/use-throttled-value'
+import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
+import { AttachmentPreview, PendingFiles, addFiles } from './attachments'
+import { UsageChip } from './usage-chip'
 
 /* Chat building blocks shared by the live chat and the sample-data preview. */
 
@@ -155,17 +159,27 @@ export function Message({
   decision,
   onDecide,
   body,
+  attachments,
 }: {
   message: ChatMessage
   decision?: Decision
   onDecide: (id: string, decision: Decision) => void
   /** Replaces the agent's tools and text, e.g. with ordered reply parts. */
   body?: ReactNode
+  /** Files the user attached to this turn, or that the agent shared with its reply. */
+  attachments?: Attachment[]
 }) {
   if (message.role === 'user') {
     return (
       <div className="group/msg flex flex-col items-end gap-1">
-        <div className="chat-bubble-user max-w-[85%] whitespace-pre-wrap sm:max-w-[76%]">{message.text}</div>
+        {message.text && <div className="chat-bubble-user max-w-[85%] whitespace-pre-wrap sm:max-w-[76%]">{message.text}</div>}
+        {attachments && attachments.length > 0 && (
+          <div className="flex max-w-[85%] flex-col items-end gap-1.5 sm:max-w-[76%]">
+            {attachments.map(attachment => (
+              <AttachmentPreview key={attachment.id} attachment={attachment} />
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-1.5">
           <div className={ACTIONS_ROW}>
             <CopyAction text={message.text} label="Copy your message" />
@@ -184,9 +198,24 @@ export function Message({
           {message.text && <TextBlock text={message.text} />}
         </>
       )}
+      {attachments && attachments.length > 0 && (
+        <div aria-label="Files from the agent" className="my-2 flex flex-wrap items-start gap-2">
+          {attachments.map(attachment => (
+            <AttachmentPreview key={attachment.id} attachment={attachment} />
+          ))}
+        </div>
+      )}
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
+      {message.failure && <TurnError message={describeFailure('stopped_after_tools', message.failure)} />}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
+        {message.usage && message.usage.calls > 0 && <UsageChip usage={message.usage} />}
+        {message.stopped && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--dashboard-border)] px-1.5 py-px text-[0.62rem] text-muted-foreground">
+            <Square className="size-2 fill-current" aria-hidden />
+            Stopped
+          </span>
+        )}
         <div className={ACTIONS_ROW}>
           <CopyAction text={message.text} label="Copy response" />
         </div>
@@ -204,28 +233,79 @@ export function Composer({
   badge,
   busy = false,
   busyHint,
+  onStop,
+  stopping = false,
+  allowFiles = false,
 }: {
-  /** Return false to keep the text in the box (for example when sending failed). */
-  onSend: (text: string) => boolean | void | Promise<boolean | void>
+  /** Return false to keep the text and files in the box (for example when sending failed). */
+  onSend: (text: string, files: File[]) => boolean | void | Promise<boolean | void>
   placeholder: string
   hint: string
   badge?: ReactNode
   /** While true, typing works but sending waits (one reply at a time). */
   busy?: boolean
   busyHint?: string
+  /** When set, a Stop button replaces Send while the reply is being generated. */
+  onStop?: () => void
+  stopping?: boolean
+  /** Enables attaching files with the paperclip, drag and drop, or paste. */
+  allowFiles?: boolean
 }) {
   const [value, setValue] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [fileProblem, setFileProblem] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [sending, setSending] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const attach = (incoming: File[]) => {
+    if (!allowFiles || !incoming.length) return
+    const next = addFiles(files, incoming)
+    setFiles(next.files)
+    setFileProblem(next.problem)
+  }
+  const ready = (value.trim() || files.length > 0) && !busy && !sending
   const submit = async () => {
     const text = value.trim()
-    if (!text || busy) return
-    const result = onSend(text)
-    // Synchronous senders (the preview) clear at once; async ones once the server accepted it.
-    const sent = result instanceof Promise ? await result : result
-    if (sent !== false) setValue('')
+    if (!ready) return
+    setSending(true)
+    try {
+      const result = onSend(text, files)
+      // Synchronous senders (the preview) clear at once; async ones once the server accepted it.
+      const sent = result instanceof Promise ? await result : result
+      if (sent !== false) {
+        setValue('')
+        setFiles([])
+        setFileProblem('')
+      }
+    } finally {
+      setSending(false)
+    }
   }
   return (
     <div className="shrink-0 px-4 pb-4">
-      <div className="dashboard-panel relative mx-auto max-w-3xl overflow-hidden rounded-2xl border p-2">
+      <div
+        className="dashboard-panel relative mx-auto max-w-3xl overflow-hidden rounded-2xl border p-2"
+        onDragOver={event => {
+          if (!allowFiles || !event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false)
+        }}
+        onDrop={event => {
+          if (!allowFiles) return
+          event.preventDefault()
+          setDragging(false)
+          attach(Array.from(event.dataTransfer.files))
+        }}
+      >
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-2 border-dashed border-violet bg-[var(--phoson-surface)]/90 text-xs font-medium">
+            Drop files to attach
+          </div>
+        )}
+        <PendingFiles files={files} onRemove={index => setFiles(list => list.filter((_, i) => i !== index))} disabled={sending} />
         <label htmlFor="composer" className="sr-only">
           Message
         </label>
@@ -239,29 +319,74 @@ export function Composer({
               void submit()
             }
           }}
+          onPaste={event => {
+            const pasted = Array.from(event.clipboardData?.files ?? [])
+            if (allowFiles && pasted.length) {
+              event.preventDefault()
+              attach(pasted)
+            }
+          }}
           placeholder={placeholder}
           className="min-h-11 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex items-center justify-between gap-2 px-1 pt-1">
           <div className="flex min-w-0 items-center gap-1">
-            <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="Attach file (coming soon)" title="Attach file (coming soon)" disabled>
-              <Paperclip className="size-4" />
-            </Button>
+            {allowFiles ? (
+              <>
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label="Choose files"
+                  onChange={event => {
+                    attach(Array.from(event.target.files ?? []))
+                    event.target.value = ''
+                  }}
+                />
+                <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="Attach files" title="Attach files (up to 10 MB each)" onClick={() => picker.current?.click()} disabled={sending}>
+                  <Paperclip className="size-4" />
+                </Button>
+              </>
+            ) : (
+              <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="Attach file (coming soon)" title="Attach file (coming soon)" disabled>
+                <Paperclip className="size-4" />
+              </Button>
+            )}
             {badge}
           </div>
-          <Button
-            size="icon"
-            className="size-8 shrink-0 rounded-full bg-violet text-white hover:bg-violet/90"
-            aria-label="Send message"
-            title={busy ? busyHint : undefined}
-            onClick={() => void submit()}
-            disabled={!value.trim() || busy}
-          >
-            <ArrowUp className="size-4" />
-          </Button>
+          {onStop ? (
+            <Button
+              size="icon"
+              variant="outline"
+              className="size-8 shrink-0 rounded-full"
+              aria-label="Stop reply"
+              title="Stop reply"
+              onClick={onStop}
+              disabled={stopping}
+            >
+              <Square className="size-3 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              size="icon"
+              className="size-8 shrink-0 rounded-full bg-violet text-white hover:bg-violet/90"
+              aria-label="Send message"
+              title={busy ? busyHint : undefined}
+              onClick={() => void submit()}
+              disabled={!ready}
+            >
+              <ArrowUp className="size-4" />
+            </Button>
+          )}
         </div>
       </div>
-      <p className="mt-2 text-center text-[0.7rem] text-muted-foreground">{busy && busyHint ? busyHint : hint}</p>
+      {fileProblem && (
+        <p role="alert" className="mx-auto mt-2 max-w-3xl text-center text-[0.7rem] text-danger">
+          {fileProblem}
+        </p>
+      )}
+      <p className="mt-2 text-center text-[0.7rem] text-muted-foreground">{sending && files.length ? 'Uploading files…' : busy && busyHint ? busyHint : hint}</p>
     </div>
   )
 }

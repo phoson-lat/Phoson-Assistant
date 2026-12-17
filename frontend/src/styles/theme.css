@@ -283,3 +283,34 @@
     animation: none;
   }
 }
+
+/* Speed: the particles of the reasoning effort control, after Phoson-Desktop. */
+@keyframes phoson-particle {
+  0% {
+    transform: translateX(-8px) scaleX(0.4);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(var(--particle-travel, 220px)) scaleX(1.2);
+    opacity: 0;
+  }
+}
+
+.phoson-particle {
+  animation-name: phoson-particle;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phoson-particle {
+    animation: none;
+    opacity: 0.6;
+  }
+}

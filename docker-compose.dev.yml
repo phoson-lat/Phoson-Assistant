@@ -25,6 +25,7 @@ services:
     volumes:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
+      - attachments_dev_data:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -42,12 +43,17 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+      # Model calls per run before the agent gives up (0 = no limit) and seconds per run (0 = no limit).
+      PHOSON_AGENT_MAX_ITERATIONS: ${PHOSON_AGENT_MAX_ITERATIONS:-0}
+      PHOSON_AGENT_RUN_TIMEOUT: ${PHOSON_AGENT_RUN_TIMEOUT:-3600}
       SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
       # Development-only secret shared with the sandbox service.
       SANDBOX_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
     volumes:
       - ./backend/src:/app/src
+      # Shared with the server, which stores the uploads the worker copies into the sandbox.
+      - attachments_dev_data:/app/data/attachments
     networks:
       - default
       - sandbox_internal
@@ -55,6 +61,25 @@ services:
       db:
         condition: service_healthy
       sandbox:
+        condition: service_healthy
+
+  telegram:
+    # Long-polls each user's Telegram bot: no public URL or extra port needed.
+    profiles: ["agent"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    command: ["python", "-m", "backend.telegram"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-phoson}
+      # Development-only key; set PHOSON_CREDENTIAL_KEY in .env to override it.
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:-wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs=}
+    volumes:
+      - ./backend/src:/app/src
+      # Files sent from Telegram are stored like web uploads; the agent's shared files are read from here.
+      - attachments_dev_data:/app/data/attachments
+    depends_on:
+      db:
         condition: service_healthy
 
   web:
@@ -70,22 +95,31 @@ services:
     environment:
       # Development-only secret shared with the worker; override via .env.
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_INTERNAL_SECRET:-dev-sandbox-secret}
+      # Root execution is off unless both are set: SANDBOX_USER=0:0 and SANDBOX_ALLOW_ROOT=true.
+      SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
+      # Tells the agent whether it has internet; must match the sandbox_egress network below.
+      SANDBOX_OFFLINE: ${SANDBOX_OFFLINE:-false}
     expose:
       - "8765"
     volumes:
-      - sandbox_home:/home/sandbox
-    user: "10001:10001"
+      - sandbox_home:/home/phos
+    user: "${SANDBOX_USER:-10001:10001}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    # Only used by a root server: drop each command to phos, and kill its timed-out processes.
+    cap_add: [SETUID, SETGID, KILL]
     pids_limit: 128
     mem_limit: 1g
     cpus: 1.0
     networks:
       - sandbox_internal
+      # Internet for the agent's commands. Only the sandbox is on this network, so it cannot reach
+      # the database, server or worker through it. SANDBOX_OFFLINE=true cuts it off.
+      - sandbox_egress
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 1).close()"]
       interval: 5s
@@ -110,8 +144,11 @@ services:
 volumes:
   postgres_dev_data:
   avatar_dev_data:
+  attachments_dev_data:
   sandbox_home:
 
 networks:
   sandbox_internal:
     internal: true
+  sandbox_egress:
+    internal: ${SANDBOX_OFFLINE:-false}

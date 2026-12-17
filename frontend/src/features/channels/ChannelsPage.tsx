@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { channelLabel, threads, type ChannelKind } from '@/lib/sample-data'
+import { TelegramPanel } from './TelegramPanel'
 
 const upcoming: { id: ChannelKind; description: string }[] = [
   { id: 'whatsapp', description: 'Chat with your agents from WhatsApp.' },
@@ -91,35 +92,7 @@ export default function ChannelsPage() {
           </div>
         </Panel>
 
-        {/* Telegram: first external channel per the MVP scope */}
-        <Panel className="p-4">
-          <div className="flex items-start gap-3">
-            <IconTile>
-              <ChannelIcon channel="telegram" size={18} />
-            </IconTile>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-medium">Telegram</h2>
-                <StatusBadge tone="success">Connected</StatusBadge>
-              </div>
-              <p className="mt-1 text-[0.8125rem] text-muted-foreground">Talk to your agents from your phone or desktop Telegram app.</p>
-            </div>
-          </div>
-          <dl className="mt-4 divide-y divide-[var(--phoson-hairline)] border-t border-[var(--phoson-hairline)]">
-            <DetailRow label="Bot">@phoson_assistant_bot</DetailRow>
-            <DetailRow label="Linked account">Administrator</DetailRow>
-            <DetailRow label="Threads">{threadCount('telegram')}</DetailRow>
-            <DetailRow label="Last message">Today 08:05</DetailRow>
-          </dl>
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setNotice('Telegram is sample data and cannot be disconnected.')}>
-              Disconnect
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setNotice('Telegram settings are a preview and are not saved.')}>
-              Manage
-            </Button>
-          </div>
-        </Panel>
+        <TelegramPanel />
       </div>
 
       <div className="mt-10">

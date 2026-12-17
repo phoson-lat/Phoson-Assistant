@@ -1,18 +1,114 @@
-import { fireEvent, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderAt } from '@/test/render'
 import IntegrationsPage from './IntegrationsPage'
 
+vi.mock('@/lib/github-redirect', () => ({ submitManifest: vi.fn() }))
+import { submitManifest } from '@/lib/github-redirect'
+
+const json = (body: unknown, status = 200) =>
+  status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const empty = { app: null, installations: [], deliveries: [] }
+const app = {
+  app_id: 4242, slug: 'phoson-abc', name: 'Phoson abc', html_url: 'https://github.com/apps/phoson-abc', owner_login: 'octo',
+  webhook_url: 'https://smee.io/test', install_url: 'https://github.com/apps/phoson-abc/installations/new', created_at: '2026-12-15T10:00:00Z',
+}
+const installation = {
+  id: 77, account_login: 'octo-org', account_type: 'Organization', repository_selection: 'selected', suspended: false,
+  settings_url: 'https://github.com/organizations/octo-org/settings/installations/77',
+}
+const connected = {
+  app, installations: [installation],
+  deliveries: [{ delivery_id: 'd1', event: 'pull_request', action: 'opened', repository: 'octo-org/api', outcome: 'received', received_at: new Date().toISOString() }],
+}
+
+function mockServer(routes: Record<string, () => Response>) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`
+    const reply = routes[key]
+    if (!reply) throw new Error(`Unexpected request: ${key}`)
+    return reply()
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+const body = (fetchMock: ReturnType<typeof mockServer>, key: string) => {
+  const call = fetchMock.mock.calls.find(([input, init]) => `${init?.method ?? 'GET'} ${String(input)}` === key)
+  return JSON.parse(call![1]!.body as string)
+}
+
 describe('IntegrationsPage', () => {
-  it('separates connected services from the catalog and filters the catalog', () => {
-    renderAt('/integrations', '/integrations', <IntegrationsPage />)
-    expect(screen.getByRole('heading', { name: 'GitHub' })).toBeInTheDocument()
-    expect(screen.getAllByText('Connected', { selector: '[data-slot="badge"]' })).toHaveLength(4)
-    fireEvent.click(screen.getByRole('radio', { name: 'Development' }))
-    expect(screen.getByText('Linear')).toBeInTheDocument()
-    expect(screen.queryByText('Notion')).not.toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Connect' })[0])
-    expect(screen.getByRole('status')).toHaveTextContent(/not connected to a backend/)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.mocked(submitManifest).mockReset()
+  })
+
+  it('creates the GitHub App by posting the manifest to GitHub', async () => {
+    const fetchMock = mockServer({
+      'GET /api/github': () => json(empty),
+      'POST /api/github/manifest': () => json({ action: 'https://github.com/organizations/octo-org/settings/apps/new?state=s', manifest: '{"name":"x"}', warning: null }),
+    })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    const form = await screen.findByRole('form', { name: 'Create a GitHub App' })
+    // The page runs on localhost in tests: GitHub could not reach the default webhook URL.
+    expect(within(form).getByRole('note')).toHaveTextContent(/smee\.io/)
+    fireEvent.change(within(form).getByLabelText(/Organization/), { target: { value: 'octo-org' } })
+    fireEvent.change(within(form).getByLabelText(/Webhook URL/), { target: { value: 'https://smee.io/test' } })
+    expect(within(form).queryByRole('note')).not.toBeInTheDocument()
+    fireEvent.click(within(form).getByRole('button', { name: 'Create on GitHub' }))
+    await waitFor(() => expect(submitManifest).toHaveBeenCalledWith('https://github.com/organizations/octo-org/settings/apps/new?state=s', '{"name":"x"}'))
+    expect(body(fetchMock, 'POST /api/github/manifest')).toEqual({ origin: window.location.origin, webhook_url: 'https://smee.io/test', organization: 'octo-org' })
+    expect(screen.getAllByText('Soon').length).toBeGreaterThan(3)
+  })
+
+  it('finishes the app creation when GitHub sends the browser back', async () => {
+    const fetchMock = mockServer({
+      'POST /api/github/manifest/complete': () => json({ ...connected, installations: [], deliveries: [] }),
+      'GET /api/github': () => json({ ...connected, installations: [], deliveries: [] }),
+    })
+    renderAt('/integrations/github/created?code=abc&state=st', '/integrations/*', <IntegrationsPage />)
+    expect(await screen.findByRole('status')).toHaveTextContent('GitHub App created')
+    expect(body(fetchMock, 'POST /api/github/manifest/complete')).toEqual({ code: 'abc', state: 'st' })
+    expect(screen.getByText('Not installed')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Install on GitHub' })).toHaveAttribute('href', app.install_url)
+  })
+
+  it('records an installation and shows its repositories and recent events', async () => {
+    mockServer({
+      'POST /api/github/installations/77/sync': () => json(connected),
+      'GET /api/github': () => json(connected),
+      'GET /api/github/installations/77/repositories': () =>
+        json([{ full_name: 'octo-org/api', private: true, default_branch: 'main', html_url: 'https://github.com/octo-org/api' }]),
+    })
+    renderAt('/integrations/github/installed?installation_id=77&setup_action=install', '/integrations/*', <IntegrationsPage />)
+    expect(await screen.findByRole('status')).toHaveTextContent('GitHub App installed')
+    expect(screen.getByText('Connected')).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: 'Recent GitHub events' })).getByText('pull_request.opened')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Repositories' }))
+    const repositories = await screen.findByRole('list', { name: 'Repositories of octo-org' })
+    expect(within(repositories).getByRole('link', { name: 'octo-org/api' })).toBeInTheDocument()
+  })
+
+  it('shows why the GitHub setup did not finish', async () => {
+    mockServer({
+      'POST /api/github/manifest/complete': () => json({ detail: 'This GitHub setup link expired or was not started here. Start again.' }, 400),
+      'GET /api/github': () => json(empty),
+    })
+    renderAt('/integrations/github/created?code=abc&state=old', '/integrations/*', <IntegrationsPage />)
+    expect(await screen.findByRole('status')).toHaveTextContent(/expired/)
+    expect(await screen.findByRole('form', { name: 'Create a GitHub App' })).toBeInTheDocument()
+  })
+
+  it('disconnects after confirming', async () => {
+    mockServer({ 'GET /api/github': () => json(connected), 'DELETE /api/github': () => json(null, 204) })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+    expect(screen.getByText(/Agents lose GitHub access/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(/still exists on GitHub/)
+    expect(await screen.findByRole('form', { name: 'Create a GitHub App' })).toBeInTheDocument()
   })
 })

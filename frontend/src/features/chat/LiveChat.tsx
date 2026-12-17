@@ -1,26 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Globe, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
 
+import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessage, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, postMessageWithFiles, type Attachment, type ServerMessage } from '@/lib/api'
+import { referencedPaths } from '@/lib/local-path'
+import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
+import { ReasoningEffortPicker } from './ReasoningEffortPicker'
 import { useDeleteConversation } from './use-delete-conversation'
-import type { ReplyPart } from './reply-parts'
+import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
 import { useLiveConversation, type PendingReply } from './useLiveConversation'
 
 /* The chat backed by the server: conversations, queued replies and their live stream. */
 
 const HINT = 'Agents can make mistakes. Sensitive actions always ask for approval.'
-const BUSY_HINT = 'Wait for the reply to finish before sending another message.'
+const BUSY_HINT = 'Wait for the reply to finish, or stop it, before sending another message.'
+const APPROVAL_HINT = 'The agent is waiting for your approval above. Approve, reject, or stop it to send another message.'
+const QUESTION_HINT = 'The agent asked you something above. Answer, skip, or stop it to send another message.'
 /** After this long without a worker picking the reply up, say so. */
 const SLOW_START_MS = 20_000
 
@@ -33,11 +39,30 @@ const titleFrom = (text: string) => {
 
 function toChatMessage(message: ServerMessage): ChatMessage {
   return message.role === 'assistant'
-    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at) }
+    ? { id: String(message.id), role: 'agent', text: message.content, time: timeLabel(message.created_at), stopped: message.stopped, failure: message.failure, usage: message.usage }
     : { id: String(message.id), role: 'user', text: message.content, time: timeLabel(message.created_at) }
 }
 
 const noop = () => {}
+
+const toolFiles = (parts: ReplyPart[] | null | undefined) => (parts ?? []).flatMap(part => (part.kind === 'tool' ? part.tool.files ?? [] : []))
+
+/** Every file in the conversation, so a reply can show the ones it names. */
+function conversationFiles(messages: ServerMessage[], turnParts: Record<number, ReplyPart[]>, pending: PendingReply | null): Attachment[] {
+  return [
+    ...messages.flatMap(message => [...(message.attachments ?? []), ...toolFiles(message.parts)]),
+    ...Object.values(turnParts).flatMap(toolFiles),
+    ...toolFiles(pending?.parts),
+  ]
+}
+
+/** A reply's files, less those it already shows in place with markdown. */
+function listedAttachments(message: ServerMessage) {
+  const files = message.attachments
+  if (!files?.length || message.role !== 'assistant') return files
+  const shown = referencedPaths(message.content)
+  return files.filter(file => !file.source_path || !shown.has(file.source_path))
+}
 
 /** Tool activity kept for an assistant message, found by the user message it answers. */
 function partsFor(turnParts: Record<number, ReplyPart[]>, messages: ServerMessage[], index: number) {
@@ -114,6 +139,8 @@ function statusText(reply: PendingReply, slow: boolean) {
       return `Attempt ${reply.attempt} failed. Retrying…`
     case 'streaming':
       return 'Writing…'
+    case 'approval':
+      return pendingApproval(reply.parts)?.tool === 'ask_user' ? 'Waiting for your answers' : 'Waiting for your approval'
   }
 }
 
@@ -132,7 +159,11 @@ function PendingReplyView({ reply }: { reply: PendingReply }) {
   return (
     <div className="flex flex-col" aria-busy="true">
       <ReplyParts parts={reply.parts} streaming />
-      {reply.phase === 'retrying' || slow ? (
+      {reply.phase === 'approval' ? (
+        <p role="status" className="sr-only">
+          {status}
+        </p>
+      ) : reply.phase === 'retrying' || slow ? (
         <p role="status" className="flex items-center gap-2 py-1 text-xs text-warning">
           <AlertTriangle className="size-3.5 shrink-0" />
           {status}
@@ -195,7 +226,8 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
 
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
-  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload } = useLiveConversation(id)
+  const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
+  const files = useMemo(() => conversationFiles(messages, turnParts, pending), [messages, turnParts, pending])
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -219,16 +251,7 @@ function Conversation({ id }: { id: number }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
-      <div className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-4 py-2.5">
-        <Globe className="size-[18px] shrink-0 text-muted-foreground" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h1 id="page-title" className="truncate text-sm font-medium">
-            {title}
-          </h1>
-          <p className="truncate text-xs text-muted-foreground">Web conversation</p>
-        </div>
-        <DeleteConversationButton id={id} title={title} busy={pending !== null} />
-      </div>
+      <PageHeader titleId="page-title" title={title} actions={<DeleteConversationButton id={id} title={title} busy={pending !== null} />} />
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
@@ -246,11 +269,18 @@ function Conversation({ id }: { id: number }) {
               </Button>
             </div>
           )}
-          {messages.map((message, i) => {
-            const parts = message.role === 'assistant' ? partsFor(turnParts, messages, i) : undefined
-            return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} />
-          })}
-          {pending && <PendingReplyView reply={pending} />}
+          <ReplyFilesProvider files={files}>
+            {messages.map((message, i) => {
+              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+              return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+            })}
+          </ReplyFilesProvider>
+          {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
+          {pending && (
+            <ReplyFilesProvider files={files} waiting>
+              <PendingReplyView reply={pending} />
+            </ReplyFilesProvider>
+          )}
           {failure && <TurnError message={failure} />}
         </div>
       </div>
@@ -267,11 +297,15 @@ function Conversation({ id }: { id: number }) {
       {noModel && !pending && <NoModelNotice />}
       <Composer
         onSend={send}
-        badge={<ModelPicker />}
+        allowFiles
+        badge={<ModelBadges />}
         placeholder="Message your agent…"
         hint={HINT}
         busy={pending !== null || load !== 'ready' || noModel}
-        busyHint={pending ? BUSY_HINT : noModel ? NO_MODEL_HINT : undefined}
+        busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+        // Stopping needs the reply's task, which exists once the message was accepted.
+        onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
+        stopping={stopping}
       />
     </div>
   )
@@ -286,17 +320,17 @@ function NewConversation() {
   const [error, setError] = useState('')
   const noModel = useAgentModelMissing(null)
 
-  async function start(text: string) {
+  async function start(text: string, files: File[] = []) {
     if (busy) return false
     setBusy(true)
     setError('')
     let conversationId: number | null = null
     try {
-      const title = titleFrom(text)
+      const title = titleFrom(text || files[0]?.name || 'Files')
       const conversation = await createConversation(title)
       conversationId = conversation.id
       add({ id: conversation.id, title, createdAt: conversation.created_at, updatedAt: new Date().toISOString() })
-      await postMessage(conversation.id, text)
+      await postMessageWithFiles(conversation.id, text, files)
       // The conversation view picks up the queued reply and streams it.
       navigate(`/chat/${conversation.id}`)
       return true
@@ -322,7 +356,7 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} badge={<ModelPicker />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      <Composer onSend={start} allowFiles badge={<ModelBadges />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }
@@ -343,4 +377,14 @@ export function LiveChat() {
   }
   // Remount per conversation so its stream and state never leak into another.
   return <Conversation key={id} id={id} />
+}
+
+/** The composer's model controls: which model answers, and how hard it thinks. */
+function ModelBadges() {
+  return (
+    <>
+      <ModelPicker />
+      <ReasoningEffortPicker />
+    </>
+  )
 }

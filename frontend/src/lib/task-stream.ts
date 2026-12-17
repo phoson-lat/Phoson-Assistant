@@ -1,4 +1,4 @@
-import { ApiError, openTaskEvents } from '@/lib/api'
+import { ApiError, openTaskEvents, type Attachment } from '@/lib/api'
 import { createSseParser } from '@/lib/sse'
 
 /*
@@ -9,10 +9,18 @@ import { createSseParser } from '@/lib/sse'
 
 export type TaskEvent =
   | { type: 'attempt.started'; attempt: number }
+  /** The run continues its attempt after the user decided on an approval. */
+  | { type: 'attempt.resumed'; attempt: number }
+  /** The run paused until the user approves or rejects this tool call. */
+  | { type: 'approval.requested'; attempt: number; approvalId: number; tool: string; callId: string; args?: string; argsTruncated?: boolean }
+  | { type: 'approval.decided'; attempt: number; approvalId: number; approved: boolean; answered?: boolean }
   | { type: 'assistant.delta'; attempt: number; content: string }
   | { type: 'assistant.completed'; attempt: number; content: string }
   | { type: 'attempt.failed'; attempt: number }
-  | { type: 'task.failed'; attempt: number; reason?: string }
+  /** `reason` is a code from the worker; `detail` is a short, redacted error message. */
+  | { type: 'task.failed'; attempt: number; reason?: string; detail?: string }
+  /** The user stopped the run. */
+  | { type: 'task.cancelled'; attempt: number }
   /** The model is still generating a tool call; `index` identifies it within the model turn. */
   | { type: 'tool.composing'; attempt: number; tool: string; index: number }
   | { type: 'tool.started'; attempt: number; tool: string; callId: string; index?: number; label?: string; args?: string; argsTruncated?: boolean }
@@ -28,11 +36,27 @@ export type TaskEvent =
       result?: string
       resultTruncated?: boolean
       error?: string
+      /** Files the call shared with the user (view_image, send_file). */
+      files?: Attachment[]
     }
 
-export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string }
+export type TaskOutcome = { status: 'completed'; content: string } | { status: 'failed'; reason?: string; detail?: string } | { status: 'cancelled' }
 
-const KNOWN = new Set(['attempt.started', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'tool.composing', 'tool.started', 'tool.completed'])
+const MAX_ATTEMPTS = 3
+
+/** What a failed run means for the user, from the worker's failure reason code and error detail. */
+export function describeFailure(reason?: string, detail?: string) {
+  const notRepeated = 'It was not retried so its actions are not repeated. Check what it did, then send your message again if needed.'
+  const message =
+    reason === 'lease_expired' ? 'The agent stopped responding before finishing. Send your message again to retry.'
+    : reason === 'stopped_after_tools' ? `The agent failed after using tools. ${notRepeated}`
+    : reason === 'interrupted_after_tools' ? `The agent was interrupted after using tools. ${notRepeated}`
+    : reason === 'timeout' ? `The agent timed out after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
+    : `The agent could not answer after ${MAX_ATTEMPTS} attempts. Send your message again to retry.`
+  return detail ? `${message} Last error: ${detail}` : message
+}
+
+const KNOWN = new Set(['attempt.started', 'attempt.resumed', 'approval.requested', 'approval.decided', 'assistant.delta', 'assistant.completed', 'attempt.failed', 'task.failed', 'task.cancelled', 'tool.composing', 'tool.started', 'tool.completed'])
 
 /** Waits before reconnecting; consecutive failures without new events back off up to the last delay. */
 const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000]
@@ -55,6 +79,15 @@ function optional<T extends 'string' | 'number'>(value: unknown, kind: T): (T ex
   return typeof value === kind ? (value as T extends 'string' ? string : number) : undefined
 }
 
+function sharedFiles(value: unknown): Attachment[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const files = value.filter(
+    (item): item is Attachment =>
+      typeof item === 'object' && item !== null && typeof item.id === 'number' && typeof item.filename === 'string' && typeof item.mime_type === 'string' && typeof item.size_bytes === 'number',
+  )
+  return files.length > 0 ? files : undefined
+}
+
 function parseEvent(type: string, data: string): TaskEvent | null {
   if (!KNOWN.has(type)) return null
   try {
@@ -62,8 +95,26 @@ function parseEvent(type: string, data: string): TaskEvent | null {
     const attempt = typeof payload.attempt === 'number' ? payload.attempt : 0
     const content = typeof payload.content === 'string' ? payload.content : ''
     const reason = typeof payload.reason === 'string' ? payload.reason : undefined
+    const detail = typeof payload.detail === 'string' && payload.detail ? payload.detail : undefined
     if (type === 'assistant.delta' || type === 'assistant.completed') return { type, attempt, content }
-    if (type === 'task.failed') return { type, attempt, reason }
+    if (type === 'task.failed') return { type, attempt, reason, detail }
+    if (type === 'task.cancelled') return { type, attempt }
+    if (type === 'approval.requested') {
+      if (typeof payload.approval_id !== 'number' || typeof payload.tool !== 'string' || typeof payload.call_id !== 'string') return null
+      return {
+        type,
+        attempt,
+        approvalId: payload.approval_id,
+        tool: payload.tool,
+        callId: payload.call_id,
+        args: optional(payload.args, 'string'),
+        argsTruncated: payload.args_truncated === true,
+      }
+    }
+    if (type === 'approval.decided') {
+      if (typeof payload.approval_id !== 'number' || typeof payload.approved !== 'boolean') return null
+      return { type, attempt, approvalId: payload.approval_id, approved: payload.approved, ...(payload.answered === true ? { answered: true } : {}) }
+    }
     if (type === 'tool.composing') {
       if (typeof payload.tool !== 'string' || typeof payload.index !== 'number') return null
       return { type, attempt, tool: payload.tool, index: payload.index }
@@ -89,9 +140,10 @@ function parseEvent(type: string, data: string): TaskEvent | null {
         result: optional(payload.result, 'string'),
         resultTruncated: payload.result_truncated === true,
         error: optional(payload.error, 'string'),
+        ...(sharedFiles(payload.files) ? { files: sharedFiles(payload.files) } : {}),
       }
     }
-    return { type: type as 'attempt.started' | 'attempt.failed', attempt }
+    return { type: type as 'attempt.started' | 'attempt.resumed' | 'attempt.failed', attempt }
   } catch {
     return null
   }
@@ -120,7 +172,8 @@ export async function followTask(taskId: number, onEvent: (event: TaskEvent) => 
         failures = 0
         onEvent(event)
         if (event.type === 'assistant.completed') outcome = { status: 'completed', content: event.content }
-        if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason }
+        if (event.type === 'task.failed') outcome = { status: 'failed', reason: event.reason, detail: event.detail }
+        if (event.type === 'task.cancelled') outcome = { status: 'cancelled' }
       })
       for (;;) {
         const { value, done } = await reader.read()

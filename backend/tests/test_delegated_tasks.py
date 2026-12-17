@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from backend.models.delegated_task import DelegatedTask
 from backend.models.worker_task import WorkerTask
 from backend.schemas.delegated_task import DelegatedTaskCreate
-from backend.tasks.scheduling import next_run_at, normalize_timezone, valid_cron
+from backend.tasks.scheduling import next_run_at, normalize_timezone, resolve_run_at, valid_cron
 from backend.tasks.service import derive_status, token_digest
 
 
@@ -31,12 +31,36 @@ class SchedulingUnitTests(unittest.TestCase):
             normalize_timezone("Mars/Olympus")
 
 
+class RunAtTests(unittest.TestCase):
+    def test_naive_run_at_is_read_in_the_task_timezone(self):
+        resolved = resolve_run_at(datetime(2026, 12, 24, 9, 0), "America/Mexico_City")
+        self.assertEqual(resolved, datetime(2026, 12, 24, 15, 0, tzinfo=timezone.utc))
+
+    def test_run_at_with_offset_keeps_its_instant(self):
+        aware = datetime.fromisoformat("2026-12-24T09:00:00+01:00")
+        self.assertEqual(resolve_run_at(aware, "America/Mexico_City"), datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc))
+
+
 class DelegatedTaskSchemaTests(unittest.TestCase):
+    def test_once_requires_run_at_and_accepts_timezone(self):
+        with self.assertRaises(ValidationError):
+            DelegatedTaskCreate(title="T", instructions="I", trigger_kind="once")
+        payload = DelegatedTaskCreate(title="T", instructions="I", trigger_kind="once",
+                                      run_at="2026-12-24T09:00", schedule_timezone="America/Mexico_City")
+        self.assertEqual(payload.run_at, datetime(2026, 12, 24, 9, 0))
+
+    def test_run_at_and_cron_are_exclusive_to_their_triggers(self):
+        with self.assertRaises(ValidationError):
+            DelegatedTaskCreate(title="T", instructions="I", trigger_kind="manual", run_at="2026-12-24T09:00")
+        with self.assertRaises(ValidationError):
+            DelegatedTaskCreate(title="T", instructions="I", trigger_kind="once", run_at="2026-12-24T09:00",
+                                schedule_cron="0 8 * * *")
+
     def test_manual_task_trims_values(self):
         payload = DelegatedTaskCreate(title="  Review PRs  ", instructions="  Check them  ")
         self.assertEqual(payload.title, "Review PRs")
         self.assertEqual(payload.instructions, "Check them")
-        self.assertEqual(payload.subagent_name, "Task assistant")
+        self.assertIsNone(payload.agent_id)
         self.assertEqual(payload.trigger_kind, "manual")
 
     def test_schedule_requires_valid_cron(self):
@@ -62,9 +86,10 @@ class DelegatedTaskSchemaTests(unittest.TestCase):
 
 
 class DelegatedTaskStatusTests(unittest.TestCase):
-    def task(self, trigger_kind="manual", enabled=True):
+    def task(self, trigger_kind="manual", enabled=True, next_run_at=None):
         return DelegatedTask(id=1, user_id=1, conversation_id=1, title="T", instructions="I",
-                             subagent_name="Task assistant", trigger_kind=trigger_kind, enabled=enabled)
+                             agent_id=1, trigger_kind=trigger_kind, enabled=enabled,
+                             next_run_at=next_run_at)
 
     def worker_task(self, status):
         return WorkerTask(id=1, conversation_id=1, message_id=1, status=status, attempts=1, payload={})
@@ -83,6 +108,9 @@ class DelegatedTaskStatusTests(unittest.TestCase):
 
     def test_manual_task_reports_latest_outcome(self):
         self.assertEqual(derive_status(self.task("manual"), [self.worker_task("done")]), "completed")
+        # A cancelled run ends a manual task; scheduled tasks keep waiting for their next run.
+        self.assertEqual(derive_status(self.task("manual"), [self.worker_task("cancelled")]), "cancelled")
+        self.assertEqual(derive_status(self.task("schedule"), [self.worker_task("cancelled")]), "scheduled")
         self.assertEqual(derive_status(self.task("manual"), [self.worker_task("failed")]), "failed")
 
     def test_disabled_task_is_paused_unless_an_execution_is_pending(self):
@@ -90,6 +118,13 @@ class DelegatedTaskStatusTests(unittest.TestCase):
         self.assertEqual(derive_status(self.task("webhook", enabled=False), []), "paused")
         self.assertEqual(derive_status(self.task("schedule", enabled=False), [self.worker_task("running")]), "running")
         self.assertEqual(derive_status(self.task("manual", enabled=False), [self.worker_task("queued")]), "queued")
+
+    def test_once_task_waits_then_reports_its_outcome(self):
+        upcoming = datetime(2026, 12, 24, 15, 0, tzinfo=timezone.utc)
+        self.assertEqual(derive_status(self.task("once", next_run_at=upcoming), []), "scheduled")
+        self.assertEqual(derive_status(self.task("once", enabled=False, next_run_at=upcoming), []), "paused")
+        self.assertEqual(derive_status(self.task("once"), [self.worker_task("done")]), "completed")
+        self.assertEqual(derive_status(self.task("once"), [self.worker_task("failed")]), "failed")
 
     def test_token_digest_is_stable_sha256(self):
         digest = token_digest("secret-token")

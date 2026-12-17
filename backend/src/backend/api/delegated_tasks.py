@@ -8,6 +8,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 
+from backend.worker_status import PENDING
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.conversation import Conversation, Message
@@ -46,8 +47,9 @@ def create_task(payload: DelegatedTaskCreate, user: CurrentUser = Depends(curren
         with SessionLocal.begin() as session:
             task, worker_tasks, webhook_token, webhook_path = create_delegated_task(session, user.id, payload)
             return task_view(task, worker_tasks, webhook_token=webhook_token, webhook_path=webhook_path)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid schedule or timezone")
+    except ValueError as exc:
+        # Service errors carry short, user-safe messages (invalid schedule, run time in the past).
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.get("/{task_id}", response_model=DelegatedTaskDetailView)
@@ -65,7 +67,17 @@ def update_task(task_id: int, payload: TaskUpdate, user: CurrentUser = Depends(c
         task = find_owned_task(session, task_id, user.id, for_update=True)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
-        if payload.enabled != task.enabled:
+        if payload.github_filter is not None:
+            if task.trigger_kind != "github":
+                raise HTTPException(status_code=422, detail="Only GitHub tasks have GitHub filters")
+            task.github_filter = payload.github_filter.model_dump()
+        if payload.enabled is not None and payload.enabled != task.enabled and task.trigger_kind == "once":
+            # A one-off task keeps its run time while paused; it cannot be resumed once that has passed.
+            if task.next_run_at is None:
+                raise HTTPException(status_code=409, detail="This one-time task has already run")
+            if payload.enabled and task.next_run_at <= utcnow():
+                raise HTTPException(status_code=409, detail="The scheduled time has passed; create a new task instead")
+        if payload.enabled is not None and payload.enabled != task.enabled:
             task.enabled = payload.enabled
             if task.trigger_kind == "schedule":
                 if payload.enabled:
@@ -89,7 +101,7 @@ def delete_task(task_id: int, user: CurrentUser = Depends(current_user)):
             raise HTTPException(status_code=404, detail="Task not found")
         pending = session.scalar(select(WorkerTask.id).where(
             WorkerTask.conversation_id == task.conversation_id,
-            WorkerTask.status.in_(("queued", "running")),
+            WorkerTask.status.in_(PENDING),
         ).limit(1))
         if pending is not None:
             raise HTTPException(status_code=409, detail="Task has a pending execution")
