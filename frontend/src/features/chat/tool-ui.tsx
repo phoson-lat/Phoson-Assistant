@@ -11,7 +11,7 @@ import { AttachmentPreview } from './attachments'
 import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { approvalDetails, errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -248,6 +248,7 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
   const status = approval.status === 'pending' ? (decided ?? 'pending') : approval.status
   const { verb, icon: Icon } = toolPresentation(approval.tool)
   const detail = toolDetail(approval.tool, approval.args, approval.argsTruncated)
+  const details = approvalDetails(approval.tool, approval.args, approval.argsTruncated)
   // A sandbox command as root: always asked, whatever the tool's policy.
   const asRoot = parseArgs(approval.args, approval.argsTruncated)?.as_root === true
 
@@ -292,6 +293,16 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
           </p>
           {asRoot && <p className="mt-1 text-xs text-muted-foreground">Runs with full control of the sandbox. Approve only if you expect it.</p>}
           {detail && <p className="mt-1 break-words rounded-md bg-[var(--phoson-surface-2)] px-2 py-1 font-mono text-[0.72rem] text-muted-foreground">{detail}</p>}
+          {details.length > 0 && (
+            <dl aria-label="What it will do" tabIndex={0} className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
+              {details.map(({ label, text }) => (
+                <div key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="mt-0.5 whitespace-pre-wrap break-words">{text}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

@@ -48,7 +48,7 @@ function ToolRow({ tool, saving, onChange }: { tool: AgentTool; saving: boolean;
       {tool.locked ? (
         <span className="self-start rounded-lg border border-[var(--phoson-hairline)] px-2.5 py-1 text-xs text-warning sm:self-auto">Ask</span>
       ) : (
-        <Segmented<ToolPolicy> label={`Policy for ${tool.label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" />
+        <Segmented<ToolPolicy> label={`Policy for ${tool.label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" disabled={saving} />
       )}
     </li>
   )

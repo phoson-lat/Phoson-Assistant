@@ -16,7 +16,7 @@ export function localPath(target: string | null | undefined): string | null {
     if (path.startsWith(prefix)) path = path.slice(prefix.length)
   }
   try {
-    path = decodeURI(path)
+    path = decodeURIComponent(path)
   } catch {
     // Keep it as written.
   }

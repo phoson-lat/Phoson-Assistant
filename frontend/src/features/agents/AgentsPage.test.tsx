@@ -183,4 +183,20 @@ describe('AgentsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     await waitFor(() => expect(screen.getByLabelText('Memory')).toHaveValue('Notes v2'))
   })
+
+  it('never offers one agent the notes of another when loading fails', async () => {
+    mockServer({
+      'GET /api/agents': { status: 200, body: [primary, reviewer, writer] },
+      'GET /api/agents/3/memory': { status: 200, body: { content: 'Writer notes', version: 1, updated_at: at, limit: 12000 } },
+      'GET /api/agents/2/memory': { status: 500, body: { detail: 'Database is down' } },
+    })
+    renderAt('/agents', '/agents', <AgentsPage />)
+    await screen.findByRole('listitem', { name: 'Writer' })
+    fireEvent.click(screen.getByRole('button', { name: 'Memory of Writer' }))
+    expect(await screen.findByLabelText('Memory')).toHaveValue('Writer notes')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Memory of Reviewer' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database is down')
+    expect(screen.queryByLabelText('Memory')).not.toBeInTheDocument()
+  })
 })

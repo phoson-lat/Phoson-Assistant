@@ -190,11 +190,15 @@ function MemoryDialog({ agent, onOpenChange, onSaved }: { agent?: Agent; onOpenC
   useEffect(() => {
     if (!agent) return
     const abort = new AbortController()
+    // Never leave another agent's notes on screen: saving them would overwrite this one's.
+    setMemory(null)
+    setDraft('')
     setState('loading')
     setError('')
     setStale(false)
     getAgentMemory(agent.id, abort.signal)
       .then(loaded => {
+        if (abort.signal.aborted) return
         setMemory(loaded)
         setDraft(loaded.content)
         setState('ready')

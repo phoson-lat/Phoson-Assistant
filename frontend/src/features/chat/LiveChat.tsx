@@ -44,6 +44,7 @@ function toChatMessage(message: ServerMessage): ChatMessage {
 }
 
 const noop = () => {}
+const NO_FILES: Attachment[] = []
 
 const toolFiles = (parts: ReplyPart[] | null | undefined) => (parts ?? []).flatMap(part => (part.kind === 'tool' ? part.tool.files ?? [] : []))
 
@@ -54,6 +55,27 @@ function conversationFiles(messages: ServerMessage[], turnParts: Record<number, 
     ...Object.values(turnParts).flatMap(toolFiles),
     ...toolFiles(pending?.parts),
   ]
+}
+
+/**
+ * The files each saved message may name: its own version of a path first, then the latest
+ * one shared before it, then any other. Without this, a later report.txt would replace an
+ * earlier one in the replies that showed it.
+ */
+function filesByMessage(messages: ServerMessage[], turnParts: Record<number, ReplyPart[]>): Map<number, Attachment[]> {
+  const own = messages.map((message, i) => [
+    ...(message.attachments ?? []),
+    ...toolFiles(message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : message.parts),
+  ])
+  const all = own.flat()
+  const result = new Map<number, Attachment[]>()
+  const earlier: Attachment[] = []
+  messages.forEach((message, i) => {
+    earlier.push(...own[i])
+    // The last file listed for a path wins.
+    if (message.role === 'assistant') result.set(message.id, [...all, ...earlier])
+  })
+  return result
 }
 
 /** A reply's files, less those it already shows in place with markdown. */
@@ -228,6 +250,7 @@ function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
   const files = useMemo(() => conversationFiles(messages, turnParts, pending), [messages, turnParts, pending])
+  const messageFiles = useMemo(() => filesByMessage(messages, turnParts), [messages, turnParts])
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
@@ -269,12 +292,14 @@ function Conversation({ id }: { id: number }) {
               </Button>
             </div>
           )}
-          <ReplyFilesProvider files={files}>
-            {messages.map((message, i) => {
-              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-              return <Message key={message.id} message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
-            })}
-          </ReplyFilesProvider>
+          {messages.map((message, i) => {
+            const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+            return (
+              <ReplyFilesProvider key={message.id} files={messageFiles.get(message.id) ?? NO_FILES}>
+                <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+              </ReplyFilesProvider>
+            )
+          })}
           {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
           {pending && (
             <ReplyFilesProvider files={files} waiting>
