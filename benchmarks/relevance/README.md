@@ -13,7 +13,8 @@ might be given, on CPU, the way the relevance gate would run on a small server.
   - **Objective** criteria (paths, labels, title prefix) get their truth from the event's metadata.
   - **Semantic** criteria (security, performance, defects, breaking changes) use
     `data/labels_semantic.jsonl`: proposed by a model, one judgment per event, to be reviewed by a person.
-    Pairs labelled `unsure` are left out.
+    Pairs labelled `unsure` are left out. The file stays local; without it the report covers the
+    objective criteria only.
 - Re-run with real traffic once webhooks have filled `github_deliveries.summary`.
 
 ## Scorers
