@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Phoson Assistant are documented in this file.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- Persistent agents with per-agent provider/model overrides and versioned Markdown memory notes.
+- Delegated tasks with manual, cron, one-time, webhook, and GitHub pull request triggers.
+- GitHub App manifest setup, installation sync, signed webhooks, delivery summaries, and PR review tools.
+- Telegram bot integration for chat, file sharing, notifications, and inline approval/question buttons.
+- Approval system for sensitive tool calls and in-thread agent questions.
+- Spend visibility: token usage and estimated cost tracking per call, run, and agent.
+- Isolated sandbox container with internet access and optional host-sandbox mode (`SANDBOX_HOST_MODE=true`).
+- Production Docker Compose stack with Caddy automatic TLS on port 443, automatic Alembic migrations on startup, production `backend/Dockerfile`, and required secret checks.
+- In-memory sliding-window rate limiting on login, webhooks, and task creation.
+- Migration graph unit test and PostgreSQL round-trip integration test (`test_migrations.py`, `test_migrations_integration.py`).
+- Colored interactive CLI (`backend.cli`) and `install.sh` installer using the Phoson-Web braille ASCII logo and violet palette.
+- MIT `LICENSE` and deployment guide (`docs/deployment.md`).
+
+### Changed
+- Bumped `phoson-engine-minimal` from `0.66.0` to `0.74.0` (resolving OpenRouter usage reporting).
+- Removed mock delivery settings and upcoming-channel placeholders from `ChannelsPage`; cleared `PREVIEW_SECTIONS`.
+- Kept existing loggers enabled in Alembic `fileConfig` (`disable_existing_loggers=False`).
