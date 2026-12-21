@@ -143,6 +143,42 @@ class FormatTests(unittest.TestCase):
         for piece in split(code, size=1500):
             self.assertEqual(piece.count("```") % 2, 0, piece[:40])
 
+    def test_a_long_line_of_code_is_cut_and_nothing_is_lost(self):
+        from backend.telegram.format import split
+        for opener in ("```", "```json"):
+            for before in ("", "Intro:\n"):
+                pieces = split(f"{before}{opener}\n{'x' * 9000}\n```", size=3500)
+                self.assertLess(len(pieces), 7)
+                self.assertEqual(sum(piece.count("x") for piece in pieces), 9000)
+                self.assertTrue(all(len(piece) <= 3520 and piece.count("```") % 2 == 0 for piece in pieces))
+
+
+class MessageSizeTests(unittest.TestCase):
+    def test_html_is_never_cut_but_plain_text_is(self):
+        from unittest.mock import patch
+        from backend.telegram.client import BotApi
+        sent = []
+        api = BotApi("token")
+        self.addCleanup(api.close)
+        with patch.object(api, "call", side_effect=lambda method, **params: sent.append(params["text"])):
+            api.send_message(1, "&lt;" * 2000, parse_mode="HTML")
+            api.edit_message_text(1, 2, "&lt;" * 2000, parse_mode="HTML")
+            api.send_message(1, "x" * 5000)
+        self.assertEqual([len(text) for text in sent], [8000, 8000, 4096])
+
+    def test_the_largest_notices_fit_in_one_message(self):
+        from types import SimpleNamespace
+        from backend.telegram import notices
+        option = {"id": "o", "label": "L" * 100, "description": "<" * 300}
+        question = {"id": "q", "header": "H" * 60, "question": "?" * 1000, "options": [option] * 6, "multi_select": False, "allow_other": True}
+        for tool, args in (("ask_user", {"questions": [question] * 4}), ("ask_user", {"questions": [question]}),
+                           ("github_review_verdict", {"repository": "o/r", "number": 1, "verdict": "approve", "body": "<" * 20000})):
+            approval = SimpleNamespace(id=1, tool_name=tool, args=args, status="rejected", answer=None)
+            text = notices.decided_text(approval, "A" * 80, "T" * 200, " in the web app")
+            self.assertLess(notices._visible(text), 4096, tool)
+        self.assertIn('"verdict": "approve"', text)
+        self.assertIn("open the web app", text)
+
 
 class FileTests(unittest.TestCase):
     def test_the_largest_photo_or_the_document_is_picked(self):

@@ -30,7 +30,8 @@ SEED = 7
 
 def labels(events: list[dict]) -> dict[tuple[str, str], int]:
     """(criterion, event id) → 1/0, leaving out excluded and 'unsure' pairs."""
-    semantic = {row["id"]: row for row in map(json.loads, (DATA / "labels_semantic.jsonl").open())}
+    path = DATA / "labels_semantic.jsonl"  # optional: without it only objective criteria are reported
+    semantic = {row["id"]: row for row in map(json.loads, path.open())} if path.exists() else {}
     out = {}
     for event in events:
         for criterion in CRITERIA:

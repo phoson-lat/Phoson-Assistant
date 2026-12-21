@@ -114,7 +114,9 @@ def split(markdown: str, size: int = CHUNK) -> list[str]:
     for block in blocks:
         while len(block) > size:  # A single huge block: cut it by lines, then hard.
             cut = block.rfind("\n", 0, size)
-            cut = cut if cut > 0 else size
+            # Cutting right after an opening fence would move no code, and never end.
+            opener = block.find("\n") if _FENCE.match(block) else 0
+            cut = cut if cut > opener else size
             if piece:
                 pieces.append(piece)
                 piece = ""

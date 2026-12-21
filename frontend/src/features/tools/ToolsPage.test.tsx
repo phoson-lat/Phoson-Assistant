@@ -47,4 +47,22 @@ describe('ToolsPage', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Policy for Submit reviews' })).not.toBeInTheDocument()
     expect(screen.getByText('Always asks')).toBeInTheDocument()
   })
+
+  it('takes one change at a time for each tool', async () => {
+    let answer = () => {}
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json([tool('bash', 'Run commands', 'Sandbox'), tool('update_memory', 'Update memory', 'Memory')])
+      await new Promise<void>(resolve => (answer = resolve))
+      return json(tool('bash', 'Run commands', 'Sandbox', 'ask'))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/tools', '/tools', <ToolsPage />)
+    const group = await screen.findByRole('radiogroup', { name: 'Policy for Run commands' })
+    fireEvent.click(within(group).getByRole('radio', { name: 'Ask' }))
+    expect(within(group).getByRole('radio', { name: 'Deny' })).toBeDisabled()
+    expect(within(screen.getByRole('radiogroup', { name: 'Policy for Update memory' })).getByRole('radio', { name: 'Deny' })).toBeEnabled()
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+    answer()
+    await waitFor(() => expect(within(group).getByRole('radio', { name: 'Deny' })).toBeEnabled())
+  })
 })

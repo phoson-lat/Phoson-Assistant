@@ -461,6 +461,25 @@ describe('TasksPage', () => {
     expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ github_filter: { ...filter, repositories: ['octo/api'], include_drafts: true } })
   })
 
+  it('keeps the repositories of other accounts when one fails to load', async () => {
+    const filter = { repositories: ['acme/site', 'octo/gone'], base_branches: [], labels: [], ignore_authors: [], include_drafts: false, ignore_bots: true, mentions: true }
+    const task: DelegatedTask = { ...baseTask, id: 8, title: 'PR reviews', trigger_kind: 'github', status: 'listening', github_filter: filter }
+    mockServer({
+      'GET /api/tasks': { status: 200, body: [task] },
+      'GET /api/tasks/8': { status: 200, body: { ...task, executions: [] } },
+      'GET /api/github': { status: 200, body: { app: { slug: 'phoson-bot' }, installations: [{ id: 9, account_login: 'octo', suspended: false }, { id: 10, account_login: 'acme', suspended: false }], deliveries: [] } },
+      'GET /api/github/installations/9/repositories': { status: 200, body: [{ full_name: 'octo/api', private: false, default_branch: 'main', html_url: '' }] },
+      'GET /api/github/installations/10/repositories': { status: 502, body: { detail: 'GitHub is down' } },
+    })
+    renderAt('/tasks', '/tasks', <TasksPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /PR reviews/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit filters' }))
+    expect(await screen.findByLabelText('octo/api')).toBeInTheDocument()
+    expect(screen.getByText(/Could not load the repositories of acme/)).toBeInTheDocument()
+    expect(screen.getByLabelText('acme/site (could not be checked)')).toBeChecked()
+    expect(screen.getByLabelText('octo/gone (no longer reachable)')).toBeChecked()
+  })
+
   it('shows an error and retries loading', async () => {
     let first = true
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

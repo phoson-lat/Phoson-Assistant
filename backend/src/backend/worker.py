@@ -44,7 +44,7 @@ from backend.integrations.engine.approval import (
 from backend.integrations.engine.questions import ASK_USER, SKIPPED_RESULT, format_answers, normalize_questions
 from backend.integrations.engine.turns import EDIT_ARGS_PREVIEW_CHARS, EDIT_TOOLS, clip_result
 from backend.models.approval import Approval
-from backend.tasks.cancel import finish_cancelled, streamed_text
+from backend.tasks.cancel import finish_cancelled, ran_tools as task_ran_tools, streamed_text
 from backend.tasks.service import enqueue_message
 from backend.usage import record_usage
 
@@ -61,6 +61,7 @@ RETRY_DELAYS = (10, 60)
 # is not migrated or reachable yet) before trying again.
 LOOP_ERROR_BACKOFF = 5.0
 FAILURE_DETAIL_CHARS = 300
+INTERRUPTED = "The worker stopped before finishing this reply."
 # How often a running attempt checks whether the user stopped it.
 CANCEL_POLL_SECONDS = 0.25
 _SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|secret)\s*[=:]\s*\S+)", re.IGNORECASE)
@@ -81,6 +82,11 @@ def _event(session: Any, task_id: int, attempt: int, kind: str, data: dict) -> N
                           attempt=attempt, type=kind, data=data))
 
 
+def _has_resume():
+    # A JSON column can hold SQL NULL or a JSON null; only an object is a saved run.
+    return func.jsonb_typeof(WorkerTask.resume) == "object"
+
+
 def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None:
     """Atomically claim the oldest eligible task, preserving conversation order."""
     token = uuid.uuid4().hex
@@ -98,9 +104,17 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
         ).with_for_update(skip_locked=True)).all()
         for expired in expired_final:
             reason = "lease_expired" if expired.attempts >= MAX_ATTEMPTS else "interrupted_after_tools"
+            if task_ran_tools(session, expired):
+                # Like any failure after tools: keep what its events recorded as the reply.
+                message = Message(conversation_id=expired.conversation_id, role="assistant", content=streamed_text(session, expired),
+                                  turn=(expired.resume or {}).get("turn") or None, failure=INTERRUPTED)
+                session.add(message)
+                session.flush()
+                link_run_files(session, expired.id, message.id)
             _event(session, expired.id, expired.attempts, "task.failed", {"reason": reason})
             logger.warning("WorkerTask lease expired task_id=%s attempt=%s reason=%s", expired.id, expired.attempts, reason)
             expired.status = "failed"
+            expired.resume = None
             expired.claim_token = None
             expired.lease_expires_at = None
         # A run the user stopped whose worker died before saving it: keep what its events recorded.
@@ -109,18 +123,18 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
         ).with_for_update(skip_locked=True)).all():
             finish_cancelled(session, abandoned, text=streamed_text(session, abandoned), turn=None, was_running=True)
         # Correlated form: a task is eligible only if no earlier nonterminal task
-        # in the same conversation exists. Retry-exhausted tasks are terminal.
+        # in the same conversation exists, whatever attempt that one is on.
         earlier = WorkerTask.__table__.alias("earlier_task")
         earlier_pending = exists(select(earlier.c.id).where(
             earlier.c.conversation_id == WorkerTask.conversation_id,
             earlier.c.message_id < WorkerTask.message_id,
             earlier.c.status.notin_(tuple(FINISHED)),
-            earlier.c.attempts < MAX_ATTEMPTS,
         ))
         candidate = select(WorkerTask.id).where(
             (((WorkerTask.status == "queued") & (WorkerTask.retry_after.is_(None) | (WorkerTask.retry_after <= func.now())))
              | ((WorkerTask.status == "running") & (WorkerTask.lease_expires_at < func.now()))),
-            WorkerTask.attempts < MAX_ATTEMPTS,
+            # A decided approval continues its attempt, so it runs even when that was the last one.
+            (WorkerTask.attempts < MAX_ATTEMPTS) | ((WorkerTask.status == "queued") & _has_resume()),
             ~earlier_pending,
         ).order_by(WorkerTask.created_at, WorkerTask.id).with_for_update(skip_locked=True).limit(1)
         task_id = session.scalar(candidate)
@@ -423,6 +437,8 @@ _MARKDOWN_TARGET_RE = re.compile(r"!?\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"
 _URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 REPLY_FILES_CALL_ID = "reply"
 MAX_REPLY_FILES = 20
+# The reply is saved without the files that take longer than this to copy.
+REPLY_FILES_TIMEOUT = 60.0
 
 
 def reply_file_paths(text: str) -> list[str]:
@@ -450,6 +466,12 @@ def _shared_paths(task_id: int) -> set[str]:
             MessageAttachment.worker_task_id == task_id, MessageAttachment.source_path.is_not(None))))
 
 
+def _holds_claim(task_id: int, token: str) -> bool:
+    with SessionLocal() as session:
+        return session.scalar(select(WorkerTask.id).where(
+            WorkerTask.id == task_id, WorkerTask.claim_token == token, WorkerTask.status == "running")) is not None
+
+
 def _share_reply_files(task_id: int, token: str, text: str) -> None:
     """Copy the sandbox files the reply shows or links into the chat, once each."""
     paths = reply_file_paths(text)
@@ -459,6 +481,8 @@ def _share_reply_files(task_id: int, token: str, text: str) -> None:
     for path in paths:
         if path in done or _is_user_attachment(task_id, path):
             continue
+        if not _holds_claim(task_id, token):
+            return  # The user stopped the run, or it was saved without waiting for the rest.
         try:
             _share_file(task_id, token, "send_file", REPLY_FILES_CALL_ID, {"path": path})
         except Exception:  # noqa: BLE001 - the reply is saved without the file
@@ -568,9 +592,8 @@ def _suspend(task_id: int, token: str, request: dict, turn: list, text: str, age
                             args=args)
         session.add(approval)
         session.flush()
-        # Questions are shown whole so the user can answer them; their size is bounded.
-        limit = MAX_APPROVAL_ARGS_CHARS if approval.tool_name == ASK_USER else TOOL_ARGS_PREVIEW_CHARS
-        preview, truncated = _preview(args, limit)
+        # Shown whole, so the user knows what they decide on; the size is bounded above.
+        preview, truncated = _preview(args, 2 * MAX_APPROVAL_ARGS_CHARS)
         _event(session, task_id, task.attempts, "approval.requested", {
             "approval_id": approval.id, "tool": approval.tool_name, "call_id": approval.call_id,
             "args": preview, "args_truncated": truncated})
@@ -820,7 +843,23 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 chunks.append(delta)
                 segment.append(delta)
 
-        work = asyncio.create_task(collect())
+        async def run():
+            await collect()
+            if requested:
+                return
+            segment.clear()  # The finished reply is in the runtime's own turn.
+            # Part of the run, so stopping it and renewing its lease still work, but within
+            # its deadline: slow files must not fail a reply that is already written.
+            budget = REPLY_FILES_TIMEOUT
+            if timeout:
+                budget = min(budget, max(0.0, started + timeout - 1 - time.monotonic()))
+            try:
+                await asyncio.wait_for(asyncio.to_thread(_share_reply_files, task_id, token, "".join(chunks)), timeout=budget)
+            except TimeoutError:
+                logger.warning("Saving the reply without all its files: copying them took too long task_id=%s", task_id)
+
+        started = time.monotonic()
+        work = asyncio.create_task(run())
 
         async def watch():
             # Stop the agent where it is, as soon as the user asks: mid-sentence or mid-tool.
@@ -875,7 +914,6 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):
                 logger.info("WorkerTask stopped by the user task_id=%s", task_id)
             return True
-        await asyncio.to_thread(_share_reply_files, task_id, token, response)
         if await asyncio.to_thread(_complete, task_id, token, conversation_id, response, turn):
             logger.info("WorkerTask completed task_id=%s", task_id)
         elif await asyncio.to_thread(_finish_stopped, task_id, token, response, turn):

@@ -141,8 +141,10 @@ export function Segmented<T extends string>({
   onChange,
   label,
   size = 'sm',
+  disabled = false,
 }: {
   value: T
+  disabled?: boolean
   options: { value: T; label: string; tone?: string }[]
   onChange: (value: T) => void
   label: string
@@ -158,6 +160,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
               'rounded-md px-2.5 transition-colors',

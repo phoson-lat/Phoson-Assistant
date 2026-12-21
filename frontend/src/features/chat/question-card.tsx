@@ -22,6 +22,9 @@ function questionsOf(approval: ApprovalAsk): { title: string; questions: Questio
   return { title: typeof args.title === 'string' ? args.title : '', questions: args.questions as Question[] }
 }
 
+// The agent picks the ids, so one may be "constructor": only own properties are answers.
+const answerIn = (answers: Record<string, Answer>, id: string): Answer => (Object.hasOwn(answers, id) ? answers[id] : { selected: [], other: '' })
+
 export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
   const asked = questionsOf(approval)
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
@@ -32,15 +35,15 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
   const status = approval.status === 'pending' ? (decided ?? 'pending') : approval.status
   const pending = status === 'pending'
 
-  const answerOf = (id: string): Answer => answers[id] ?? { selected: [], other: '' }
+  const answerOf = (id: string) => answerIn(answers, id)
   const choose = (question: Question, optionId: string) =>
     setAnswers(current => {
-      const answer = current[question.id] ?? { selected: [], other: '' }
+      const answer = answerIn(current, question.id)
       const on = answer.selected.includes(optionId)
       const selected = question.multi_select ? (on ? answer.selected.filter(id => id !== optionId) : [...answer.selected, optionId]) : on ? [] : [optionId]
       return { ...current, [question.id]: { ...answer, selected } }
     })
-  const write = (question: Question, other: string) => setAnswers(current => ({ ...current, [question.id]: { ...(current[question.id] ?? { selected: [] }), other } }))
+  const write = (question: Question, other: string) => setAnswers(current => ({ ...current, [question.id]: { ...answerIn(current, question.id), other } }))
   const answeredAny = Object.values(answers).some(answer => answer.selected.length > 0 || answer.other.trim())
 
   async function send(kind: 'answer' | 'skip') {

@@ -23,7 +23,7 @@ export const DEFAULT_GITHUB_FILTER: GitHubFilter = {
 
 const splitList = (text: string) => text.split(',').map(item => item.trim()).filter(Boolean)
 
-type Load = { state: 'loading' } | { state: 'ready'; slug: string; repositories: GitHubRepository[] } | { state: 'no-app' } | { state: 'error'; message: string }
+type Load = { state: 'loading' } | { state: 'ready'; slug: string; repositories: GitHubRepository[]; failed: string[] } | { state: 'no-app' } | { state: 'error'; message: string }
 
 /** The repositories the app can reach, across its active installations. */
 function useGitHubRepositories() {
@@ -34,9 +34,14 @@ function useGitHubRepositories() {
       .then(async status => {
         const installations = status.installations.filter(item => !item.suspended)
         if (!status.app || installations.length === 0) return setLoad({ state: 'no-app' })
-        const lists = await Promise.all(installations.map(item => listGitHubRepositories(item.id, controller.signal)))
-        const repositories = lists.flat().sort((a, b) => a.full_name.localeCompare(b.full_name))
-        setLoad({ state: 'ready', slug: status.app.slug, repositories })
+        // One account that fails must not hide the repositories of the others.
+        const results = await Promise.allSettled(installations.map(item => listGitHubRepositories(item.id, controller.signal)))
+        if (controller.signal.aborted) return
+        const failures = results.filter(result => result.status === 'rejected')
+        if (failures.length === results.length) throw failures[0].reason
+        const repositories = results.flatMap(result => (result.status === 'fulfilled' ? result.value : [])).sort((a, b) => a.full_name.localeCompare(b.full_name))
+        const failed = installations.filter((_, i) => results[i].status === 'rejected').map(item => item.account_login)
+        setLoad({ state: 'ready', slug: status.app.slug, repositories, failed })
       })
       .catch(error => {
         if (!controller.signal.aborted) setLoad({ state: 'error', message: error instanceof Error ? error.message : 'Could not load GitHub.' })
@@ -111,6 +116,7 @@ export function GitHubTriggerFields({ value, onChange }: { value: GitHubFilter; 
   }
   // Repositories saved on the task that the app no longer reaches still show, so they can be removed.
   const known = new Set(load.repositories.map(repository => repository.full_name.toLowerCase()))
+  const unloaded = (name: string) => load.failed.some(account => name.toLowerCase().startsWith(`${account.toLowerCase()}/`))
   const missing = value.repositories.filter(name => !known.has(name.toLowerCase()))
   return (
     <div className="space-y-3">
@@ -128,10 +134,15 @@ export function GitHubTriggerFields({ value, onChange }: { value: GitHubFilter; 
           {missing.map(name => (
             <label key={name} className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
               <input type="checkbox" checked onChange={() => toggleRepository(name)} className="size-3.5 accent-[var(--violet)]" />
-              {name} <span className="font-sans">(no longer reachable)</span>
+              {name} <span className="font-sans">({unloaded(name) ? 'could not be checked' : 'no longer reachable'})</span>
             </label>
           ))}
         </div>
+        {load.failed.length > 0 && (
+          <p role="status" className="text-xs text-warning">
+            Could not load the repositories of {load.failed.join(', ')}. The ones already picked are kept.
+          </p>
+        )}
       </fieldset>
       <p className="text-xs text-muted-foreground">
         Wakes on pull requests that open, reopen, leave draft or get new commits, in the repositories above.

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderAt } from '@/test/render'
 import { openSseResponse, sse, sseResponse } from '@/test/sse'
+import { FileViewerPanel, FileViewerProvider } from '@/features/files/file-viewer'
 import ChatPage from './ChatPage'
 
 type Reply = Response | { status: number; body: unknown } | (() => Response)
@@ -235,6 +236,29 @@ describe('LiveChat', () => {
     fireEvent.click(tools)
     expect(screen.getByText('· ls -la')).toBeInTheDocument()
     expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
+  })
+
+  it('opens the version of a file each reply shared', async () => {
+    rememberConversation()
+    const report = (id: number) => ({ id, filename: 'report.txt', mime_type: 'text/plain', size_bytes: 3, source_path: 'report.txt' })
+    const fetchMock = mockServer({
+      'GET /api/conversations/7/messages': ok([
+        userMessage(11, 'Report'),
+        { ...agentMessage(12, 'See [first](report.txt)'), attachments: [report(951)] },
+        userMessage(13, 'Again'),
+        { ...agentMessage(14, 'See [second](report.txt)'), attachments: [report(952)] },
+        userMessage(15, 'Which one?'),
+        agentMessage(16, 'The [latest](report.txt)'),
+      ]),
+      'GET /api/users/me/attachments/951': () => new Response('one'),
+      'GET /api/users/me/attachments/952': () => new Response('two'),
+    })
+    renderAt('/chat/7', '/chat/:threadId?', <FileViewerProvider><ChatPage /><FileViewerPanel /></FileViewerProvider>)
+    const opened = () => fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('attachments'))
+    fireEvent.click(await screen.findByRole('button', { name: 'first' }))
+    await waitFor(() => expect(opened()).toEqual(['/api/users/me/attachments/951']))
+    fireEvent.click(screen.getByRole('button', { name: 'latest' }))
+    await waitFor(() => expect(opened().at(-1)).toBe('/api/users/me/attachments/952'))
   })
 
   it('shows what each reply used, with the detail a click away', async () => {

@@ -18,6 +18,25 @@ describe('ApprovalCard', () => {
   it('shows plain commands without the root warning', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'ls' }) }]} />)
     expect(screen.queryByText('as root')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('What it will do')).not.toBeInTheDocument()
+  })
+
+  it('shows the verdict and the whole review before asking', () => {
+    const body = `Fix billing.\n${'Long reason. '.repeat(400)}THE END`
+    const verdict = (value: string): ApprovalAsk => ({ id: 2, tool: 'github_review_verdict', callId: 'c2', status: 'pending', args: JSON.stringify({ repository: 'octo/api', number: 4, verdict: value, body }) })
+    const { unmount } = render(<ReplyParts parts={[{ kind: 'approval', approval: verdict('request_changes') }]} />)
+    expect(screen.getByText('octo/api#4')).toBeInTheDocument()
+    const details = screen.getByLabelText('What it will do')
+    expect(within(details).getByText('Request changes')).toBeInTheDocument()
+    expect(within(details).getByText(/^Fix billing[^]*THE END$/)).toBeInTheDocument()
+    unmount()
+    render(<ReplyParts parts={[{ kind: 'approval', approval: verdict('approve') }]} />)
+    expect(within(screen.getByLabelText('What it will do')).getByText('Approve')).toBeInTheDocument()
+  })
+
+  it('shows the part of a long command its summary cuts off', () => {
+    render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: `echo ${'x'.repeat(100)} && rm -rf out` }) }]} />)
+    expect(within(screen.getByLabelText('What it will do')).getByText(/rm -rf out$/)).toBeInTheDocument()
   })
 })
 
@@ -127,5 +146,19 @@ describe('File edits', () => {
     fireEvent.click(diff)
     expect(screen.getByText('print("bye")')).toBeInTheDocument()
     expect(screen.getByText('old_content not found in a.ts')).toBeInTheDocument()
+  })
+
+  it('takes ids that are also names of object properties', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 4, status: 'answered' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const entry = (id: string, label: string) => ({ id, header: id, question: `${id}?`, options: [{ id: 'a', label }], multi_select: false, allow_other: false })
+    const approval: ApprovalAsk = { id: 4, tool: 'ask_user', callId: 'q1', status: 'pending', args: JSON.stringify({ title: 'T', questions: [entry('constructor', 'One'), entry('__proto__', 'Two')] }) }
+    render(<ReplyParts parts={[{ kind: 'approval', approval }]} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'One' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Two' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send answers' }))
+    expect(await screen.findByText('You answered')).toBeInTheDocument()
+    const body = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body
+    expect(body).toBe('{"answers":{"constructor":{"selected":["a"],"other":""},"__proto__":{"selected":["a"],"other":""}}}')
   })
 })

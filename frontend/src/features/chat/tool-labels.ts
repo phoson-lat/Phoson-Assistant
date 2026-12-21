@@ -124,6 +124,29 @@ export function toolDetail(name: string, args: string | undefined, truncated: bo
   return clip(parts.join(' '))
 }
 
+/**
+ * Everything a call would do that its one-line detail leaves out, for the user to read
+ * before approving it. The text is whole: what is hidden cannot be consented to.
+ */
+export function approvalDetails(name: string, args: string | undefined, truncated: boolean | undefined): { label: string; text: string }[] {
+  const parsed = parseArgs(args, truncated)
+  const detail = toolDetail(name, args, truncated)
+  if (!parsed) return args && args !== detail ? [{ label: 'Call', text: args }] : []
+  return Object.entries(parsed)
+    .filter(([key]) => key !== 'as_root' && !(name.startsWith('github_') && (key === 'repository' || key === 'number')))
+    .map(([key, value]) => {
+      if (key === 'verdict') return { label: 'Verdict', text: value === 'approve' ? 'Approve' : value === 'request_changes' ? 'Request changes' : argText(value) }
+      const text = key === 'command' && Array.isArray(value) ? shellLine(value) : value && typeof value === 'object' ? JSON.stringify(value, null, 2) : argText(value)
+      return { label: key === '_preview' ? 'Start of the call (too long to show whole)' : sentence(key), text }
+    })
+    .filter(({ text }) => text !== '' && text !== detail)
+}
+
+const sentence = (key: string) => {
+  const words = humanize(key)
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 /** 850ms under a second, 1.2s under a minute, 2m05s after (same as the CLI). */
 export function formatDurationMs(ms: number) {
   if (ms < 1000) return `${ms}ms`

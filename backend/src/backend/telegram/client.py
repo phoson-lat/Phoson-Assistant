@@ -19,8 +19,14 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,64}$")
 TIMEOUT = httpx.Timeout(20.0, connect=5.0)
-# Telegram's limit for one message's text.
+# Telegram's limit for one message's text, counted after it parses the HTML.
 MAX_TEXT = 4096
+
+
+def _bounded(text: str, parse_mode: str | None) -> str:
+    """Plain text cut to the limit. HTML stays whole: cutting it breaks tags or drops text that
+    fits once parsed, so whoever builds it keeps it short."""
+    return text if parse_mode else text[:MAX_TEXT]
 
 
 def api_url() -> str:
@@ -99,13 +105,13 @@ class BotApi:
 
     def send_message(self, chat_id: int, text: str, reply_markup: dict | None = None,
                      parse_mode: str | None = None) -> dict:
-        return self.call("sendMessage", chat_id=chat_id, text=text[:MAX_TEXT], reply_markup=reply_markup,
+        return self.call("sendMessage", chat_id=chat_id, text=_bounded(text, parse_mode), reply_markup=reply_markup,
                          parse_mode=parse_mode, link_preview_options={"is_disabled": True})
 
     def edit_message_text(self, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None,
                           parse_mode: str | None = None) -> None:
         try:
-            self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=text[:MAX_TEXT],
+            self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=_bounded(text, parse_mode),
                       reply_markup=reply_markup, parse_mode=parse_mode, link_preview_options={"is_disabled": True})
         except TelegramError as exc:
             if "message is not modified" not in str(exc):

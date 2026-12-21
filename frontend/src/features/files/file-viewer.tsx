@@ -201,7 +201,12 @@ const MIN_WIDTH = 360
 const MIN_CONVERSATION = 420
 
 function savedWidth() {
-  const saved = Number(localStorage.getItem(WIDTH_KEY))
+  let saved = NaN
+  try {
+    saved = Number(localStorage.getItem(WIDTH_KEY))
+  } catch {
+    // Storage is blocked: use the default width.
+  }
   return Number.isFinite(saved) && saved >= MIN_WIDTH ? saved : Math.round(window.innerWidth * 0.45)
 }
 
@@ -232,7 +237,12 @@ export function FileViewerPanel() {
   }, [dragging])
 
   useEffect(() => {
-    if (!dragging) localStorage.setItem(WIDTH_KEY, String(width))
+    if (dragging) return
+    try {
+      localStorage.setItem(WIDTH_KEY, String(width))
+    } catch {
+      // Storage is blocked or full: the width lasts until the page reloads.
+    }
   }, [dragging, width])
 
   if (!viewer || !file) return null

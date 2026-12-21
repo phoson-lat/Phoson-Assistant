@@ -25,6 +25,8 @@ describe('local paths', () => {
   it('keeps sandbox paths and leaves web addresses alone', () => {
     expect(localPath('./viz/chart.png')).toBe('viz/chart.png')
     expect(localPath('/home/phos/out/a%20b.csv')).toBe('out/a b.csv')
+    expect(localPath('out/a%23b%3F.csv')).toBe('out/a#b?.csv')
+    expect(localPath('out/%2E%2E%2Fsecret')).toBeNull()
     for (const target of ['https://x.com/a.png', '//cdn/x.js', '#top', 'mailto:a@b.c', '/etc/passwd', '../secret']) {
       expect(localPath(target)).toBeNull()
     }

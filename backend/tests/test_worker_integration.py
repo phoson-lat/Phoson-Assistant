@@ -534,6 +534,92 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 event = session.scalars(select(WorkerTaskEvent).where(WorkerTaskEvent.type == "task.failed")).one()
                 self.assertEqual(event.data, {"reason": "interrupted_after_tools"})
 
+    def test_an_interrupted_attempt_that_ran_tools_keeps_what_it_wrote(self):
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            task_id, token = worker._claim()
+            worker._delta(task_id, token, "Deleted the old build.")
+            worker._tool_event(task_id, token, {"type": "tool.started", "tool": "bash", "call_id": "c", "index": 0, "args": {}})
+            with self.sessions.begin() as session:
+                session.execute(update(WorkerTask).where(WorkerTask.id == task_id)
+                                .values(lease_expires_at=func.now() - timedelta(seconds=1)))
+            self.assertIsNone(worker._claim())
+        with self.sessions() as session:
+            reply = session.scalars(select(Message).where(Message.role == "assistant")).one()
+            self.assertEqual((reply.content, reply.failure), ("Deleted the old build.", worker.INTERRUPTED))
+
+    def test_an_approval_asked_on_the_last_attempt_still_resumes(self):
+        from backend import worker
+        conversation_id, task_id, runtime = self.pause_for_approval()
+        with self.sessions.begin() as session:
+            session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(attempts=worker.MAX_ATTEMPTS))
+            later = Message(conversation_id=conversation_id, role="user", content="and then?")
+            session.add(later)
+            session.flush()
+            session.add(WorkerTask(conversation_id=conversation_id, message_id=later.id, status="queued", payload={}))
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertIsNone(worker._claim(), "a later message must wait for the paused run")
+        [pending] = self.client.get("/approvals").json()
+        self.client.post(f"/approvals/{pending['id']}/decision", json={"decision": "approve"})
+        self.run_worker(runtime)
+        self.assertEqual(len(runtime.ran), 1)
+        with self.sessions() as session:
+            task = session.get(WorkerTask, task_id)
+            self.assertEqual((task.status, task.attempts), ("done", worker.MAX_ATTEMPTS))
+
+    def test_slow_reply_files_do_not_hold_or_lose_the_reply(self):
+        import threading
+        from backend import worker
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.post_message(self.create_conversation())
+
+        class Runtime:
+            async def stream(self, history):
+                yield "See [data](out/data.csv)"
+
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "REPLY_FILES_TIMEOUT", 0.1), \
+                patch.object(worker, "_share_reply_files", side_effect=lambda *_: release.wait(10)):
+            async def go():
+                await worker.process_one(Runtime())
+                with self.sessions() as session:
+                    saved = session.scalar(select(WorkerTask.status))
+                release.set()
+                return saved
+            self.assertEqual(asyncio.run(go()), "done")
+
+    def test_stopping_while_reply_files_are_copied_keeps_the_reply(self):
+        import threading
+        from backend import worker
+        copying, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        self.post_message(self.create_conversation())
+        [task_id] = self.task_ids()
+
+        class Runtime:
+            async def stream(self, history):
+                yield "See [data](out/data.csv)"
+
+        def slow(*_):
+            copying.set()
+            release.wait(10)
+
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "_share_reply_files", side_effect=slow):
+            async def go():
+                run = asyncio.create_task(worker.process_one(Runtime()))
+                await asyncio.to_thread(copying.wait, 5)
+                with self.sessions.begin() as session:
+                    session.execute(update(WorkerTask).where(WorkerTask.id == task_id).values(status="cancelling"))
+                await asyncio.wait_for(run, 5)
+                release.set()
+            asyncio.run(go())
+        with self.sessions() as session:
+            self.assertEqual(session.get(WorkerTask, task_id).status, "cancelled")
+            reply = session.scalars(select(Message).where(Message.role == "assistant")).one()
+            self.assertEqual((reply.content, reply.stopped), ("See [data](out/data.csv)", True))
+
     def test_expired_claim_is_reclaimed_and_stale_token_is_fenced(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id)

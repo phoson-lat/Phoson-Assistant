@@ -117,4 +117,12 @@ describe('File viewer', () => {
     const viewer = await screen.findByRole('complementary', { name: 'File viewer' })
     expect(await within(viewer).findByRole('img', { name: 'chart.png' })).toHaveAttribute('src', 'blob:file')
   })
+
+  it('works when the browser blocks storage', () => {
+    const blocked = () => {
+      throw new DOMException('Blocked', 'SecurityError')
+    }
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })
+    expect(() => render(<FileViewerProvider><FileViewerPanel /></FileViewerProvider>)).not.toThrow()
+  })
 })

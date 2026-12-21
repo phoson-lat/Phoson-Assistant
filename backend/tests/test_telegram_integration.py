@@ -418,6 +418,16 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertEqual(len(tasks), 2)
             self.assertEqual(session.query(MessageAttachment).filter(MessageAttachment.message_id == tasks[1].message_id).count(), 2)
 
+        # While a photo joins, the worker cannot claim that run and miss it.
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            from sqlalchemy import select
+            from backend.telegram.chat import _album_message
+            self.assertIsNotNone(_album_message(session, bot, "g1"))
+            with self.sessions() as other:
+                self.assertIsNone(other.scalar(select(WorkerTask.id).where(WorkerTask.id == tasks[1].id)
+                                               .with_for_update(skip_locked=True)))
+
         # Voice notes are not read; files over the limit are refused with a reason.
         self.send_file_update(row_id, 4, {"voice": {"file_id": "v1"}})
         self.assertIn("Voice notes", FakeApi.sent[0][1])
