@@ -23,13 +23,13 @@ describe('App shell', () => {
     expect(links[0]).toHaveTextContent('Launch announcement copy')
   })
 
-  it('marks only the sections still showing sample data as a preview', () => {
-    renderApp('/channels', <App />, PREVIEW)
-    expect(screen.getByText('Preview', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
-  })
-
   it('does not mark working sections as a preview', () => {
     renderApp('/chat', <App />, PREVIEW)
+    expect(screen.queryByText('Preview', { selector: '[data-slot="badge"]' })).not.toBeInTheDocument()
+  })
+
+  it('no longer marks channels as a preview once mock sections are hidden', () => {
+    renderApp('/channels', <App />, PREVIEW)
     expect(screen.queryByText('Preview', { selector: '[data-slot="badge"]' })).not.toBeInTheDocument()
   })
 

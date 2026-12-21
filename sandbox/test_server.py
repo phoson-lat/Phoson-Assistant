@@ -66,6 +66,16 @@ class ExecuteTests(unittest.TestCase):
         finally:
             server.ALLOW_ROOT = original
 
+    def test_host_mode_preserves_host_path_and_reports_status(self):
+        original = server.HOST_MODE
+        try:
+            server.HOST_MODE = True
+            self.assertTrue(server.status_payload()["host_mode"])
+            env = server.command_env()
+            self.assertTrue(env["PATH"].startswith(f"{server.HOME}/.local/bin:"))
+        finally:
+            server.HOST_MODE = original
+
 
 class FileTests(unittest.TestCase):
     def setUp(self):

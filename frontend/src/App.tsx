@@ -67,7 +67,7 @@ function useCollapsedNav() {
 }
 
 /** Sections still showing sample data; the rest work against the server. */
-const PREVIEW_SECTIONS = new Set(['channels'])
+const PREVIEW_SECTIONS = new Set<string>()
 
 function Layout() {
   const mobile = useIsMobile()

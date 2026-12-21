@@ -62,6 +62,7 @@ class PostgreSQLUserFeaturesTests(unittest.TestCase):
         cls.admin_engine.dispose()
 
     def setUp(self):
+        self.auth.login_limiter.reset()
         self.avatar.avatar_dir_original = self.avatar.AVATAR_DIR
         self.avatar.AVATAR_DIR = __import__("pathlib").Path(self.avatar_tempdir.name)
         with self.sessions.begin() as session:

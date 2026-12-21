@@ -1,0 +1,16 @@
+{$PHOSON_DOMAIN} {
+    encode gzip zstd
+
+    # Chat attachments are at most 10 MB; leave room for the multipart envelope.
+    request_body {
+        max_size 12MB
+    }
+
+    handle_path /api/* {
+        reverse_proxy server:8000
+    }
+
+    handle {
+        reverse_proxy web:80
+    }
+}

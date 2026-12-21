@@ -30,16 +30,13 @@ describe('ChannelsPage', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows web and Telegram channels with delivery preferences', async () => {
+  it('shows web and Telegram channels', async () => {
     mockServer({ 'GET /api/telegram': ok({ bot: null, chat: null, listening: false }) })
     renderPage()
+    expect(screen.getByRole('heading', { name: 'Web' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Telegram' })).toBeInTheDocument()
     expect(await screen.findByText('Not connected')).toBeInTheDocument()
-    const proactive = screen.getByRole('switch', { name: 'Proactive messages' })
-    expect(proactive).toBeChecked()
-    fireEvent.click(proactive)
-    expect(proactive).not.toBeChecked()
-    expect(screen.getByText('WhatsApp')).toBeInTheDocument()
+    expect(screen.queryByText('WhatsApp')).not.toBeInTheDocument()
   })
 
   it('connects a bot from its BotFather token and says when it is refused', async () => {
