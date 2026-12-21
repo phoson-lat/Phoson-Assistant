@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0",
-    "phoson-engine-minimal>=0.66.0",
+    "phoson-engine-minimal>=0.74.0",
     "pydantic>=2.14.4",
     "sqlalchemy>=2.0.0",
     "psycopg[binary]>=3.2.0",

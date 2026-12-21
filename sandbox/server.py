@@ -25,9 +25,12 @@ from urllib.parse import parse_qs, urlsplit
 
 HOME = Path(os.environ.get("SANDBOX_HOME", "/home/phos")).resolve()
 SECRET = os.environ.get("SANDBOX_INTERNAL_SECRET", "")
+BIND_HOST = os.environ.get("SANDBOX_BIND_HOST", "0.0.0.0").strip() or "0.0.0.0"
+BIND_PORT = int(os.environ.get("SANDBOX_PORT", "8765"))
 ALLOW_ROOT = os.environ.get("SANDBOX_ALLOW_ROOT", "").strip().lower() in {"1", "true", "yes", "on"}
 # Set with the network it describes (docker-compose: SANDBOX_OFFLINE), so the agent is told the truth.
 OFFLINE = os.environ.get("SANDBOX_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}
+HOST_MODE = os.environ.get("SANDBOX_HOST_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 MAX_ARGV_BYTES = 128 * 1024
 MAX_STDIN_BYTES = 2 * 1024 * 1024
 # Room for the largest stdin as JSON-escaped text.
@@ -40,6 +43,10 @@ MAX_LISTED = 500
 
 
 def command_env():
+    # In host mode, preserve the host PATH so installed tools (node, uv, git, docker, etc.) work as expected.
+    if HOST_MODE:
+        host_path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+        return {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:{host_path}", "LANG": os.environ.get("LANG", "C.UTF-8")}
     # ~/.local/bin first: what the agent installs with `pip install --user` lives there.
     return {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
 
@@ -244,7 +251,7 @@ def list_files(path):
 
 
 def status_payload():
-    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME)}
+    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -310,4 +317,4 @@ if __name__ == "__main__":
         # A root server without DAC capabilities cannot enter a 0700 phos home to start a
         # command there; let phos itself open it up, which needs no capability.
         subprocess.run(["chmod", "755", str(HOME)], timeout=5, check=False, **as_phos())
-    ThreadingHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
+    ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler).serve_forever()

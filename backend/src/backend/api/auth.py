@@ -4,11 +4,12 @@ from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import select
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.user import AuthSession, User
+from backend.rate_limit import client_ip, enforce_rate_limit, login_limiter
 from backend.schemas.auth import CurrentUser, LoginRequest, LoginResponse
 
 router = APIRouter(tags=["authentication"])
@@ -33,7 +34,8 @@ def _verify_password(stored_hash: str, password: str) -> bool:
 
 
 @router.post("/auth/login", response_model=LoginResponse)
-def login(payload: LoginRequest):
+def login(payload: LoginRequest, request: Request):
+    enforce_rate_limit(login_limiter, f"login:{client_ip(request)}", detail="Too many login attempts. Try again shortly.")
     with SessionLocal() as session:
         # The initial deployment permits one user; normalize legacy addresses too.
         user = session.scalar(select(User))

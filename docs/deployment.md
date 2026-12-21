@@ -1,0 +1,101 @@
+# Phoson Assistant — Deployment Guide (Closed Beta)
+
+This guide deploys Phoson Assistant on a Linux VPS with Docker Compose, a public domain, and automatic TLS via Caddy on port **443**.
+
+## Prerequisites
+
+- A Linux server with Docker Engine and Docker Compose v2.
+- A domain name (e.g., `assistant.example.com`) whose DNS `A` / `AAAA` record points to the server.
+- Inbound TCP and UDP port **443** open in the firewall. (No other public port is required.)
+
+## 1. Configure environment variables
+
+Create a `.env` file in the repository root with strong secrets. Production Compose refuses to start if required variables are missing.
+
+```bash
+# Public domain served by Caddy on port 443
+PHOSON_DOMAIN=assistant.example.com
+
+# Strong PostgreSQL password
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+
+# Fernet key used to encrypt provider credentials and integration secrets
+PHOSON_CREDENTIAL_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+
+# Shared secret between worker and sandbox
+SANDBOX_SECRET=$(openssl rand -hex 32)
+```
+
+Optional variables:
+
+- `SANDBOX_ALLOW_ROOT=false` — allow root execution inside the sandbox (always requires user approval per call).
+- `SANDBOX_OFFLINE=false` — set to `true` when running the sandbox without internet access.
+- `PHOSON_AGENT_MAX_ITERATIONS=0` — max model calls per run (`0` = unlimited).
+- `PHOSON_AGENT_RUN_TIMEOUT=3600` — max seconds per run.
+
+## 2. Start the stack
+
+```bash
+docker compose up -d --build
+```
+
+The `migrate` service runs `alembic upgrade head` automatically before `server` and `worker` start.
+
+## 3. Complete initial setup
+
+Generate the one-time setup code inside the running server container:
+
+```bash
+docker compose exec server backend setup-code
+```
+
+Open `https://<PHOSON_DOMAIN>` in your browser, enter the setup code, create the administrator account, and connect your first model provider.
+
+## Optional: Host-sandbox mode (run the agent on the host)
+
+By default, the agent runs inside the isolated `sandbox` container. If you explicitly want the agent to run commands directly on the host machine while keeping the rest of the stack in Docker:
+
+1. Start `sandbox/server.py` directly on the host (prefer a dedicated unprivileged user):
+
+   ```bash
+   SANDBOX_HOME=/path/to/agent-home \
+   SANDBOX_INTERNAL_SECRET="<same SANDBOX_SECRET from .env>" \
+   SANDBOX_HOST_MODE=true \
+   SANDBOX_BIND_HOST=0.0.0.0 \
+   SANDBOX_PORT=8765 \
+   python3 sandbox/server.py
+   ```
+
+   `SANDBOX_HOST_MODE=true` preserves the host `PATH` so tools installed on the host are available.
+   Restrict port `8765` to the Docker bridge / localhost with your firewall; never expose it to the public internet.
+
+2. In `.env`, point the worker to the host:
+
+   ```bash
+   SANDBOX_URL=http://host.docker.internal:8765
+   ```
+
+3. Restart only the required services (without starting the `sandbox` container):
+
+   ```bash
+   docker compose up -d --no-deps worker
+   docker compose stop sandbox
+   ```
+
+## Backups
+
+Back up the PostgreSQL database and the named Docker volumes:
+
+- `postgres_data` (database: users, agents, tasks, conversations, approvals, usage records)
+- `avatar_data` (user avatars)
+- `attachments_data` (uploaded and agent-shared files)
+- `sandbox_home` (agent workspace files when using the container sandbox)
+
+Keep `PHOSON_CREDENTIAL_KEY` backed up separately; without it, encrypted provider keys and integration secrets cannot be decrypted.
+
+## Known limitations (beta)
+
+- Single administrator account per installation.
+- Rate limiting is in-memory per API process (suitable for the single-replica beta deployment).
+- The `Channels` page is still a preview.
+- Container sandbox egress filtering (blocking private ranges / cloud metadata) is not yet enforced by default.

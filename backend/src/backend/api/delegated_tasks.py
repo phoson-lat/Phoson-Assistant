@@ -14,6 +14,7 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.worker_task import WorkerTask
+from backend.rate_limit import client_ip, enforce_rate_limit, task_create_limiter, webhook_limiter
 from backend.schemas.auth import CurrentUser
 from backend.schemas.conversation import MessageResult
 from backend.schemas.delegated_task import (
@@ -43,6 +44,7 @@ def list_tasks(user: CurrentUser = Depends(current_user)):
 
 @router.post("", status_code=201, response_model=DelegatedTaskCreateResult)
 def create_task(payload: DelegatedTaskCreate, user: CurrentUser = Depends(current_user)):
+    enforce_rate_limit(task_create_limiter, f"task_create:{user.id}", detail="Too many tasks created. Try again shortly.")
     try:
         with SessionLocal.begin() as session:
             task, worker_tasks, webhook_token, webhook_path = create_delegated_task(session, user.id, payload)
@@ -155,6 +157,7 @@ def _trigger_webhook(digest: str, payload: object) -> TaskAccepted:
 
 @webhook_router.post("/webhooks/tasks/{token}", status_code=202, response_model=TaskAccepted)
 async def trigger_task_webhook(token: str, request: Request):
+    enforce_rate_limit(webhook_limiter, f"task_webhook:{client_ip(request)}")
     if not _WEBHOOK_TOKEN_RE.fullmatch(token):
         raise HTTPException(status_code=404, detail="Webhook not found")
     declared = request.headers.get("content-length")

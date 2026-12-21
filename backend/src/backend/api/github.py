@@ -16,6 +16,7 @@ from backend.github import client as github
 from backend.github import events
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
+from backend.rate_limit import client_ip, enforce_rate_limit, webhook_limiter
 from backend.schemas.auth import CurrentUser
 from backend.schemas.github import (
     DeliveryView, GitHubAppView, GitHubStatus, InstallationView, ManifestComplete, ManifestRequest, ManifestStart,
@@ -230,6 +231,7 @@ def _handle_delivery(event: str, delivery_id: str, signature: str | None, body: 
 
 @webhook_router.post("/webhooks/github", status_code=202)
 async def github_webhook(request: Request):
+    enforce_rate_limit(webhook_limiter, f"github_webhook:{client_ip(request)}")
     event = request.headers.get("x-github-event", "")
     delivery_id = request.headers.get("x-github-delivery", "")
     if not event or not delivery_id or len(delivery_id) > 64:
