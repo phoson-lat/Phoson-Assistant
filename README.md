@@ -10,6 +10,20 @@ See the [chat MVP technical proposal](docs/chat-mvp-technical-proposal.md) for s
 
 - Docker Engine and Docker Compose v2 (`docker compose` plugin).
 
+## Quick install (production VPS)
+
+```sh
+git clone https://github.com/phoson-lat/Phoson-Assistant.git && cd Phoson-Assistant && ./install.sh
+```
+
+Or run the standalone script from the latest release inside an existing clone:
+
+```sh
+curl -fsSL https://github.com/phoson-lat/Phoson-Assistant/releases/latest/download/install.sh -o install.sh && chmod +x install.sh && ./install.sh
+```
+
+See the [deployment guide](docs/deployment.md) for manual configuration, host-sandbox mode, and backups.
+
 ## Start
 
 ```sh
