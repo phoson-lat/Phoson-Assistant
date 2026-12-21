@@ -13,6 +13,7 @@ class WorkerLoopTests(unittest.TestCase):
     def test_loop_survives_errors_while_claiming_work(self):
         # For example: the worker starts before migrations have created its tables.
         process_one = AsyncMock(side_effect=[RuntimeError('relation "worker_tasks" does not exist'), _Stop()])
+        worker.logger.setLevel("INFO")
         with patch.object(worker, "process_one", process_one), \
                 patch.object(worker, "enqueue_due_tasks", return_value=0), \
                 patch.object(worker, "LOOP_ERROR_BACKOFF", 0.01), \
