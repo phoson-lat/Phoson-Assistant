@@ -13,6 +13,9 @@ __pycache__/
 # Local environment and secrets
 .env
 .env.*
+.sandbox.env
+.sandbox.pid
+sandbox.log
 !.env.example
 
 # OS / editor
