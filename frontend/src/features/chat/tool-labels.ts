@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { BookOpen, Bot, FileText, GitPullRequest, MessageSquare, MessageSquareCode, MessagesSquare, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
+import { BookOpen, Bot, Clock, FileText, GitPullRequest, MessageSquare, MessageSquareCode, MessagesSquare, FolderTree, Globe, Image, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Plug, Search, Sparkles, SquareTerminal, Terminal } from 'lucide-react'
 
 /*
  * How tool calls read in the thread, ported from Phoson-Desktop's lib/tool-labels.ts
@@ -12,6 +12,7 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   create_agent: { verb: 'creating agent', icon: Bot },
   update_memory: { verb: 'updating memory', icon: BookOpen },
   bash: { verb: 'running command', icon: Terminal },
+  current_time: { verb: 'checking the time', icon: Clock },
   web_search: { verb: 'searching the web', icon: Search },
   github_repositories: { verb: 'listing repositories', icon: FolderTree },
   github_pull_requests: { verb: 'listing pull requests', icon: GitPullRequest },

@@ -5,6 +5,8 @@ from unittest.mock import Mock
 from phoson_llm import build_chat
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
+from backend.tasks.tool import TASK_CREATION_PROMPT
+from backend.integrations.engine.clock import CLOCK_PROMPT, current_time_tool
 from backend.integrations.engine import CLIENT_IDENTITY, AgentProfile, EngineRuntime, _timestamped
 
 
@@ -66,6 +68,12 @@ class EngineContextTests(unittest.IsolatedAsyncioTestCase):
         headers = build_chat("openrouter", "key", None, **CLIENT_IDENTITY["openrouter"])._client.default_headers
         self.assertEqual(headers["X-OpenRouter-Title"], "phoson-assistant")
         self.assertEqual(build_chat("chatgpt", "token", None, account_id="a", **CLIENT_IDENTITY["chatgpt"])._originator, "phoson_assistant")
+
+    def test_the_agent_asks_for_the_time(self):
+        tool = current_time_tool({"timezone": "America/Mexico_City"})
+        self.assertRegex(tool.handler({}, None), r"^\d{4}-\d\d-\d\dT\d\d:\d\d-0600 \(\w+day\), timezone America/Mexico_City$")
+        self.assertIn(CLOCK_PROMPT, EngineRuntime._system_prompt(None, clock_enabled=True))
+        self.assertIn("current_time", TASK_CREATION_PROMPT)
 
     def test_primary_agent_prompt_has_its_profile_and_team(self):
         primary = AgentProfile(name="Atlas", role="Primary assistant", instructions="Answer in Spanish.", goals="Keep the user unblocked.")

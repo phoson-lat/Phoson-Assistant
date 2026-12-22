@@ -27,7 +27,7 @@ keep the task yourself.
 Never claim a task was created unless the tool call succeeds. Pass instructions as an argv-free natural-language
 brief; never include credentials or secrets. Agents working on a task cannot create further tasks.
 For a single run at a specific date and time use trigger_kind "once" with run_at; resolve relative dates
-("tomorrow at 9") from the current local time in the user context. Use "schedule" only for recurring work."""
+("tomorrow at 9") from today's date, and call current_time for one that depends on the hour ("in two hours"). Use "schedule" only for recurring work."""
 
 TOOL_DESCRIPTION = (
     "Create a durable task with its own conversation, owned by one of the user's agents. "
