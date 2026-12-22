@@ -15,6 +15,7 @@ class WorkerLoopTests(unittest.TestCase):
         process_one = AsyncMock(side_effect=[RuntimeError('relation "worker_tasks" does not exist'), _Stop()])
         with patch.object(worker, "process_one", process_one), \
                 patch.object(worker, "enqueue_due_tasks", return_value=0), \
+                patch.object(worker, "_erase_old_event_bodies", return_value=0), \
                 patch.object(worker, "LOOP_ERROR_BACKOFF", 0.01), \
                 self.assertLogs(worker.logger, level="ERROR") as logs:
             with self.assertRaises(_Stop):

@@ -15,7 +15,7 @@ might be given, on CPU, the way the relevance gate would run on a small server.
     `data/labels_semantic.jsonl`: proposed by a model, one judgment per event, to be reviewed by a person.
     Pairs labelled `unsure` are left out. The file stays local; without it the report covers the
     objective criteria only.
-- Re-run with real traffic once webhooks have filled `github_deliveries.summary`.
+- Re-run with real traffic once webhooks have filled the `events` table (`body` is erased after 30 days; titles and attributes are kept).
 
 ## Scorers
 

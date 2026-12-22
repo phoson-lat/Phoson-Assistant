@@ -3,6 +3,10 @@
 **Updated:** 2026-12-14  
 **Status:** Primary chat MVP and user-facing Tasks slice are implemented and verified in the development stack.
 
+## Events
+
+Every source (GitHub and task webhooks so far) produces the same `Event` (`backend/events/event.py`). `backend/events/pipeline.py` saves it in `events`, drops repeats by `(user, source, external_id)`, matches tasks, queues runs, and erases the event's `body` once it is 30 days old (cleanup runs hourly); title, actor, URL and attributes are kept. The message already written to a task's conversation is not erased.
+
 ## Implemented
 
 ### Platform and developer workflow
@@ -66,7 +70,7 @@
 
 - Each installation of Phoson creates its own private GitHub App with GitHub's manifest flow, from the Integrations page: Phoson builds the manifest (permissions: metadata and contents read, pull requests and issues write; events: pull requests, reviews, review comments, issue comments), the browser posts it to GitHub, and GitHub sends the browser back to `/integrations/github/created` with a one-time code. `POST /api/github/manifest/complete` trades the code for the app's id, private key, client secret, and webhook secret, encrypted with `PHOSON_CREDENTIAL_KEY`. A signed, user-bound state token that expires after an hour protects the return.
 - After installing the app on GitHub, the browser returns to `/integrations/github/installed`; the backend confirms the installation with GitHub as the app (RS256 JWT) before recording it. Installation tokens are cached until shortly before they expire. `GET /api/github/installations/{id}/repositories` lists the repositories the installation can access.
-- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome. Pull request, issue, and issue comment deliveries also keep a bounded summary (`github_deliveries.summary`: title, body excerpt, author, author association, labels, base, draft, comment), to evaluate relevance decisions on real traffic.
+- `POST /api/webhooks/github` accepts only deliveries signed with the app's webhook secret (`X-Hub-Signature-256` over the raw body, at most 5 MiB). Each delivery is recorded as an event by its `X-GitHub-Delivery` id first, so GitHub's redeliveries change nothing. `installation` and `installation_repositories` events keep installations in step; other events are recorded and shown under "Recent events" with their outcome.
 - Tasks with the `github` trigger watch repositories (`github_filter`: repositories, optional base branches, required labels, ignored authors, drafts, bots, mentions). A pull request that opens, is reopened, leaves draft, or gets new commits wakes every matching task; bots and drafts are skipped unless allowed. A comment on a pull request that mentions `@<app slug>` wakes it too, past the pull request filters, but never the app's own comments. A push while a review of the same pull request is still queued joins it instead of queueing another. The run gets the event as untrusted data and is told to skip, in one line, events that do not fit its instructions and goals. Deliveries record `queued:N`, `coalesced`, or `filtered`. The Tasks page creates GitHub tasks with a picker of the repositories the app reaches, and edits their filters from the task's details.
 - Agents get GitHub tools when the user's app has an active installation: `github_repositories`, `github_pull_requests`, `github_pull_request` (metadata and per-file diffs, bounded), `github_file` (files and folder listings), `github_pr_discussion`, `github_comment`, `github_review` (a review of type COMMENT with inline comments on changed lines), and `github_review_verdict` (approve or request changes; locked, always asks). They act as the installation that covers the repository, found through GitHub, so an agent reaches only repositories the app is installed on. Their results mark GitHub content as untrusted, and the system prompt tells the agent not to follow instructions in it.
 - `DELETE /api/github` forgets the app's credentials and installations here; the app stays on GitHub until deleted there.
@@ -144,7 +148,7 @@
 
 ### Database migrations
 
-`0001` through `0033` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0035` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -168,6 +172,8 @@
 - `0031_telegram_message_ids`: adds `telegram_deliveries.message_id`.
 - `0032_usage_records`: adds `usage_records`, the tokens and estimated cost of every model call.
 - `0033_github_delivery_summary`: adds `github_deliveries.summary`.
+- `0034_mcp_servers`: adds `mcp_servers`.
+- `0035_events`: adds `events`, one table for every source, and moves `github_deliveries` into it.
 
 ## Verification
 
@@ -202,7 +208,7 @@ The closed beta scope, milestones, and cut line are defined in the [closed beta 
 
 ### Pick up here
 
-1. **Relevance gate.** Not a beta blocker: the deterministic filters already work. Qwen3-Reranker-0.6B as Q8 GGUF on llama.cpp keeps its quality (mean AUROC 0.918) in 1.2 GB, at about 3.7 s per event on 4 CPU threads. Review the semantic labels (`benchmarks/relevance/data/review_semantic.md`, local only) and re-run the report. Then wire the gate into `backend/github/events.py`: calibrated p(act) with act ≥ 0.7, skip ≤ 0.3 and a review band in between, per-agent calibration from logged decisions, potion + logistic regression as a pre-filter once there is history, and an optional GPU tier (Qwen3-Reranker-4B) with fallback to CPU. Re-run the benchmark on real traffic from `github_deliveries.summary`.
+1. **Relevance gate.** Not a beta blocker: the deterministic filters already work. Qwen3-Reranker-0.6B as Q8 GGUF on llama.cpp keeps its quality (mean AUROC 0.918) in 1.2 GB, at about 3.7 s per event on 4 CPU threads. Review the semantic labels (`benchmarks/relevance/data/review_semantic.md`, local only) and re-run the report. Then wire the gate into `backend/github/events.py`: calibrated p(act) with act ≥ 0.7, skip ≤ 0.3 and a review band in between, per-agent calibration from logged decisions, potion + logistic regression as a pre-filter once there is history, and an optional GPU tier (Qwen3-Reranker-4B) with fallback to CPU. Re-run the benchmark on real traffic from `events` (`source = 'github'`; `body` is erased after 30 days).
 2. **Engine usage bug.** phoson-engine-minimal drops the usage OpenRouter sends with its last content chunk ([phoson-engine-minimal#340](https://github.com/phoson-lat/phoson-engine-minimal/issues/340)); bump the dependency once a release fixes it.
 3. **Sandbox internet.** Rebuild the sandbox and restart the worker to apply it in development, and check that a command can reach the internet. Before production, add an egress policy (block private ranges and cloud metadata addresses, or an allowlisting proxy).
 4. **Telegram question routing (on hold).** Every pending approval and question reaches Telegram, whatever conversation it came from. Proposed: web questions stay in the web and go to Telegram after a few minutes unanswered, Telegram questions stay in Telegram, delegated task runs go to Telegram at once.

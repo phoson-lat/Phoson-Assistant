@@ -2,6 +2,15 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.8] - 2026-12-22
+
+### Changed
+- Events from GitHub and task webhooks share one shape, one table (`events`) and one path to the tasks they wake. The migration moves the GitHub delivery history into it.
+- The text of a stored event is erased after 30 days; the rest stays as history.
+
+### Removed
+- The unused in-memory event manager.
+
 ## [0.1.7] - 2026-12-22
 
 ### Changed

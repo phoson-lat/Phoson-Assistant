@@ -1,4 +1,5 @@
 """PostgreSQL integration tests for connecting the GitHub App and receiving its webhooks."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -20,7 +21,8 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
-from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
+from backend.models.event import EventRecord
+from backend.models.github import GitHubApp, GitHubInstallation
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.models.user import Base, User
@@ -71,7 +73,7 @@ class PostgreSQLGitHubTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (WorkerTaskEvent, WorkerTask, Message, DelegatedTask, Conversation, GitHubDelivery, GitHubInstallation, GitHubApp, User):
+            for model in (WorkerTaskEvent, WorkerTask, Message, DelegatedTask, Conversation, EventRecord, GitHubInstallation, GitHubApp, User):
                 session.execute(delete(model))
             user = User(display_name="GitHub test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
             session.add(user)
@@ -231,7 +233,7 @@ class PostgreSQLGitHubTests(unittest.TestCase):
 
     def runs(self):
         with self.sessions() as session:
-            return [(task.payload["github"]["number"], task.payload["github"]["event"], message)
+            return [(int(task.payload["event"]["subject"].split("#")[1]), task.payload["event"]["type"].split(".")[1], message)
                     for task, message in session.execute(select(WorkerTask, Message.content)
                                                          .join(Message, Message.id == WorkerTask.message_id).order_by(WorkerTask.id))]
 
@@ -259,8 +261,14 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         self.assertEqual(self.deliver("pull_request", self.pull_request(number=6, draft=True)).json(), {"outcome": "filtered"})
         self.assertEqual(self.deliver("pull_request", self.pull_request("closed", number=6)).json(), {"outcome": "received"})
         with self.sessions() as session:
-            closed = session.scalars(select(GitHubDelivery).where(GitHubDelivery.action == "closed")).one()
-            self.assertEqual((closed.summary["action"], closed.summary["pull_request"]["number"]), ("closed", 6))
+            closed = session.scalars(select(EventRecord).where(EventRecord.type == "github.pull_request.closed")).one()
+            self.assertEqual((closed.subject, closed.body, closed.outcome), ("octo/api#6", "Please review", "received"))
+        # Its text is erased after the retention; the rest stays.
+        from backend.events import pipeline
+        with self.sessions.begin() as session:
+            self.assertEqual(pipeline.erase_old_bodies(session), 0)
+            self.assertGreater(pipeline.erase_old_bodies(session, datetime.now(timezone.utc) + timedelta(days=31)), 0)
+            self.assertEqual(set(session.scalars(select(EventRecord.body))), {""})
         self.assertEqual(self.deliver("pull_request", self.pull_request(number=7, user={"login": "dependabot[bot]", "type": "Bot"})).json(),
                          {"outcome": "filtered"})
         [(number, kind, content)] = self.runs()
