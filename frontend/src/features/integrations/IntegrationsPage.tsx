@@ -23,7 +23,7 @@ export default function IntegrationsPage() {
 
       <div className="mt-8">
         <SectionTitle title="Available" hint="Permissions for the tools each service provides are managed in Tools." />
-        <div className="mt-4 grid gap-3 lg:grid-cols-2 lg:items-start">
+        <div className="mt-4 grid grid-cols-1 gap-3">
           <GitHubPanel onNotice={setNotice} />
           {user?.is_admin && <McpPanel onNotice={setNotice} />}
         </div>

@@ -69,6 +69,9 @@ def _connection(payload: McpServerCreate) -> client.Connection:
     except client.McpError as exc:
         refuse(str(exc))
     token = payload.token.get_secret_value().strip() if payload.token else ""
+    if payload.header.lower() == "authorization":
+        # Often copied with the scheme, which is added below.
+        token = re.sub(r"^bearer\s+", "", token, flags=re.IGNORECASE)
     if not token:
         return client.Connection(payload.transport, url)
     if not (token.isascii() and token.isprintable()):

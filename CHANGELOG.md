@@ -2,6 +2,16 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.6] - 2026-12-22
+
+### Changed
+- Integration cards are full width: content no longer overflows them, repeated GitHub events are grouped and MCP tools show as tags.
+- Tools are grouped in collapsible cards with a search, per-group totals and a control to set a whole group at once. Allowing all of an MCP server's tools asks to confirm.
+
+### Fixed
+- The MCP form says which field was refused, and accepts a token or header pasted with its `Bearer` prefix.
+- A malformed tool definition from one MCP server no longer removes every MCP tool from a run.
+
 ## [0.1.5] - 2026-12-22
 
 ### Added

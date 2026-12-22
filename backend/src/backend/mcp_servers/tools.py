@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from typing import Callable
 
@@ -13,6 +14,8 @@ from sqlalchemy.orm import Session
 from backend.github import app as secrets_box
 from backend.mcp_servers import client
 from backend.models.mcp import McpServer
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "mcp_"
 # What model providers accept as a tool name.
@@ -40,7 +43,7 @@ def parameters(schema) -> dict:
     if not isinstance(properties, dict):
         cleaned["properties"] = properties = {}
     required = cleaned.pop("required", None)
-    kept = [item for item in required if item in properties] if isinstance(required, list) else []
+    kept = [item for item in required if isinstance(item, str) and item in properties] if isinstance(required, list) else []
     if kept:
         cleaned["required"] = kept
     return cleaned
@@ -92,5 +95,9 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
                 target = connection(record)
             except (RuntimeError, ValueError):
                 continue  # The credential key changed: the server must be connected again.
-            tools += [_agent_tool(name, tool, target) for name, tool in server_tools(record)]
+            for name, tool in server_tools(record):
+                try:
+                    tools.append(_agent_tool(name, tool, target))
+                except Exception:  # noqa: BLE001 - one bad definition must not take the others away
+                    logger.warning("Skipping the MCP tool %s", name, exc_info=True)
     return tools
