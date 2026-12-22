@@ -262,8 +262,18 @@ fi
 
 step "Checking prerequisites"
 command -v docker >/dev/null 2>&1 || fail "Docker is not installed. Install Docker Engine first."
-docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 plugin is required."
 command -v python3 >/dev/null 2>&1 || fail "python3 is required."
+
+# Use sudo automatically if the current user cannot access the Docker socket directly.
+if docker info >/dev/null 2>&1; then
+  DOCKER_COMPOSE="docker compose"
+elif [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
+  DOCKER_COMPOSE="sudo docker compose"
+  warn "Current user lacks Docker socket access; using sudo for docker compose."
+else
+  fail "Cannot connect to Docker daemon. Add your user to the docker group or run with sudo."
+fi
+$DOCKER_COMPOSE version >/dev/null 2>&1 || fail "Docker Compose v2 plugin is required."
 ok "Docker Engine and Docker Compose v2 found"
 ok "python3 found"
 
@@ -392,10 +402,10 @@ fi
 
 step "Starting Phoson Assistant"
 if [ "$HOST_SANDBOX" -eq 1 ]; then
-  docker compose up -d --build proxy migrate server worker web db
-  docker compose stop sandbox >/dev/null 2>&1 || true
+  $DOCKER_COMPOSE up -d --build proxy migrate server worker web db
+  $DOCKER_COMPOSE stop sandbox >/dev/null 2>&1 || true
 else
-  docker compose up -d --build
+  $DOCKER_COMPOSE up -d --build
 fi
 ok "Stack started (migrations ran automatically)"
 
@@ -403,7 +413,7 @@ step "Issuing one-time setup code"
 SETUP_CODE=""
 i=0
 while [ "$i" -lt 15 ]; do
-  if SETUP_CODE="$(docker compose exec -T server python -m backend.cli --raw 2>/dev/null)"; then
+  if SETUP_CODE="$($DOCKER_COMPOSE exec -T server python -m backend.cli --raw 2>/dev/null)"; then
     break
   fi
   i=$((i + 1))
@@ -416,7 +426,7 @@ if [ -n "$SETUP_CODE" ]; then
   printf "    %s%s%s\n\n" "$C_CORE_B" "$SETUP_CODE" "$C_RST"
 else
   warn "Could not issue a setup code automatically (setup may already be completed)."
-  info "Run manually: docker compose exec server python -m backend.cli"
+  info "Run manually: ${DOCKER_COMPOSE} exec server python -m backend.cli"
 fi
 
 if [ "$IP_MODE" -eq 1 ]; then
