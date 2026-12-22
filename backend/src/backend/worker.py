@@ -65,8 +65,9 @@ LOOP_ERROR_BACKOFF = 5.0
 FAILURE_DETAIL_CHARS = 300
 INTERRUPTED = "The worker stopped before finishing this reply."
 # How often a running attempt checks whether the user stopped it.
-EVENT_CLEANUP_SECONDS = 3600
 CANCEL_POLL_SECONDS = 0.25
+# How often event bodies past their retention are erased.
+EVENT_CLEANUP_SECONDS = 3600
 _SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|secret)\s*[=:]\s*\S+)", re.IGNORECASE)
 
 

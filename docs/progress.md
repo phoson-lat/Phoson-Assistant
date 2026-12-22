@@ -5,7 +5,7 @@
 
 ## Events
 
-Every source (GitHub and task webhooks so far) produces the same `Event` (`backend/events/event.py`). `backend/events/pipeline.py` saves it in `events`, drops repeats by `(user, source, external_id)`, matches tasks, queues runs, and erases the event's text after 30 days. The message already written to a task's conversation is not erased.
+Every source (GitHub and task webhooks so far) produces the same `Event` (`backend/events/event.py`). `backend/events/pipeline.py` saves it in `events`, drops repeats by `(user, source, external_id)`, matches tasks, queues runs, and erases the event's `body` once it is 30 days old (cleanup runs hourly); title, actor, URL and attributes are kept. The message already written to a task's conversation is not erased.
 
 ## Implemented
 
@@ -148,7 +148,7 @@ Every source (GitHub and task webhooks so far) produces the same `Event` (`backe
 
 ### Database migrations
 
-`0001` through `0033` are implemented and applied in the development database. The latest migrations are:
+`0001` through `0035` are implemented and applied in the development database. The latest migrations are:
 
 - `0012_delegated_tasks`: renames internal worker tables/events and creates `delegated_tasks`.
 - `0013_task_enabled`: adds `enabled` to `delegated_tasks`.
@@ -171,7 +171,9 @@ Every source (GitHub and task webhooks so far) produces the same `Event` (`backe
 - `0030_telegram_chat`: adds `telegram_bots.conversation_id` and `telegram_deliveries`.
 - `0031_telegram_message_ids`: adds `telegram_deliveries.message_id`.
 - `0032_usage_records`: adds `usage_records`, the tokens and estimated cost of every model call.
-- `0033_github_delivery_summary`: adds `events` (`source = 'github'`; event text is erased after 30 days).
+- `0033_github_delivery_summary`: adds `github_deliveries.summary`.
+- `0034_mcp_servers`: adds `mcp_servers`.
+- `0035_events`: adds `events`, one table for every source, and moves `github_deliveries` into it.
 
 ## Verification
 
@@ -206,7 +208,7 @@ The closed beta scope, milestones, and cut line are defined in the [closed beta 
 
 ### Pick up here
 
-1. **Relevance gate.** Not a beta blocker: the deterministic filters already work. Qwen3-Reranker-0.6B as Q8 GGUF on llama.cpp keeps its quality (mean AUROC 0.918) in 1.2 GB, at about 3.7 s per event on 4 CPU threads. Review the semantic labels (`benchmarks/relevance/data/review_semantic.md`, local only) and re-run the report. Then wire the gate into `backend/github/events.py`: calibrated p(act) with act ≥ 0.7, skip ≤ 0.3 and a review band in between, per-agent calibration from logged decisions, potion + logistic regression as a pre-filter once there is history, and an optional GPU tier (Qwen3-Reranker-4B) with fallback to CPU. Re-run the benchmark on real traffic from `events` (`source = 'github'`; event text is erased after 30 days).
+1. **Relevance gate.** Not a beta blocker: the deterministic filters already work. Qwen3-Reranker-0.6B as Q8 GGUF on llama.cpp keeps its quality (mean AUROC 0.918) in 1.2 GB, at about 3.7 s per event on 4 CPU threads. Review the semantic labels (`benchmarks/relevance/data/review_semantic.md`, local only) and re-run the report. Then wire the gate into `backend/github/events.py`: calibrated p(act) with act ≥ 0.7, skip ≤ 0.3 and a review band in between, per-agent calibration from logged decisions, potion + logistic regression as a pre-filter once there is history, and an optional GPU tier (Qwen3-Reranker-4B) with fallback to CPU. Re-run the benchmark on real traffic from `events` (`source = 'github'`; `body` is erased after 30 days).
 2. **Engine usage bug.** phoson-engine-minimal drops the usage OpenRouter sends with its last content chunk ([phoson-engine-minimal#340](https://github.com/phoson-lat/phoson-engine-minimal/issues/340)); bump the dependency once a release fixes it.
 3. **Sandbox internet.** Rebuild the sandbox and restart the worker to apply it in development, and check that a command can reach the internet. Before production, add an egress policy (block private ranges and cloud metadata addresses, or an allowlisting proxy).
 4. **Telegram question routing (on hold).** Every pending approval and question reaches Telegram, whatever conversation it came from. Proposed: web questions stay in the web and go to Telegram after a few minutes unanswered, Telegram questions stay in Telegram, delegated task runs go to Telegram at once.
