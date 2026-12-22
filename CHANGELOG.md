@@ -2,6 +2,16 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.7] - 2026-12-22
+
+### Changed
+- The system prompt carries the date only, and a message sent a day or more after the previous one says when, so the provider's prompt cache survives between turns.
+- Agents read the clock with a new `current_time` tool, used for relative scheduling.
+- Requests send the conversation as the cache session, and identify as `phoson-assistant` to OpenRouter and ChatGPT.
+
+### Fixed
+- Pasting a URL or other text with a colon into the MCP token header field no longer splits it.
+
 ## [0.1.6] - 2026-12-22
 
 ### Changed

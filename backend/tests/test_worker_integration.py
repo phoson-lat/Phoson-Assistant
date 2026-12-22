@@ -175,7 +175,9 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         runtime = Runtime()
         with patch("backend.worker.SessionLocal", self.sessions):
             self.assertTrue(asyncio.run(__import__("backend.worker", fromlist=["process_one"]).process_one(runtime)))
-            self.assertEqual(runtime.history[-1], {"role": "user", "content": "hello", "turn": None, "stopped": False, "failure": None})
+            sent = dict(runtime.history[-1])
+            self.assertTrue(sent.pop("sent_at"))
+            self.assertEqual(sent, {"role": "user", "content": "hello", "turn": None, "stopped": False, "failure": None})
             with self.sessions() as session:
                 task = session.scalar(select(WorkerTask))
                 self.assertEqual((task.status, task.attempts), ("done", 1))

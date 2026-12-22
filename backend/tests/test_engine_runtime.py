@@ -5,6 +5,7 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
 from backend.integrations.engine import EngineConfig, EngineRuntime
+from backend.integrations.engine.clock import CLOCK_PROMPT
 from backend.integrations.engine.sandbox_tools import (
     ROOT_PROMPT, SANDBOX_OFFLINE_PROMPT, SANDBOX_ONLINE_PROMPT, SANDBOX_PROMPT,
 )
@@ -76,7 +77,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine._workspace_tools", return_value=([tool], False, False)
         ), patch("backend.integrations.engine.AgentEngine", return_value=engine) as factory:
             runtime = EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url"))
-            factory.assert_called_once_with(chat=chat, tools=[tool], middlewares=ANY, max_iterations=ANY)
+            factory.assert_called_once_with(chat=chat, tools=[tool, ANY], middlewares=ANY, max_iterations=ANY)  # ANY: the clock
             self.assertIn(SANDBOX_PROMPT, runtime._system_prompt(sandbox_enabled=bool(runtime._tools)))
             await runtime.aclose()
             tool.handler.close.assert_called_once_with()
@@ -96,7 +97,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = EngineRuntime.from_config(config)
         [middleware] = factory.call_args.kwargs["middlewares"]
         self.assertIsInstance(middleware, PolicyMiddleware)
-        self.assertEqual(factory.call_args.kwargs["tools"], [memory])
+        self.assertEqual([item.name for item in factory.call_args.kwargs["tools"]], ["current_time", "update_memory"])
         self.assertFalse(runtime._sandbox_enabled)
         self.assertEqual((runtime.policy("update_memory"), runtime.policy("other")), ("ask", "allow"))
 
@@ -129,7 +130,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(user_id=7, conversation_id=8)
             agent_factory.assert_called_once_with(user_id=7, conversation_id=8)
-            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool], middlewares=ANY, max_iterations=ANY)
+            engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool, ANY], middlewares=ANY, max_iterations=ANY)
             prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
                                             task_tool_enabled=runtime._task_tool_enabled)
             self.assertIn(TASK_CREATION_PROMPT, prompt)
@@ -148,7 +149,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
                                                    allow_task_creation=False))
             factory.assert_not_called()
             agent_factory.assert_not_called()
-            engine_factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY, max_iterations=ANY)
+            engine_factory.assert_called_once_with(chat=chat, tools=[ANY], middlewares=ANY, max_iterations=ANY)
 
     async def test_ollama_config_does_not_pass_api_key(self):
         chat = object()
@@ -164,7 +165,8 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine.AgentEngine", return_value=object()
         ):
             EngineRuntime.from_config(EngineConfig("gpt-test", "oauth-access", "chatgpt", "https://chatgpt.com/backend-api/codex", "acct-42"))
-        build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42")
+        build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42",
+                                      originator="phoson_assistant")
 
     async def test_web_tools_are_always_offered_and_sandbox_tools_only_when_on(self):
         from backend.integrations.engine import _workspace_tools
@@ -200,9 +202,9 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await runtime.aclose()
             await runtime.aclose()
             build.assert_called_once_with("openai", "k", "url")
-            factory.assert_called_once_with(chat=chat, tools=[], middlewares=ANY, max_iterations=ANY)
+            factory.assert_called_once_with(chat=chat, tools=[ANY], middlewares=ANY, max_iterations=ANY)
             self.assertEqual(engine.run.await_args.args[0][0].content, "hello")
-            self.assertEqual(engine.run.await_args.args[1].system, SYSTEM_PROMPT)
+            self.assertEqual(engine.run.await_args.args[1].system, SYSTEM_PROMPT + "\n\n" + CLOCK_PROMPT)
             chat.aclose.assert_awaited_once()
             with self.assertRaises(RuntimeError):
                 await runtime.run([])

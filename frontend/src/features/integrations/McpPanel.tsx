@@ -60,7 +60,8 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   /** A whole "Name: value" line is split at once, so the secret goes to the masked field. */
   function pasteHeader(event: ClipboardEvent<HTMLInputElement>) {
     const [name, ...value] = event.clipboardData.getData('text').split(':')
-    if (!value.length) return
+    // Only a header line: a pasted URL or other text with a colon is left alone.
+    if (!value.length || !/^[A-Za-z0-9-]+$/.test(name.trim()) || /^(https?|wss?):\/\//i.test(`${name}:${value.join(':')}`)) return
     event.preventDefault()
     setHeader(name.trim())
     setToken(value.join(':').trim())
@@ -79,7 +80,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
     } else {
       // The header field takes a name; accept a whole "Name: value" line pasted into it.
       const [headerName, ...pasted] = header.split(':')
-      connection = { name: name.trim(), transport, url: url.trim(), token: token.trim() || pasted.join(':').trim() || null, header: headerName.trim() || 'Authorization' }
+      connection = { name: name.trim(), transport, url: url.trim(), token: pasted.join(':').trim() || token.trim() || null, header: headerName.trim() || 'Authorization' }
     }
     setBusy(true)
     setError('')
