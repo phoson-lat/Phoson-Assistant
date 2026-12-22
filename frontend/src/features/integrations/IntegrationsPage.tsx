@@ -6,10 +6,11 @@ import { integrations } from '@/lib/sample-data'
 import { useSession } from '@/lib/session'
 import { GitHubPanel } from './GitHubPanel'
 import { McpPanel } from './McpPanel'
+import { OAuthPanel } from './OAuthPanel'
 
-// Listed so the direction is visible, not connectable yet. GitHub has its own panel and
-// Linear is a quick start of the MCP one.
-const upcoming = integrations.filter(item => item.id !== 'github' && item.id !== 'linear')
+// Listed so the direction is visible, not connectable yet; the rest have their own cards.
+const available = ['github', 'linear', 'notion', 'slack', 'gmail', 'google-calendar', 'google-drive']
+const upcoming = integrations.filter(item => !available.includes(item.id))
 
 export default function IntegrationsPage() {
   const { notice, setNotice, clear } = useNotice()
@@ -25,6 +26,7 @@ export default function IntegrationsPage() {
         <SectionTitle title="Available" hint="Permissions for the tools each service provides are managed in Tools." />
         <div className="mt-4 grid grid-cols-1 gap-3">
           <GitHubPanel onNotice={setNotice} />
+          {user?.is_admin && <OAuthPanel onNotice={setNotice} />}
           {user?.is_admin && <McpPanel onNotice={setNotice} />}
         </div>
       </div>

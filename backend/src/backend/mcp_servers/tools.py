@@ -1,10 +1,12 @@
 """The tools of the user's connected MCP servers, as agents and the Tools page see them."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
+from dataclasses import replace
 from typing import Callable
 
 from phoson_agent import AgentTool
@@ -14,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend.github import app as secrets_box
 from backend.mcp_servers import client
 from backend.models.mcp import McpServer
+from backend.oauth import flow
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +74,16 @@ def enabled_servers(session: Session, user_id: int) -> list[McpServer]:
                                 .order_by(McpServer.name)))
 
 
-def _agent_tool(name: str, tool: dict, target: client.Connection) -> AgentTool:
+def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int | None = None) -> AgentTool:
     remote = tool["name"]
 
     async def handler(args, context=None):
-        return await client.call_tool(target, remote, args if isinstance(args, dict) else {})
+        current = target
+        if oauth_id is not None:
+            # Asked for now: a run can outlast the token.
+            token = await asyncio.to_thread(flow.access_token, oauth_id)
+            current = replace(target, secrets={"Authorization": f"Bearer {token}"})
+        return await client.call_tool(current, remote, args if isinstance(args, dict) else {})
 
     return AgentTool(name=name, description=tool["description"],
                      parameters=parameters(tool.get("input_schema")), handler=handler, metadata={})
@@ -97,7 +105,7 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
                 continue  # The credential key changed: the server must be connected again.
             for name, tool in server_tools(record):
                 try:
-                    tools.append(_agent_tool(name, tool, target))
+                    tools.append(_agent_tool(name, tool, target, record.oauth_connection_id))
                 except Exception:  # noqa: BLE001 - one bad definition must not take the others away
                     logger.warning("Skipping the MCP tool %s", name, exc_info=True)
     return tools

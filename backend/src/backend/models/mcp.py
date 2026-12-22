@@ -4,6 +4,7 @@ from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from backend.models.oauth import OAuthConnection  # noqa: F401 - the table the foreign key names
 from backend.models.user import Base
 
 
@@ -26,5 +27,7 @@ class McpServer(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     # What the server offered the last time it was asked: name, description, input_schema.
     tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    # Set for servers signed in to with OAuth; their token is asked for at each call.
+    oauth_connection_id: Mapped[int | None] = mapped_column(ForeignKey("oauth_connections.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

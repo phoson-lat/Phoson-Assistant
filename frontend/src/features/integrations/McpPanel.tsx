@@ -18,9 +18,6 @@ function errorText(error: unknown, fallback: string) {
 
 const FIELD_NAMES: Record<string, string> = { name: 'Name', url: 'Server URL', token: 'Token', header: 'Token header', command: 'Command', env: 'Environment variables' }
 
-// Services whose hosted server accepts a token, so connecting needs no extra setup.
-const PRESETS = [{ name: 'linear', label: 'Linear', url: 'https://mcp.linear.app/mcp', tokenHint: 'A Linear API key (Settings → Security & access).' }]
-
 const TRANSPORTS: { value: McpTransport; label: string }[] = [
   { value: 'http', label: 'HTTP' },
   { value: 'sse', label: 'SSE' },
@@ -55,7 +52,6 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   const [variables, setVariables] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const preset = PRESETS.find(item => item.url === url)
 
   /** A whole "Name: value" line is split at once, so the secret goes to the masked field. */
   function pasteHeader(event: ClipboardEvent<HTMLInputElement>) {
@@ -95,14 +91,6 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   const field = 'h-8 text-xs md:text-xs'
   return (
     <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connect an MCP server">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-muted-foreground">Quick start:</span>
-        {PRESETS.map(item => (
-          <Button key={item.name} type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setName(item.name); setUrl(item.url); setTransport('http') }}>
-            {item.label}
-          </Button>
-        ))}
-      </div>
       <label className="grid gap-1 text-xs">
         <span className="font-medium">Name</span>
         <Input value={name} onChange={event => setName(event.target.value.toLowerCase())} required pattern="[a-z0-9][a-z0-9\-]{0,23}" placeholder="linear" className={field} />
@@ -138,7 +126,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
           <label className="grid gap-1 text-xs">
             <span className="font-medium">Token (optional)</span>
             <Input value={token} onChange={event => setToken(event.target.value)} type="password" autoComplete="off" className={`${field} font-mono`} />
-            <span className="text-muted-foreground">{preset?.tokenHint ?? 'Stored encrypted and never shown again.'}</span>
+            <span className="text-muted-foreground">Stored encrypted and never shown again.</span>
           </label>
           <details className="text-xs">
             <summary className="cursor-pointer text-muted-foreground">Advanced</summary>
@@ -273,7 +261,8 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
   useEffect(() => {
     const controller = new AbortController()
     listMcpServers(controller.signal)
-      .then(setServers)
+      // Servers added by signing in are shown on their own cards.
+      .then(found => setServers(found.filter(server => !server.integration)))
       .catch(caught => {
         if (!controller.signal.aborted) setError(errorText(caught, 'Could not load MCP servers.'))
       })
@@ -287,7 +276,7 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
       icon={<Plug className="size-[18px]" />}
       title="MCP servers"
       status={servers?.some(server => server.enabled) && <StatusBadge tone="success">Connected</StatusBadge>}
-      description="Connect Linear or any MCP server, remote or a command. Its tools ask for approval until you allow them in Tools."
+      description="Connect any other MCP server, remote or a command. Its tools ask for approval until you allow them in Tools."
       action={
         servers && !adding && (
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setAdding(true)}>

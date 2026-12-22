@@ -780,6 +780,7 @@ export const getUsageRuns = (limit = 20, signal?: AbortSignal) => request<RunUsa
 export type McpTransport = 'http' | 'sse' | 'stdio'
 
 export type McpServer = {
+  integration?: boolean
   id: number
   name: string
   transport: McpTransport
@@ -806,3 +807,21 @@ export const setMcpServerEnabled = (id: number, enabled: boolean) =>
   request<McpServer>(`/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
 
 export const disconnectMcpServer = (id: number) => request<null>(`/mcp/servers/${id}`, { method: 'DELETE' })
+
+export type OAuthProviderId = 'notion' | 'linear' | 'slack' | 'google'
+
+export type OAuthConnection = {
+  provider: OAuthProviderId
+  connected: boolean
+  client_id: string
+  servers: { name: string; tools: string[]; enabled: boolean }[]
+}
+
+export type OAuthStart = { redirect_uri: string; client_id?: string; client_secret?: string | null; servers?: string[] }
+
+export const listOAuthConnections = (signal?: AbortSignal) => request<OAuthConnection[]>('/integrations/oauth', { signal })
+export const startOAuth = (provider: OAuthProviderId, body: OAuthStart) =>
+  request<{ authorize_url: string }>(`/integrations/oauth/${provider}/start`, { method: 'POST', body: JSON.stringify(body) })
+export const completeOAuth = (body: { state: string; code: string }) =>
+  request<OAuthConnection>('/integrations/oauth/complete', { method: 'POST', body: JSON.stringify(body) })
+export const disconnectOAuth = (provider: OAuthProviderId) => request<null>(`/integrations/oauth/${provider}`, { method: 'DELETE' })

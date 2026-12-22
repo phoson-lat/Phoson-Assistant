@@ -27,7 +27,7 @@ const connected = {
 function mockServer(routes: Record<string, () => Response>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input)}`
-    const reply = routes[key] ?? (key === 'GET /api/mcp/servers' ? () => json([]) : undefined)
+    const reply = routes[key] ?? (key === 'GET /api/mcp/servers' || key === 'GET /api/integrations/oauth' ? () => json([]) : undefined)
     if (!reply) throw new Error(`Unexpected request: ${key}`)
     return reply()
   })
@@ -61,7 +61,7 @@ describe('IntegrationsPage', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Create on GitHub' }))
     await waitFor(() => expect(submitManifest).toHaveBeenCalledWith('https://github.com/organizations/octo-org/settings/apps/new?state=s', '{"name":"x"}'))
     expect(body(fetchMock, 'POST /api/github/manifest')).toEqual({ origin: window.location.origin, webhook_url: 'https://smee.io/test', organization: 'octo-org' })
-    expect(screen.getAllByText('Soon').length).toBeGreaterThan(3)
+    expect(screen.getAllByText('Soon').length).toBeGreaterThan(2)
   })
 
   it('finishes the app creation when GitHub sends the browser back', async () => {
@@ -112,14 +112,15 @@ describe('IntegrationsPage', () => {
     expect(await screen.findByRole('form', { name: 'Create a GitHub App' })).toBeInTheDocument()
   })
 
-  it('connects an MCP server from the Linear quick start', async () => {
+  it('connects a remote MCP server with a token', async () => {
     const server = { id: 1, name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', command: '', enabled: true, has_secrets: true, tools: ['create_issue'], created_at: '2026-12-22T10:00:00Z' }
     const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/mcp/servers': () => json(server, 201) })
     renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add server' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Linear' }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'linear' } })
+    fireEvent.change(screen.getByLabelText(/^Server URL/), { target: { value: 'https://mcp.linear.app/mcp' } })
     fireEvent.change(screen.getByLabelText(/^Token \(optional\)/), { target: { value: 'lin_api_x' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    fireEvent.click(within(screen.getByRole('form', { name: 'Connect an MCP server' })).getByRole('button', { name: 'Connect' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Connected linear: 1 tool.')
     expect(body(fetchMock, 'POST /api/mcp/servers')).toEqual({ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', token: 'lin_api_x', header: 'Authorization' })
     expect(within(screen.getByRole('list', { name: 'Connected MCP servers' })).getByText('create_issue')).toBeInTheDocument()
@@ -134,7 +135,7 @@ describe('IntegrationsPage', () => {
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'db' } })
     fireEvent.change(screen.getByLabelText(/^Command/, { selector: 'input' }), { target: { value: 'npx -y some-server' } })
     fireEvent.change(screen.getByLabelText(/^Environment variables/), { target: { value: 'API_KEY=a=b\n\nMODE= read ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    fireEvent.click(within(screen.getByRole('form', { name: 'Connect an MCP server' })).getByRole('button', { name: 'Connect' }))
     await screen.findByRole('status')
     expect(body(fetchMock, 'POST /api/mcp/servers')).toEqual({ name: 'db', transport: 'stdio', command: 'npx -y some-server', env: { API_KEY: 'a=b', MODE: ' read ' } })
   })
@@ -146,8 +147,27 @@ describe('IntegrationsPage', () => {
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'docs' } })
     fireEvent.change(screen.getByLabelText(/^Server URL/), { target: { value: 'https://example.org/mcp' } })
     fireEvent.change(screen.getByLabelText(/^Token header/), { target: { value: 'Authorization: Bearer abc' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    fireEvent.click(within(screen.getByRole('form', { name: 'Connect an MCP server' })).getByRole('button', { name: 'Connect' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Server URL: String should have at most 500 characters')
     expect(body(fetchMock, 'POST /api/mcp/servers')).toMatchObject({ header: 'Authorization', token: 'Bearer abc' })
+  })
+
+  it('signs in to a service and leaves for its approval page', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/integrations/oauth/notion/start': () => json({ authorize_url: 'https://mcp.notion.com/authorize?state=s' }) })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    const card = (await screen.findByRole('heading', { name: 'Notion' })).closest('div.min-w-0.p-4') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: 'Connect' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://mcp.notion.com/authorize?state=s'))
+    expect(body(fetchMock, 'POST /api/integrations/oauth/notion/start')).toMatchObject({ redirect_uri: `${window.location.origin}/integrations/oauth/callback` })
+  })
+
+  it('finishes a sign-in when the service sends the browser back', async () => {
+    const connection = { provider: 'linear', connected: true, client_id: '', servers: [{ name: 'linear', tools: ['a', 'b'], enabled: true }] }
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/integrations/oauth/complete': () => json(connection), 'GET /api/integrations/oauth': () => json([connection]) })
+    renderAt('/integrations/oauth/callback?code=c1&state=s1', '/integrations/*', <IntegrationsPage />)
+    expect(await screen.findByText('linear: 2 tools')).toBeInTheDocument()
+    expect(body(fetchMock, 'POST /api/integrations/oauth/complete')).toEqual({ code: 'c1', state: 's1' })
   })
 })

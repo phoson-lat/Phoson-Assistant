@@ -37,7 +37,7 @@ def _admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
 def _view(record: McpServer) -> McpServerView:
     return McpServerView(id=record.id, name=record.name, transport=record.transport, url=record.url,
                          command=shlex.join(record.command or []), enabled=record.enabled,
-                         has_secrets=record.secrets_encrypted is not None,
+                         has_secrets=record.secrets_encrypted is not None, integration=record.oauth_connection_id is not None,
                          tools=[tool["name"] for tool in record.tools], created_at=record.created_at)
 
 
@@ -106,7 +106,8 @@ def connect_server(payload: McpServerCreate, user: CurrentUser = Depends(_admin)
         with SessionLocal.begin() as session:
             # Locked so two requests cannot both take the last free place.
             session.execute(select(User.id).where(User.id == user.id).with_for_update())
-            if session.scalar(select(func.count()).select_from(McpServer).where(McpServer.user_id == user.id)) >= MAX_SERVERS:
+            if session.scalar(select(func.count()).select_from(McpServer).where(
+                    McpServer.user_id == user.id, McpServer.oauth_connection_id.is_(None))) >= MAX_SERVERS:
                 raise HTTPException(status_code=409, detail=f"At most {MAX_SERVERS} MCP servers")
             record = McpServer(user_id=user.id, name=payload.name, transport=target.transport, url=target.url,
                                command=list(target.command) or None,
@@ -123,6 +124,8 @@ def connect_server(payload: McpServerCreate, user: CurrentUser = Depends(_admin)
 def refresh_server(server_id: int, user: CurrentUser = Depends(_admin)):
     with SessionLocal() as session:
         record = _owned(session, server_id, user.id)
+        if record.oauth_connection_id is not None:
+            raise HTTPException(status_code=409, detail="Reconnect it from its integration card")
         target = tools.connection(record)
     found = _discover(target)
     with SessionLocal.begin() as session:
@@ -143,20 +146,27 @@ def update_server(server_id: int, payload: McpServerUpdate, user: CurrentUser = 
         return _view(record)
 
 
+def remove_server(session, user_id: int, record: McpServer) -> None:
+    """Delete a server, its tool policies included, unless an approval still waits for it."""
+    prefix = f"{tools.PREFIX}{record.name}_"
+    # An approval names the tool, not the connection: one still waiting to run would
+    # reach whatever is connected under this name next.
+    unfinished = session.scalar(select(Approval.id).join(WorkerTask, WorkerTask.id == Approval.worker_task_id).where(
+        Approval.user_id == user_id, Approval.tool_name.startswith(prefix, autoescape=True),
+        (Approval.status == "pending") | ((Approval.status == "approved") & WorkerTask.status.in_(("waiting", "queued")))).limit(1))
+    if unfinished is not None:
+        raise HTTPException(status_code=409, detail="Answer this server's pending approvals first")
+    # Its policies go too: a later server with this name must not inherit an "allow".
+    session.execute(delete(ToolPolicy).where(
+        ToolPolicy.user_id == user_id, ToolPolicy.tool_name.startswith(prefix, autoescape=True)))
+    session.delete(record)
+
+
 @router.delete("/{server_id}", status_code=204)
 def disconnect_server(server_id: int, user: CurrentUser = Depends(_admin)):
     with SessionLocal.begin() as session:
         record = _owned(session, server_id, user.id, lock=True)
-        prefix = f"{tools.PREFIX}{record.name}_"
-        # An approval names the tool, not the connection: one still waiting to run would
-        # reach whatever is connected under this name next.
-        unfinished = session.scalar(select(Approval.id).join(WorkerTask, WorkerTask.id == Approval.worker_task_id).where(
-            Approval.user_id == user.id, Approval.tool_name.startswith(prefix, autoescape=True),
-            (Approval.status == "pending") | ((Approval.status == "approved") & WorkerTask.status.in_(("waiting", "queued")))).limit(1))
-        if unfinished is not None:
-            raise HTTPException(status_code=409, detail="Answer this server's pending approvals first")
-        # Its policies go too: a later server with this name must not inherit an "allow".
-        session.execute(delete(ToolPolicy).where(
-            ToolPolicy.user_id == user.id, ToolPolicy.tool_name.startswith(prefix, autoescape=True)))
-        session.delete(record)
+        if record.oauth_connection_id is not None:
+            raise HTTPException(status_code=409, detail="Disconnect it from its integration card")
+        remove_server(session, user.id, record)
     return Response(status_code=204)
