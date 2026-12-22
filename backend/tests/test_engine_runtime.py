@@ -164,7 +164,8 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine.AgentEngine", return_value=object()
         ):
             EngineRuntime.from_config(EngineConfig("gpt-test", "oauth-access", "chatgpt", "https://chatgpt.com/backend-api/codex", "acct-42"))
-        build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42")
+        build.assert_called_once_with("chatgpt", "oauth-access", "https://chatgpt.com/backend-api/codex", account_id="acct-42",
+                                      originator="phoson_assistant")
 
     async def test_web_tools_are_always_offered_and_sandbox_tools_only_when_on(self):
         from backend.integrations.engine import _workspace_tools

@@ -2,8 +2,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from phoson_llm import build_chat
+
 from backend.agents.system_prompt import SYSTEM_PROMPT
-from backend.integrations.engine import AgentProfile, EngineRuntime
+from backend.integrations.engine import CLIENT_IDENTITY, AgentProfile, EngineRuntime, _timestamped
 
 
 class EngineContextTests(unittest.IsolatedAsyncioTestCase):
@@ -20,9 +22,50 @@ class EngineContextTests(unittest.IsolatedAsyncioTestCase):
         from datetime import datetime, timezone
         now = datetime(2026, 12, 15, 5, 30, tzinfo=timezone.utc)
         prompt = EngineRuntime._system_prompt({"timezone": "America/Mexico_City"}, now=now)
-        self.assertIn("Current local time: 2026-12-14 23:30 (Monday)", prompt)
+        self.assertIn("Today: 2026-12-14 (Monday)", prompt)
+        self.assertNotIn("23:30", prompt)
+        # A minute later the prompt is the same, so its cache holds.
+        later = now.replace(minute=31)
+        self.assertEqual(prompt, EngineRuntime._system_prompt({"timezone": "America/Mexico_City"}, now=later))
         fallback = EngineRuntime._system_prompt({"timezone": "Mars/Olympus"}, now=now)
-        self.assertIn("Current local time: 2026-12-15 05:30 (Tuesday)", fallback)
+        self.assertIn("Today: 2026-12-15 (Tuesday)", fallback)
+
+    def test_only_a_message_after_a_day_of_silence_says_when_it_was_sent(self):
+        def message(role, content, sent_at):
+            return {"role": role, "content": content, "sent_at": sent_at}
+
+        messages = [message("user", "hi", "2026-12-13T05:00:00+00:00"), message("assistant", "yes", "2026-12-13T05:01:00+00:00"),
+                    message("user", "soon", "2026-12-13T09:00:00+00:00"), message("assistant", "ok", "2026-12-13T09:01:00+00:00"),
+                    message("user", "later", "2026-12-15T05:30:00+00:00")]
+        context = {"timezone": "America/Mexico_City"}
+        dated = _timestamped(messages, context)
+        self.assertEqual(dated[:4], messages[:4])
+        self.assertEqual(dated[4]["content"], "later\n\n[Sent 2026-12-14 23:30 (Monday)]")
+        # The note stays as the conversation grows, so what was cached still matches.
+        grown = [*messages, message("assistant", "sure", "2026-12-15T05:31:00+00:00"), message("user", "thanks", "2026-12-15T05:40:00+00:00")]
+        self.assertEqual(_timestamped(grown, context)[:5], dated)
+        self.assertEqual(_timestamped(messages, None), messages)
+
+    async def test_requests_name_the_app_and_the_conversation(self):
+        seen = {}
+
+        class Engine:
+            def stream(self, conversation, config):
+                seen["session"] = config.session_id
+
+                async def events():
+                    return
+                    yield
+
+                return events()
+
+        runtime = EngineRuntime(Engine(), Mock(), "model", conversation_id=7)
+        with self.assertRaises(RuntimeError):  # The fake engine never completes.
+            [_ async for _ in runtime.stream_events([{"role": "user", "content": "hi"}])]
+        self.assertEqual(seen["session"], "phoson-assistant-7")
+        headers = build_chat("openrouter", "key", None, **CLIENT_IDENTITY["openrouter"])._client.default_headers
+        self.assertEqual(headers["X-OpenRouter-Title"], "phoson-assistant")
+        self.assertEqual(build_chat("chatgpt", "token", None, account_id="a", **CLIENT_IDENTITY["chatgpt"])._originator, "phoson_assistant")
 
     def test_primary_agent_prompt_has_its_profile_and_team(self):
         primary = AgentProfile(name="Atlas", role="Primary assistant", instructions="Answer in Spanish.", goals="Keep the user unblocked.")

@@ -60,7 +60,8 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   /** A whole "Name: value" line is split at once, so the secret goes to the masked field. */
   function pasteHeader(event: ClipboardEvent<HTMLInputElement>) {
     const [name, ...value] = event.clipboardData.getData('text').split(':')
-    if (!value.length) return
+    // Only a header line: a pasted URL or other text with a colon is left alone.
+    if (!value.length || !/^[A-Za-z0-9-]+$/.test(name.trim()) || value.join(':').startsWith('//')) return
     event.preventDefault()
     setHeader(name.trim())
     setToken(value.join(':').trim())

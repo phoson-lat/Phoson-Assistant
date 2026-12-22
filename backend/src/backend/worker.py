@@ -291,7 +291,8 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
         notes.setdefault(item.message_id, []).append(_attachment_note(item, available))
     return task.conversation_id, [
         {"role": message.role, "content": "\n\n".join([message.content, *notes.get(message.id, [])]).strip(),
-         "turn": message.turn, "stopped": message.stopped, "failure": message.failure}
+         "turn": message.turn, "stopped": message.stopped, "failure": message.failure,
+         "sent_at": message.created_at.isoformat()}
         for message in messages
     ]
 
