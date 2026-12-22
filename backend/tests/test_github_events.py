@@ -36,6 +36,14 @@ class GitHubEventTests(unittest.TestCase):
         self.assertFalse(matches(base, bot))
         self.assertTrue(matches({**base, "ignore_bots": False}, bot))
 
+    def test_every_label_counts_for_filters(self):
+        event = pull_request(labels=[{"name": f"l{i}"} for i in range(30)] + [{"name": "backend"}])
+        self.assertTrue(matches({"repositories": ["octo/api"], "labels": ["backend"]}, event))
+
+    def test_runs_queued_before_the_upgrade_are_recognised(self):
+        self.assertEqual(pipeline._subject({"github": {"repository": "octo/api", "number": 5}}), ("github", "octo/api#5"))
+        self.assertEqual(pipeline._subject({"trigger": "webhook"}), (None, None))
+
     def test_mentions_need_the_whole_name(self):
         self.assertTrue(mentions("hey @Phoson, look", "phoson"))
         for body in ("hey @phoson-dev", "mail@phoson", "phoson"):

@@ -37,8 +37,9 @@ def _credentials(record: GitHubApp) -> github.AppCredentials:
     return github.AppCredentials(app_id=record.app_id, private_key_pem=github_app.decrypt(record.private_key_encrypted))
 
 
-def _owned_app(session: Session, user_id: int) -> GitHubApp | None:
-    return session.scalar(select(GitHubApp).where(GitHubApp.user_id == user_id))
+def _owned_app(session: Session, user_id: int, *, lock: bool = False) -> GitHubApp | None:
+    query = select(GitHubApp).where(GitHubApp.user_id == user_id)
+    return session.scalar(query.with_for_update() if lock else query)
 
 
 def _status(session: Session, user_id: int) -> GitHubStatus:
@@ -168,7 +169,8 @@ def list_repositories(installation_id: int, user: CurrentUser = Depends(current_
 def disconnect(user: CurrentUser = Depends(current_user)):
     """Forget the app's credentials here. The app itself stays on GitHub until deleted there."""
     with SessionLocal.begin() as session:
-        record = _owned_app(session, user.id)
+        # Locked so a delivery under way is saved before the history goes, or not at all.
+        record = _owned_app(session, user.id, lock=True)
         if record is None:
             raise HTTPException(status_code=404, detail="No GitHub App is connected")
         github.forget_tokens(record.app_id)
@@ -181,7 +183,8 @@ def disconnect(user: CurrentUser = Depends(current_user)):
 # ── Webhooks ────────────────────────────────────────────────────────────────
 
 def _matching_app(session: Session, body: bytes, signature: str | None) -> GitHubApp | None:
-    for record in session.scalars(select(GitHubApp)):
+    # Shared lock: conflicts with disconnect, not with other deliveries.
+    for record in session.scalars(select(GitHubApp).with_for_update(read=True)):
         try:
             secret = github_app.decrypt(record.webhook_secret_encrypted)
         except RuntimeError:

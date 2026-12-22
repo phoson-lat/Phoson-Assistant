@@ -52,8 +52,15 @@ def _waiting(session: Session, task: DelegatedTask, event: Event) -> bool:
     queued = session.scalars(select(WorkerTask.payload).where(
         WorkerTask.conversation_id == task.conversation_id, WorkerTask.status == "queued",
     )).all()
-    return any((item.get("event") or {}).get("source") == event.source
-               and (item.get("event") or {}).get("subject") == event.subject for item in queued)
+    return any(_subject(item) == (event.source, event.subject) for item in queued)
+
+
+def _subject(run: dict) -> tuple[str | None, str | None]:
+    if "event" in run:
+        return run["event"].get("source"), run["event"].get("subject")
+    # Runs queued before the events table (0035) kept GitHub's own shape.
+    old = run.get("github")
+    return ("github", f"{old.get('repository')}#{old.get('number')}") if old else (None, None)
 
 
 def dispatch(session: Session, user_id: int, record_id: int, event: Event, *, trigger_kind: str,

@@ -51,7 +51,7 @@ def to_event(name: str, payload: dict, delivery_id: str, app_slug: str) -> Event
                         "installation_id": _dict(payload.get("installation")).get("id"), "number": number}
     if item:
         attributes["labels"] = [str(label.get("name"))[:100] for label in item.get("labels") or []
-                                if isinstance(label, dict) and label.get("name")][:20]
+                                if isinstance(label, dict) and label.get("name")][:100]
         attributes["author_association"] = _text(item.get("author_association"), 32)
     if name == "pull_request" and item:
         head = _dict(item.get("head"))
