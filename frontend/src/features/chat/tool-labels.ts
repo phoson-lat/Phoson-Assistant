@@ -51,6 +51,9 @@ export function toolPresentation(name: string, label?: string): { verb: string; 
   if (label) return { verb: label, icon }
   if (known) return known
   if (!name) return { verb: 'preparing a tool call', icon }
+  // Connected servers' tools are named mcp_<server>_<tool>; server names have no underscores.
+  const [, server, tool] = name.match(/^mcp_([a-z0-9-]+)_(.+)$/) ?? []
+  if (server) return { verb: `using ${server}: ${humanize(tool)}`, icon }
   return { verb: mcp ? 'using MCP' : `using ${humanize(name)}`, icon }
 }
 

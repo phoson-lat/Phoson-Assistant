@@ -26,6 +26,9 @@ services:
       - ./backend/src:/app/src
       - avatar_dev_data:/app/data/avatars
       - attachments_dev_data:/app/data/attachments
+    networks:
+      - default
+      - mcp_edge
     depends_on:
       db:
         condition: service_healthy
@@ -57,6 +60,7 @@ services:
     networks:
       - default
       - sandbox_internal
+      - mcp_edge
     depends_on:
       db:
         condition: service_healthy
@@ -81,6 +85,22 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Starts stdio MCP servers, which are third-party programs: no secrets or data.
+  mcp-runner:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    command: ["python", "-m", "backend.mcp_servers.runner"]
+    volumes:
+      - ./backend/src:/app/src:ro
+    networks:
+      - mcp_edge
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
 
   web:
     build:
@@ -148,6 +168,7 @@ volumes:
   sandbox_home:
 
 networks:
+  mcp_edge:
   sandbox_internal:
     internal: true
   sandbox_egress:
