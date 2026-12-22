@@ -355,7 +355,18 @@ if [ "$WRITE_ENV" -eq 1 ]; then
   fi
 
   step "Generating secrets & writing .env"
-  POSTGRES_PASSWORD="$(gen_hex 24)"
+  # Reuse existing POSTGRES_PASSWORD when overwriting .env so an already-initialized
+  # postgres_data volume keeps accepting connections.
+  EXISTING_PG_PASSWORD=""
+  if [ -f ".env" ]; then
+    EXISTING_PG_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' .env | head -n1 | cut -d= -f2- || true)"
+  fi
+  if [ -n "$EXISTING_PG_PASSWORD" ]; then
+    POSTGRES_PASSWORD="$EXISTING_PG_PASSWORD"
+    info "Preserved existing POSTGRES_PASSWORD so the database volume stays accessible."
+  else
+    POSTGRES_PASSWORD="$(gen_hex 24)"
+  fi
   PHOSON_CREDENTIAL_KEY="$(gen_fernet_key)"
   SANDBOX_SECRET="$(gen_hex 32)"
 
