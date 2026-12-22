@@ -1,14 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Loader2, Plug, Plus, RefreshCw } from 'lucide-react'
 
-import { IconTile, Panel, StatusBadge } from '@/components/page'
+import { StatusBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ApiError, connectMcpServer, disconnectMcpServer, listMcpServers, refreshMcpServer, setMcpServerEnabled, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
+import { IntegrationCard } from './IntegrationCard'
 
-const errorText = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback)
+// A rejected request names its fields; say which and why instead of "Some fields are invalid".
+function errorText(error: unknown, fallback: string) {
+  if (!(error instanceof ApiError)) return fallback
+  const fields = Object.entries(error.fields ?? {})
+  return fields.length ? fields.map(([field, message]) => `${FIELD_NAMES[field] ?? field}: ${message}`).join(' · ') : error.message
+}
+
+const FIELD_NAMES: Record<string, string> = { name: 'Name', url: 'Server URL', token: 'Token', header: 'Token header', command: 'Command', env: 'Environment variables' }
 
 // Services whose hosted server accepts a token, so connecting needs no extra setup.
 const PRESETS = [{ name: 'linear', label: 'Linear', url: 'https://mcp.linear.app/mcp', tokenHint: 'A Linear API key (Settings → Security & access).' }]
@@ -32,6 +40,8 @@ export function parseEnv(text: string): { env: Record<string, string>; invalid: 
   }
   return { env: Object.fromEntries(entries), invalid: null }
 }
+
+const TOOLS_SHOWN = 8
 
 const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`
 
@@ -58,7 +68,9 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
       }
       connection = { name: name.trim(), transport, command: command.trim(), env }
     } else {
-      connection = { name: name.trim(), transport, url: url.trim(), token: token.trim() || null, header: header.trim() || 'Authorization' }
+      // The header field takes a name; accept a whole "Name: value" line pasted into it.
+      const [headerName, ...pasted] = header.split(':')
+      connection = { name: name.trim(), transport, url: url.trim(), token: token.trim() || pasted.join(':').trim() || null, header: headerName.trim() || 'Authorization' }
     }
     setBusy(true)
     setError('')
@@ -76,7 +88,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="text-muted-foreground">Quick start:</span>
         {PRESETS.map(item => (
-          <Button key={item.name} type="button" variant="outline" size="sm" className="h-7" onClick={() => { setName(item.name); setUrl(item.url); setTransport('http') }}>
+          <Button key={item.name} type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setName(item.name); setUrl(item.url); setTransport('http') }}>
             {item.label}
           </Button>
         ))}
@@ -89,7 +101,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
       <div className="flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Transport">
         <span className="font-medium">Transport</span>
         {TRANSPORTS.map(item => (
-          <Button key={item.value} type="button" size="sm" className="h-7" variant={transport === item.value ? 'default' : 'outline'} aria-pressed={transport === item.value} onClick={() => setTransport(item.value)}>
+          <Button key={item.value} type="button" size="sm" className="h-7 text-xs" variant={transport === item.value ? 'default' : 'outline'} aria-pressed={transport === item.value} onClick={() => setTransport(item.value)}>
             {item.label}
           </Button>
         ))}
@@ -154,6 +166,7 @@ function Server({ server, onChange, onRemove, onNotice }: {
 }) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [all, setAll] = useState(false)
 
   async function run(action: () => Promise<void>, fallback: string) {
     setBusy(true)
@@ -167,7 +180,7 @@ function Server({ server, onChange, onRemove, onNotice }: {
   }
 
   return (
-    <li className="rounded-md border border-[var(--phoson-hairline)] px-3 py-2">
+    <li className="min-w-0 rounded-md border border-[var(--phoson-hairline)] px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium">{server.name}</span>
         <span className="text-muted-foreground">{toolCount(server.tools.length)}</span>
@@ -192,17 +205,34 @@ function Server({ server, onChange, onRemove, onNotice }: {
           >
             {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           </Button>
-          <Button variant="ghost" size="sm" className="h-7" disabled={busy} onClick={() => setConfirming(true)}>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={busy} onClick={() => setConfirming(true)}>
             Disconnect
           </Button>
         </span>
       </div>
-      <p className="truncate font-mono text-xs text-muted-foreground">{server.transport === 'stdio' ? server.command : server.url}</p>
-      {server.tools.length > 0 && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{server.tools.join(', ')}</p>}
+      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={server.transport === 'stdio' ? server.command : server.url}>
+        {server.transport === 'stdio' ? server.command : server.url}
+      </p>
+      {server.tools.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1" aria-label={`Tools of ${server.name}`}>
+          {(all ? server.tools : server.tools.slice(0, TOOLS_SHOWN)).map(tool => (
+            <li key={tool} className="max-w-full truncate rounded-md bg-[var(--phoson-surface-2)] px-1.5 py-0.5 font-mono text-[0.68rem] text-muted-foreground">
+              {tool}
+            </li>
+          ))}
+          {server.tools.length > TOOLS_SHOWN && (
+            <li>
+              <button type="button" className="rounded-md px-1.5 py-0.5 text-[0.68rem] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setAll(value => !value)} aria-expanded={all}>
+                {all ? 'Show fewer' : `+${server.tools.length - TOOLS_SHOWN} more`}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
       {confirming && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
           <span className="mr-auto">Agents lose these tools, and its stored secrets are deleted.</span>
-          <Button variant="ghost" size="sm" className="h-7" onClick={() => setConfirming(false)}>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setConfirming(false)}>
             Keep
           </Button>
           <Button
@@ -243,30 +273,29 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
   const replace = (next: McpServer) => setServers(current => current?.map(item => (item.id === next.id ? next : item)) ?? [next])
 
   return (
-    <Panel className="p-4">
-      <div className="flex items-start gap-3">
-        <IconTile>
-          <Plug className="size-[18px]" />
-        </IconTile>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-medium">MCP servers</h3>
-            {servers?.some(server => server.enabled) && <StatusBadge tone="success">Connected</StatusBadge>}
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Connect Linear or any MCP server, remote or a command. Its tools ask for approval until you allow them in Tools.
-          </p>
-          {servers && servers.length > 0 && (
-            <ul className="mt-3 grid gap-2" aria-label="Connected MCP servers">
-              {servers.map(server => (
-                <Server key={server.id} server={server} onChange={replace} onRemove={id => setServers(current => current?.filter(item => item.id !== id) ?? null)} onNotice={onNotice} />
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
+    <IntegrationCard
+      icon={<Plug className="size-[18px]" />}
+      title="MCP servers"
+      status={servers?.some(server => server.enabled) && <StatusBadge tone="success">Connected</StatusBadge>}
+      description="Connect Linear or any MCP server, remote or a command. Its tools ask for approval until you allow them in Tools."
+      action={
+        servers && !adding && (
+          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setAdding(true)}>
+            <Plus />
+            Add server
+          </Button>
+        )
+      }
+    >
+      {servers && servers.length > 0 && (
+        <ul className="mt-4 grid grid-cols-1 gap-2 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connected MCP servers">
+          {servers.map(server => (
+            <Server key={server.id} server={server} onChange={replace} onRemove={id => setServers(current => current?.filter(item => item.id !== id) ?? null)} onNotice={onNotice} />
+          ))}
+        </ul>
+      )}
       {error && <p className="mt-3 text-xs text-danger">{error}</p>}
-      {adding ? (
+      {adding && (
         <ConnectForm
           onCancel={() => setAdding(false)}
           onConnected={server => {
@@ -275,16 +304,7 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
             onNotice(`Connected ${server.name}: ${toolCount(server.tools.length)}.`)
           }}
         />
-      ) : (
-        servers && (
-          <div className="mt-3 flex justify-end">
-            <Button variant="outline" size="sm" className="h-7" onClick={() => setAdding(true)}>
-              <Plus />
-              Add server
-            </Button>
-          </div>
-        )
       )}
-    </Panel>
+    </IntegrationCard>
   )
 }

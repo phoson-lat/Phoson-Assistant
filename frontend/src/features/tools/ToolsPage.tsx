@@ -1,9 +1,11 @@
 import { useEffect, useState, type ComponentType } from 'react'
-import { Bot, Box, Brain, GitPullRequest, Globe, Lock, Plug, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Bot, Box, Brain, ChevronRight, GitPullRequest, Globe, Lock, Plug, RefreshCw, Search, ShieldCheck } from 'lucide-react'
 
 import { IconTile, Notice, Page, PageHeader, Panel, Segmented, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { listTools, setToolPolicy, type AgentTool, type ToolPolicy } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
 /*
  * The tools agents can use and the user's rule for each: run it, ask first, or never.
@@ -18,7 +20,17 @@ const groupMeta: Record<string, { icon: ComponentType<{ className?: string }>; h
   Agents: { icon: Bot, hint: 'Delegation: new tasks and new agents.' },
   Memory: { icon: Brain, hint: 'Each agent’s persistent notes.' },
 }
-const fallbackGroup = { icon: Plug, hint: 'Tools provided by connected services.' }
+const fallbackGroup = { icon: Plug, hint: 'From a connected MCP server. It defines these names and descriptions.' }
+
+// The server's group for a connected MCP server is "MCP · <name>".
+const MCP_GROUP = 'MCP · '
+
+/** A server names its tools get_clone_info; show them like the built-in ones. */
+function toolLabel(tool: AgentTool) {
+  if (!tool.group.startsWith(MCP_GROUP)) return tool.label
+  const words = tool.label.replace(/[_.-]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
 
 const policyOptions: { value: ToolPolicy; label: string; tone: string }[] = [
   { value: 'allow', label: 'Allow', tone: 'text-success' },
@@ -29,12 +41,15 @@ const policyOptions: { value: ToolPolicy; label: string; tone: string }[] = [
 const policyName: Record<ToolPolicy, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' }
 
 function ToolRow({ tool, saving, onChange }: { tool: AgentTool; saving: boolean; onChange: (policy: ToolPolicy) => void }) {
+  const [full, setFull] = useState(false)
+  const label = toolLabel(tool)
   return (
-    <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
+    <li className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[0.8125rem] font-medium">{tool.label}</span>
-          <code className="text-[0.65rem] text-muted-foreground">{tool.name}</code>
+          <span className="text-[0.8125rem] font-medium">{label}</span>
+          {/* An MCP tool's full name only repeats the server and the label. */}
+          {!tool.group.startsWith(MCP_GROUP) && <code className="text-[0.65rem] text-muted-foreground">{tool.name}</code>}
           {tool.locked && (
             <span className="flex items-center gap-1 text-[0.65rem] text-muted-foreground" title="Always requires approval">
               <Lock className="size-3" />
@@ -43,14 +58,71 @@ function ToolRow({ tool, saving, onChange }: { tool: AgentTool; saving: boolean;
           )}
           {saving && <RefreshCw aria-label="Saving" className="size-3 animate-spin text-muted-foreground" />}
         </div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{tool.description}</p>
+        <button type="button" onClick={() => setFull(value => !value)} aria-expanded={full} title={full ? 'Show less' : tool.description}
+          className={cn('mt-0.5 w-full text-left text-xs text-muted-foreground', full ? 'whitespace-pre-line' : 'line-clamp-1')}>
+          {tool.description}
+        </button>
       </div>
       {tool.locked ? (
         <span className="self-start rounded-lg border border-[var(--phoson-hairline)] px-2.5 py-1 text-xs text-warning sm:self-auto">Ask</span>
       ) : (
-        <Segmented<ToolPolicy> label={`Policy for ${tool.label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" disabled={saving} />
+        <Segmented<ToolPolicy> label={`Policy for ${label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" disabled={saving} />
       )}
     </li>
+  )
+}
+
+function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onChangeAll }: {
+  group: string
+  /** Every tool of the group, for its summary; `shown` are the ones that match the search. */
+  tools: AgentTool[]
+  shown: AgentTool[]
+  open: boolean
+  saving: Set<string>
+  onToggle: () => void
+  onChange: (tool: AgentTool, policy: ToolPolicy) => void
+  onChangeAll: (policy: ToolPolicy) => void
+}) {
+  const meta = groupMeta[group] ?? fallbackGroup
+  const mcp = group.startsWith(MCP_GROUP)
+  const title = mcp ? group.slice(MCP_GROUP.length) : group
+  const free = tools.filter(tool => !tool.locked)
+  // Nothing is selected when the group's tools differ.
+  const common = free.every(tool => tool.policy === free[0]?.policy) ? free[0]?.policy : undefined
+  return (
+    <Panel className="overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 basis-56 items-center gap-3 text-left">
+          <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+          <IconTile icon={meta.icon} />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span role="heading" aria-level={2} className="text-sm font-medium">{title}</span>
+              {mcp && <span data-slot="badge" className="py-0.5 text-[0.65rem]">MCP</span>}
+              <span className="text-xs text-muted-foreground">{tools.length} {tools.length === 1 ? 'tool' : 'tools'}</span>
+              {policyOptions.map(option => {
+                const count = tools.filter(tool => tool.policy === option.value).length
+                return count > 0 && <span key={option.value} className={cn('text-xs', option.tone)}>{count} {option.label.toLowerCase()}</span>
+              })}
+            </span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">{meta.hint}</span>
+          </span>
+        </button>
+        {free.length > 1 && (
+          <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            Set all
+            <Segmented<ToolPolicy> label={`Policy for all ${title} tools`} value={common as ToolPolicy} onChange={onChangeAll} options={policyOptions} size="xs" disabled={free.some(tool => saving.has(tool.name))} />
+          </div>
+        )}
+      </div>
+      {open && (
+        <ul className="divide-y divide-[var(--phoson-hairline)] border-t border-[var(--phoson-hairline)]">
+          {shown.map(tool => (
+            <ToolRow key={tool.name} tool={tool} saving={saving.has(tool.name)} onChange={policy => onChange(tool, policy)} />
+          ))}
+        </ul>
+      )}
+    </Panel>
   )
 }
 
@@ -61,6 +133,8 @@ export default function ToolsPage() {
   const [loadError, setLoadError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [saving, setSaving] = useState<Set<string>>(new Set())
+  const [opened, setOpened] = useState<Set<string>>(new Set())
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     let current = true
@@ -81,17 +155,17 @@ export default function ToolsPage() {
     }
   }, [reloadKey])
 
-  async function changePolicy(tool: AgentTool, policy: ToolPolicy) {
-    // Shown at once; restored if the server refuses it.
+  /** Saves one tool's policy, shown at once and restored if the server refuses it. */
+  async function save(tool: AgentTool, policy: ToolPolicy) {
     setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy } : item)))
     setSaving(current => new Set(current).add(tool.name))
     try {
       const saved = await setToolPolicy(tool.name, policy)
       setTools(list => list.map(item => (item.name === saved.name ? saved : item)))
-      setNotice(`${tool.label}: ${policyName[saved.policy]}. Applies from the next step any agent takes.`)
+      return saved
     } catch (error) {
       setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy: tool.policy } : item)))
-      setNotice(error instanceof Error ? `Could not save: ${error.message}` : 'Could not save the policy.')
+      throw error
     } finally {
       setSaving(current => {
         const next = new Set(current)
@@ -101,8 +175,37 @@ export default function ToolsPage() {
     }
   }
 
+  async function changePolicy(tool: AgentTool, policy: ToolPolicy) {
+    try {
+      const saved = await save(tool, policy)
+      setNotice(`${toolLabel(tool)}: ${policyName[saved.policy]}. Applies from the next step any agent takes.`)
+    } catch (error) {
+      setNotice(error instanceof Error ? `Could not save: ${error.message}` : 'Could not save the policy.')
+    }
+  }
+
+  async function changeGroup(group: string, policy: ToolPolicy) {
+    const targets = tools.filter(tool => tool.group === group && !tool.locked && tool.policy !== policy)
+    if (targets.length === 0) return
+    let failed = 0
+    // One at a time: the server serializes these writes anyway.
+    for (const tool of targets) await save(tool, policy).catch(() => (failed += 1))
+    const name = group.replace(MCP_GROUP, '')
+    setNotice(failed ? `Could not save ${failed} of ${targets.length} ${name} tools.` : `${name}: ${targets.length} set to ${policyName[policy]}. Applies from the next step any agent takes.`)
+  }
+
+  const toggle = (group: string) =>
+    setOpened(current => {
+      const next = new Set(current)
+      if (!next.delete(group)) next.add(group)
+      return next
+    })
+
   const count = (policy: ToolPolicy) => tools.filter(tool => tool.policy === policy).length
   const groups = [...new Set(tools.map(tool => tool.group))]
+  const search = query.trim().toLowerCase()
+  const matches = (tool: AgentTool) => !search || [tool.name, toolLabel(tool), tool.group, tool.description].some(text => text.toLowerCase().includes(search))
+  const visible = groups.filter(group => tools.some(tool => tool.group === group && matches(tool)))
 
   return (
     <Page labelledBy="page-title">
@@ -151,29 +254,23 @@ export default function ToolsPage() {
         </Panel>
       )}
       {load === 'ready' && (
-        <div className="mt-8 space-y-4">
-          {groups.map(group => {
-            const meta = groupMeta[group] ?? fallbackGroup
-            return (
-              <Panel key={group} className="overflow-hidden">
-                <div className="flex items-center gap-3 border-b border-[var(--phoson-hairline)] px-4 py-3">
-                  <IconTile icon={meta.icon} />
-                  <div>
-                    <h2 className="text-sm font-medium">{group}</h2>
-                    <p className="text-xs text-muted-foreground">{meta.hint}</p>
-                  </div>
-                </div>
-                <ul className="divide-y divide-[var(--phoson-hairline)]">
-                  {tools
-                    .filter(tool => tool.group === group)
-                    .map(tool => (
-                      <ToolRow key={tool.name} tool={tool} saving={saving.has(tool.name)} onChange={policy => void changePolicy(tool, policy)} />
-                    ))}
-                </ul>
-              </Panel>
-            )
-          })}
-        </div>
+        <>
+          <label className="relative mt-8 block">
+            <span className="sr-only">Search tools</span>
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tools" className="h-9 pl-9 text-sm" />
+          </label>
+          <div className="mt-3 space-y-3">
+            {visible.map(group => {
+              const all = tools.filter(tool => tool.group === group)
+              return (
+                <ToolGroup key={group} group={group} tools={all} shown={all.filter(matches)} open={Boolean(search) || opened.has(group)} saving={saving}
+                  onToggle={() => toggle(group)} onChange={(tool, policy) => void changePolicy(tool, policy)} onChangeAll={policy => void changeGroup(group, policy)} />
+              )
+            })}
+            {visible.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No tool matches “{query.trim()}”.</p>}
+          </div>
+        </>
       )}
     </Page>
   )

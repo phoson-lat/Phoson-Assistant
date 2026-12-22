@@ -138,4 +138,16 @@ describe('IntegrationsPage', () => {
     await screen.findByRole('status')
     expect(body(fetchMock, 'POST /api/mcp/servers')).toEqual({ name: 'db', transport: 'stdio', command: 'npx -y some-server', env: { API_KEY: 'a=b', MODE: ' read ' } })
   })
+
+  it('accepts a whole header line and says which field was refused', async () => {
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/mcp/servers': () => json({ detail: [{ loc: ['body', 'url'], msg: 'String should have at most 500 characters' }] }, 422) })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add server' }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'docs' } })
+    fireEvent.change(screen.getByLabelText(/^Server URL/), { target: { value: 'https://example.org/mcp' } })
+    fireEvent.change(screen.getByLabelText(/^Token header/), { target: { value: 'Authorization: Bearer abc' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server URL: String should have at most 500 characters')
+    expect(body(fetchMock, 'POST /api/mcp/servers')).toMatchObject({ header: 'Authorization', token: 'Bearer abc' })
+  })
 })

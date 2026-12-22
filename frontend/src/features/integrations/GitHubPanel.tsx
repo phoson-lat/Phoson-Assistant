@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { AlertTriangle, ExternalLink, FolderGit2, Loader2, Lock, Plus, RefreshCw } from 'lucide-react'
 
 import { BrandLogo } from '@/components/brand-logo'
-import { IconTile, Panel, StatusBadge } from '@/components/page'
+import { StatusBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -18,6 +18,7 @@ import {
   type GitHubRepository,
   type GitHubStatus,
 } from '@/lib/api'
+import { IntegrationCard } from './IntegrationCard'
 import { relativeTime } from '@/lib/conversations'
 import { submitManifest } from '@/lib/github-redirect'
 
@@ -25,11 +26,43 @@ const errorText = (error: unknown, fallback: string) => (error instanceof ApiErr
 
 const defaultWebhookUrl = () => `${window.location.origin}/api/webhooks/github`
 
-function GitHubLogo() {
+const EVENTS_SHOWN = 5
+
+/** Consecutive identical events become one row with a count: editing a review sends many. */
+function groupEvents(deliveries: GitHubStatus['deliveries']) {
+  const groups: (GitHubStatus['deliveries'][number] & { count: number })[] = []
+  for (const delivery of deliveries) {
+    const last = groups[groups.length - 1]
+    if (last && last.event === delivery.event && last.action === delivery.action && last.repository === delivery.repository) last.count += 1
+    else groups.push({ ...delivery, count: 1 })
+  }
+  return groups
+}
+
+function RecentEvents({ deliveries }: { deliveries: GitHubStatus['deliveries'] }) {
+  const [all, setAll] = useState(false)
+  const groups = groupEvents(deliveries)
   return (
-    <IconTile>
-      <BrandLogo id="github" size={18} fallback={FolderGit2} />
-    </IconTile>
+    <>
+      <ul className="mt-2 grid grid-cols-1 gap-1.5" aria-label="Recent GitHub events">
+        {(all ? groups : groups.slice(0, EVENTS_SHOWN)).map(delivery => (
+          <li key={delivery.delivery_id} className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="min-w-0 truncate font-mono">
+              {delivery.event}
+              {delivery.action ? `.${delivery.action}` : ''}
+            </span>
+            {delivery.count > 1 && <span className="shrink-0 rounded-full border border-[var(--phoson-hairline)] px-1.5 text-[0.65rem] text-muted-foreground">×{delivery.count}</span>}
+            {delivery.repository && <span className="hidden min-w-0 truncate text-muted-foreground sm:block">{delivery.repository}</span>}
+            <span className="ml-auto shrink-0 text-muted-foreground">{relativeTime(delivery.received_at)}</span>
+          </li>
+        ))}
+      </ul>
+      {groups.length > EVENTS_SHOWN && (
+        <Button variant="ghost" size="sm" className="mt-1 h-7 px-2 text-xs text-muted-foreground" onClick={() => setAll(value => !value)} aria-expanded={all}>
+          {all ? 'Show fewer' : `Show ${groups.length - EVENTS_SHOWN} more`}
+        </Button>
+      )}
+    </>
   )
 }
 
@@ -127,7 +160,7 @@ function Repositories({ installation }: { installation: GitHubInstallation }) {
 function Installation({ installation }: { installation: GitHubInstallation }) {
   const [open, setOpen] = useState(false)
   return (
-    <li className="rounded-md border border-[var(--phoson-hairline)] px-3 py-2">
+    <li className="min-w-0 rounded-md border border-[var(--phoson-hairline)] px-3 py-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium">{installation.account_login}</span>
         <span className="text-muted-foreground">
@@ -135,10 +168,10 @@ function Installation({ installation }: { installation: GitHubInstallation }) {
         </span>
         {installation.suspended && <StatusBadge tone="warning">Suspended</StatusBadge>}
         <span className="ml-auto flex gap-1">
-          <Button variant="ghost" size="sm" className="h-7" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setOpen(value => !value)} aria-expanded={open}>
             {open ? 'Hide repositories' : 'Repositories'}
           </Button>
-          <Button variant="ghost" size="sm" className="h-7" asChild>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
             <a href={installation.settings_url} target="_blank" rel="noreferrer">
               Change access
             </a>
@@ -179,17 +212,10 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
 
   return (
     <>
-      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-        <a href={app.html_url} target="_blank" rel="noreferrer" className="hover:underline">
-          {app.name}
-        </a>{' '}
-        · owned by {app.owner_login}
-      </p>
-
       <div className="mt-4 border-t border-[var(--phoson-hairline)] pt-3">
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-medium">Installed on</h4>
-          <Button variant="outline" size="sm" className="h-7" asChild>
+          <Button variant="outline" size="sm" className="h-7 text-xs" asChild>
             <a href={app.install_url}>
               <Plus />
               {status.installations.length ? 'Install on another account' : 'Install on GitHub'}
@@ -197,7 +223,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
           </Button>
         </div>
         {status.installations.length ? (
-          <ul className="mt-2 grid gap-2">
+          <ul className="mt-2 grid grid-cols-1 gap-2">
             {status.installations.map(installation => (
               <Installation key={installation.id} installation={installation} />
             ))}
@@ -215,18 +241,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
           </Button>
         </div>
         {status.deliveries.length ? (
-          <ul className="mt-2 grid gap-1" aria-label="Recent GitHub events">
-            {status.deliveries.map(delivery => (
-              <li key={delivery.delivery_id} className="flex items-center gap-2 text-xs">
-                <span className="font-mono">
-                  {delivery.event}
-                  {delivery.action ? `.${delivery.action}` : ''}
-                </span>
-                {delivery.repository && <span className="truncate text-muted-foreground">{delivery.repository}</span>}
-                <span className="ml-auto shrink-0 text-muted-foreground">{relativeTime(delivery.received_at)}</span>
-              </li>
-            ))}
-          </ul>
+          <RecentEvents deliveries={status.deliveries} />
         ) : (
           <p className="mt-2 text-xs text-muted-foreground">
             No events yet. GitHub sends them to <span className="font-mono">{app.webhook_url}</span>.
@@ -246,7 +261,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
             </Button>
           </>
         ) : (
-          <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+          <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={() => setConfirming(true)}>
             Disconnect
           </Button>
         )}
@@ -315,18 +330,24 @@ export function GitHubPanel({ onNotice }: { onNotice: (message: string) => void 
 
   const app = status?.app
   return (
-    <Panel className="p-4">
-      <div className="flex items-start gap-3">
-        <GitHubLogo />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-medium">GitHub</h3>
-            {app && <StatusBadge tone={status.installations.length ? 'success' : 'warning'}>{status.installations.length ? 'Connected' : 'Not installed'}</StatusBadge>}
-          </div>
-          {!app && <p className="mt-0.5 text-xs text-muted-foreground">Pull requests, reviews and repository events, through your own GitHub App.</p>}
-          {app && <ConnectedApp status={status} onChange={onStatus} onNotice={onNotice} />}
-        </div>
-      </div>
+    <IntegrationCard
+      icon={<BrandLogo id="github" size={18} fallback={FolderGit2} />}
+      title="GitHub"
+      status={app && <StatusBadge tone={status.installations.length ? 'success' : 'warning'}>{status.installations.length ? 'Connected' : 'Not installed'}</StatusBadge>}
+      description={
+        app ? (
+          <>
+            <a href={app.html_url} target="_blank" rel="noreferrer" className="hover:underline">
+              {app.name}
+            </a>{' '}
+            · owned by {app.owner_login}
+          </>
+        ) : (
+          'Pull requests, reviews and repository events, through your own GitHub App.'
+        )
+      }
+    >
+      {app && <ConnectedApp status={status} onChange={onStatus} onNotice={onNotice} />}
       {error && <p className="mt-3 text-xs text-danger">{error}</p>}
       {(returning || (!status && !error)) && (
         <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
@@ -335,6 +356,6 @@ export function GitHubPanel({ onNotice }: { onNotice: (message: string) => void 
         </p>
       )}
       {status && !app && !returning && <CreateApp tunnelUrl={status.tunnel_webhook_url} />}
-    </Panel>
+    </IntegrationCard>
   )
 }

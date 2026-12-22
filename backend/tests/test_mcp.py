@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from backend.approvals.catalog import effective_policy, user_policies
 from backend.integrations.engine.approval import PolicyMiddleware
 from backend.mcp_servers import client as mcp_client
-from backend.mcp_servers.tools import mcp_tools, tool_name
+from backend.mcp_servers.tools import mcp_tools, parameters, tool_name
 from backend.models.approval import Approval, ToolPolicy
 from backend.models.conversation import Conversation
 from backend.models.mcp import McpServer
@@ -43,6 +43,10 @@ class NameAndPolicyTests(unittest.TestCase):
         long = tool_name("linear", "x" * 100)
         self.assertEqual(len(long), 64)
         self.assertNotEqual(long, tool_name("linear", "x" * 99))
+
+    def test_a_malformed_schema_is_tidied(self):
+        cleaned = parameters({"type": "array", "required": [{}, "a", "missing"], "properties": {"a": {}}})
+        self.assertEqual(cleaned, {"type": "object", "properties": {"a": {}}, "required": ["a"]})
 
     def test_connected_tools_ask_unless_the_user_allows_them(self):
         self.assertEqual(effective_policy("mcp_linear_create_issue", None), "ask")
@@ -276,3 +280,6 @@ class PostgreSQLMcpTests(unittest.TestCase):
         with self.sessions.begin() as session:
             session.execute(delete(Approval))
         self.assertEqual(self.client.delete(f"/mcp/servers/{server_id}").status_code, 204)
+
+    def test_a_token_pasted_with_its_scheme_is_accepted(self):
+        self.assertEqual(self.connect(token=f"Bearer {TOKEN}").status_code, 201)
