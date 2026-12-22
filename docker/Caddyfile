@@ -1,4 +1,4 @@
-{$PHOSON_DOMAIN} {
+{$PHOSON_SITE_ADDRESS} {
     encode gzip zstd
 
     # Chat attachments are at most 10 MB; leave room for the multipart envelope.
