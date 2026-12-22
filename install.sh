@@ -219,7 +219,8 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
       $sudo_prefix systemctl daemon-reload
-      $sudo_prefix systemctl enable --now phoson-sandbox.service
+      $sudo_prefix systemctl enable phoson-sandbox.service
+      $sudo_prefix systemctl restart phoson-sandbox.service
       ok "Started and enabled phoson-sandbox.service (home: ${sandbox_home})"
       return 0
     fi
@@ -355,7 +356,18 @@ if [ "$WRITE_ENV" -eq 1 ]; then
   fi
 
   step "Generating secrets & writing .env"
-  POSTGRES_PASSWORD="$(gen_hex 24)"
+  # Reuse existing POSTGRES_PASSWORD when overwriting .env so an already-initialized
+  # postgres_data volume keeps accepting connections.
+  EXISTING_PG_PASSWORD=""
+  if [ -f ".env" ]; then
+    EXISTING_PG_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' .env | head -n1 | cut -d= -f2- || true)"
+  fi
+  if [ -n "$EXISTING_PG_PASSWORD" ]; then
+    POSTGRES_PASSWORD="$EXISTING_PG_PASSWORD"
+    info "Preserved existing POSTGRES_PASSWORD so the database volume stays accessible."
+  else
+    POSTGRES_PASSWORD="$(gen_hex 24)"
+  fi
   PHOSON_CREDENTIAL_KEY="$(gen_fernet_key)"
   SANDBOX_SECRET="$(gen_hex 32)"
 
