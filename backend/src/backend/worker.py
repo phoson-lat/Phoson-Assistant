@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
+from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
 from backend.agents.memory import read_memory
 from backend.worker_status import FINISHED
@@ -954,6 +955,21 @@ def _turn(runtime: Any) -> list:
         return []
 
 
+async def _follow_tunnel(stopping: asyncio.Event) -> None:
+    """Keep GitHub's webhook pointed at the tunnel. Apart from the run loop, which a long run blocks."""
+    while not stopping.is_set():
+        try:
+            url = await asyncio.to_thread(tunnel.webhook_url)
+            if url:
+                await asyncio.to_thread(tunnel.sync_webhook_urls, url)
+        except Exception:
+            logger.exception("Could not follow the webhook tunnel")
+        try:
+            await asyncio.wait_for(stopping.wait(), timeout=tunnel.SYNC_INTERVAL)
+        except TimeoutError:
+            pass
+
+
 async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_TIMEOUT) -> None:
     """Run until SIGINT/SIGTERM; active work is cancelled and released for retry."""
     stopping = asyncio.Event()
@@ -963,6 +979,7 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
             loop.add_signal_handler(sig, stopping.set)
         except (NotImplementedError, RuntimeError):
             pass
+    follower = asyncio.create_task(_follow_tunnel(stopping)) if tunnel.metrics_url() else None
     while not stopping.is_set():
         try:
             scheduled = await asyncio.to_thread(enqueue_due_tasks)
@@ -983,6 +1000,8 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 await asyncio.wait_for(stopping.wait(), timeout=wait)
             except TimeoutError:
                 pass
+    if follower is not None:
+        await follower
 
 
 def run_timeout(environ: Mapping[str, str] | None = None) -> int:

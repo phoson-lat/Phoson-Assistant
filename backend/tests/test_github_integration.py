@@ -281,6 +281,27 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         self.assertEqual(self.deliver("issue_comment", comment("@PHOSON-ABC one more")).json(), {"outcome": "queued:1"})
         self.assertEqual([(number, kind) for number, kind, _ in self.runs()], [(5, "mention"), (5, "mention")])
 
+    def test_the_webhook_follows_the_tunnel(self):
+        import httpx
+        from backend.github import tunnel
+
+        self.connect()
+        sent = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/quicktunnel":
+                return httpx.Response(200, json={"hostname": "one-two.trycloudflare.com"})
+            sent.append((request.method, request.url.path, json.loads(request.content)))
+            return httpx.Response(200, json={})
+
+        client = httpx.Client(transport=httpx.MockTransport(answer))
+        with patch.dict(os.environ, {"PHOSON_TUNNEL_METRICS": "http://tunnel:2000"}):
+            url = tunnel.webhook_url(client)
+        self.assertEqual(url, "https://one-two.trycloudflare.com/api/webhooks/github")
+        self.assertEqual(tunnel.sync_webhook_urls(url, self.sessions, client), 1)
+        self.assertEqual(tunnel.sync_webhook_urls(url, self.sessions, client), 0)
+        self.assertEqual(sent, [("PATCH", "/app/hook/config", {"url": url})])
+
     def test_agents_read_pull_requests_and_post_reviews_only_where_the_app_is_installed(self):
         import httpx
         from backend.approvals.catalog import effective_policy
@@ -358,7 +379,7 @@ class PostgreSQLGitHubTests(unittest.TestCase):
         self.deliver("installation", {"action": "created", "installation": {"id": 92, "account": {"login": "octo"},
                                                                             "repository_selection": "all"}})
         self.assertEqual(self.client.delete("/github").status_code, 204)
-        self.assertEqual(self.client.get("/github").json(), {"app": None, "installations": [], "deliveries": []})
+        self.assertEqual(self.client.get("/github").json(), {"app": None, "installations": [], "deliveries": [], "tunnel_webhook_url": None})
         with self.sessions() as session:
             self.assertEqual(session.scalars(select(GitHubInstallation)).all(), [])
         self.assertEqual(self.client.delete("/github").status_code, 404)

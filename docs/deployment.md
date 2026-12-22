@@ -82,6 +82,24 @@ By default, the agent runs inside the isolated `sandbox` container. If you expli
    docker compose stop sandbox
    ```
 
+## GitHub events without a public address
+
+A server that GitHub cannot reach (a home machine, a VPS behind NAT) can receive webhooks through a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). `install.sh` offers it when no domain is configured. To enable it later, set this in `.env` and start the stack:
+
+```sh
+COMPOSE_PROFILES=tunnel
+```
+
+```sh
+docker compose up -d
+```
+
+The tunnel forwards only `/api/webhooks/*`; the app and its login stay private. It needs no account, and Phoson points your GitHub App's webhook at the tunnel's address, again whenever that address changes (within about 30 seconds).
+
+Limits: Cloudflare offers Quick Tunnels for testing, without an uptime guarantee. Events sent while the tunnel is down or before the new address is registered are not retried by GitHub; redeliver them from the app's settings (**Advanced → Recent Deliveries**). For a permanent setup use a public domain.
+
+To disable it, empty `COMPOSE_PROFILES`, run `docker compose --profile tunnel rm -sf tunnel`, and set the webhook URL you want in the GitHub App's settings.
+
 ## Updating
 
 Settings → About shows the installed version and checks GitHub for a newer release. **Update** backs up the database to `var/backups` (the last three are kept), switches the checkout to the release tag, pulls its images and restarts the stack. The app is unavailable for a few minutes and running agent tasks are interrupted.

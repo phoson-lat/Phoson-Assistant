@@ -682,7 +682,7 @@ export type GitHubDelivery = {
   received_at: string
 }
 
-export type GitHubStatus = { app: GitHubApp | null; installations: GitHubInstallation[]; deliveries: GitHubDelivery[] }
+export type GitHubStatus = { app: GitHubApp | null; installations: GitHubInstallation[]; deliveries: GitHubDelivery[]; tunnel_webhook_url?: string | null }
 
 export type GitHubRepository = { full_name: string; private: boolean; default_branch: string | null; html_url: string }
 

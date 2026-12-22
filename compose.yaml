@@ -26,6 +26,9 @@ services:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - default
+      - tunnel_edge
     depends_on:
       - server
       - web
@@ -47,7 +50,11 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    networks:
+      - default
+      - tunnel_edge
     environment:
+      PHOSON_TUNNEL_METRICS: http://tunnel:2000
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:?PHOSON_CREDENTIAL_KEY is required}
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
@@ -75,7 +82,11 @@ services:
     image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
     pull_policy: never
     command: ["python", "-m", "backend.worker"]
+    networks:
+      - default
+      - tunnel_edge
     environment:
+      PHOSON_TUNNEL_METRICS: http://tunnel:2000
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:?PHOSON_CREDENTIAL_KEY is required}
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
@@ -131,6 +142,19 @@ services:
       retries: 6
     restart: unless-stopped
 
+  # Optional: receives GitHub webhooks on a server without a public address, through a
+  # Cloudflare Quick Tunnel. Enable with COMPOSE_PROFILES=tunnel in .env. It publishes only
+  # /api/webhooks/* (see docker/Caddyfile) and gets a new hostname each time it starts.
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://proxy:8088"]
+    networks:
+      - tunnel_edge
+    depends_on:
+      - proxy
+    restart: unless-stopped
+
   # Installs releases requested from Settings -> About. It controls Docker, so it publishes no
   # ports and takes nothing but a version number.
   updater:
@@ -168,6 +192,10 @@ services:
     expose:
       - "80"
     restart: unless-stopped
+
+networks:
+  # What the tunnel can reach: the proxy, and the services that ask it for its address.
+  tunnel_edge:
 
 volumes:
   postgres_data:

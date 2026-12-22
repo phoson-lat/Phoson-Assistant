@@ -1,3 +1,23 @@
+# Only for the optional `tunnel` service, and never published on the host: webhooks, nothing else.
+:8088 {
+    request_body {
+        max_size 12MB
+    }
+
+    @webhooks path /api/webhooks/*
+    handle @webhooks {
+        uri strip_prefix /api
+        reverse_proxy server:8000 {
+            # The sender's address as Cloudflare saw it, so rate limits are per sender.
+            header_up X-Forwarded-For {header.Cf-Connecting-Ip}
+        }
+    }
+
+    handle {
+        respond 404
+    }
+}
+
 {$PHOSON_SITE_ADDRESS} {
     encode gzip zstd
 
