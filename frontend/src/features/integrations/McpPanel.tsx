@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Loader2, Plug, Plus, RefreshCw } from 'lucide-react'
 
 import { StatusBadge } from '@/components/page'
@@ -56,6 +56,15 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const preset = PRESETS.find(item => item.url === url)
+
+  /** A whole "Name: value" line is split at once, so the secret goes to the masked field. */
+  function pasteHeader(event: ClipboardEvent<HTMLInputElement>) {
+    const [name, ...value] = event.clipboardData.getData('text').split(':')
+    if (!value.length) return
+    event.preventDefault()
+    setHeader(name.trim())
+    setToken(value.join(':').trim())
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -134,7 +143,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
             <summary className="cursor-pointer text-muted-foreground">Advanced</summary>
             <label className="mt-2 grid gap-1">
               <span className="font-medium">Token header</span>
-              <Input value={header} onChange={event => setHeader(event.target.value)} className={`${field} font-mono`} />
+              <Input value={header} onChange={event => setHeader(event.target.value)} onPaste={pasteHeader} className={`${field} font-mono`} />
               <span className="text-muted-foreground">In Authorization the token is sent as a Bearer token; in any other header, as written.</span>
             </label>
           </details>

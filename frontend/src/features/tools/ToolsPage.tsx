@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { Bot, Box, Brain, ChevronRight, GitPullRequest, Globe, Lock, Plug, RefreshCw, Search, ShieldCheck } from 'lucide-react'
 
 import { IconTile, Notice, Page, PageHeader, Panel, Segmented, useNotice } from '@/components/page'
@@ -40,9 +40,8 @@ const policyOptions: { value: ToolPolicy; label: string; tone: string }[] = [
 
 const policyName: Record<ToolPolicy, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' }
 
-function ToolRow({ tool, saving, onChange }: { tool: AgentTool; saving: boolean; onChange: (policy: ToolPolicy) => void }) {
+function ToolRow({ tool, label, saving, onChange }: { tool: AgentTool; label: string; saving: boolean; onChange: (policy: ToolPolicy) => void }) {
   const [full, setFull] = useState(false)
-  const label = toolLabel(tool)
   return (
     <li className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4">
       <div className="min-w-0 flex-1">
@@ -83,12 +82,21 @@ function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onCh
   onChange: (tool: AgentTool, policy: ToolPolicy) => void
   onChangeAll: (policy: ToolPolicy) => void
 }) {
+  const [confirming, setConfirming] = useState(false)
   const meta = groupMeta[group] ?? fallbackGroup
   const mcp = group.startsWith(MCP_GROUP)
   const title = mcp ? group.slice(MCP_GROUP.length) : group
   const free = tools.filter(tool => !tool.locked)
+  // read_file and read-file both read "Read file": those keep the name the server gave.
+  const label = (tool: AgentTool) => (tools.some(other => other !== tool && toolLabel(other) === toolLabel(tool)) ? tool.label : toolLabel(tool))
   // Nothing is selected when the group's tools differ.
   const common = free.every(tool => tool.policy === free[0]?.policy) ? free[0]?.policy : undefined
+  // Nobody has reviewed a connected server's tools, so allowing all of them is confirmed.
+  const changeAll = (policy: ToolPolicy) => {
+    const confirm = mcp && policy === 'allow' && free.some(tool => tool.policy !== 'allow')
+    setConfirming(confirm)
+    if (!confirm) onChangeAll(policy)
+  }
   return (
     <Panel className="overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
@@ -110,15 +118,26 @@ function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onCh
         </button>
         {free.length > 1 && (
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-            Set all
-            <Segmented<ToolPolicy> label={`Policy for all ${title} tools`} value={common as ToolPolicy} onChange={onChangeAll} options={policyOptions} size="xs" disabled={free.some(tool => saving.has(tool.name))} />
+            Set all {free.length}
+            <Segmented<ToolPolicy> label={`Policy for all ${title} tools`} value={common as ToolPolicy} onChange={changeAll} options={policyOptions} size="xs" disabled={free.some(tool => saving.has(tool.name))} />
           </div>
         )}
       </div>
+      {confirming && (
+        <div role="group" aria-label={`Confirm allowing all ${title} tools`} className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--phoson-hairline)] px-4 py-2.5 text-xs">
+          <span className="mr-auto text-muted-foreground">Allow all {free.length} {title} tools to run without asking? Some may change or delete data.</span>
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
+          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setConfirming(false); onChangeAll('allow') }}>
+            Allow all
+          </Button>
+        </div>
+      )}
       {open && (
         <ul className="divide-y divide-[var(--phoson-hairline)] border-t border-[var(--phoson-hairline)]">
           {shown.map(tool => (
-            <ToolRow key={tool.name} tool={tool} saving={saving.has(tool.name)} onChange={policy => onChange(tool, policy)} />
+            <ToolRow key={tool.name} tool={tool} label={label(tool)} saving={saving.has(tool.name)} onChange={policy => onChange(tool, policy)} />
           ))}
         </ul>
       )}
@@ -135,6 +154,16 @@ export default function ToolsPage() {
   const [saving, setSaving] = useState<Set<string>>(new Set())
   const [opened, setOpened] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
+  // While searching, groups with a match start open; these are the ones closed by hand.
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  // A group-wide save stops once the page is left: signing out, or changing connections.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   useEffect(() => {
     let current = true
@@ -155,10 +184,19 @@ export default function ToolsPage() {
     }
   }, [reloadKey])
 
+  const setBusy = (names: string[], busy: boolean) =>
+    setSaving(current => {
+      const next = new Set(current)
+      for (const name of names) {
+        if (busy) next.add(name)
+        else next.delete(name)
+      }
+      return next
+    })
+
   /** Saves one tool's policy, shown at once and restored if the server refuses it. */
   async function save(tool: AgentTool, policy: ToolPolicy) {
     setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy } : item)))
-    setSaving(current => new Set(current).add(tool.name))
     try {
       const saved = await setToolPolicy(tool.name, policy)
       setTools(list => list.map(item => (item.name === saved.name ? saved : item)))
@@ -166,40 +204,55 @@ export default function ToolsPage() {
     } catch (error) {
       setTools(list => list.map(item => (item.name === tool.name ? { ...item, policy: tool.policy } : item)))
       throw error
-    } finally {
-      setSaving(current => {
-        const next = new Set(current)
-        next.delete(tool.name)
-        return next
-      })
     }
   }
 
   async function changePolicy(tool: AgentTool, policy: ToolPolicy) {
+    setBusy([tool.name], true)
     try {
       const saved = await save(tool, policy)
       setNotice(`${toolLabel(tool)}: ${policyName[saved.policy]}. Applies from the next step any agent takes.`)
     } catch (error) {
       setNotice(error instanceof Error ? `Could not save: ${error.message}` : 'Could not save the policy.')
+    } finally {
+      setBusy([tool.name], false)
     }
   }
 
   async function changeGroup(group: string, policy: ToolPolicy) {
     const targets = tools.filter(tool => tool.group === group && !tool.locked && tool.policy !== policy)
     if (targets.length === 0) return
-    let failed = 0
-    // One at a time: the server serializes these writes anyway.
-    for (const tool of targets) await save(tool, policy).catch(() => (failed += 1))
+    const names = targets.map(tool => tool.name)
     const name = group.replace(MCP_GROUP, '')
-    setNotice(failed ? `Could not save ${failed} of ${targets.length} ${name} tools.` : `${name}: ${targets.length} set to ${policyName[policy]}. Applies from the next step any agent takes.`)
+    // All held from the start, so none can be changed by hand and then overwritten.
+    setBusy(names, true)
+    let done = 0
+    try {
+      // One at a time: the server serializes these writes anyway.
+      for (const tool of targets) {
+        if (!mounted.current) return
+        await save(tool, policy)
+        done += 1
+      }
+      setNotice(`${name}: ${done} set to ${policyName[policy]}. Applies from the next step any agent takes.`)
+    } catch {
+      setNotice(`Could not save every ${name} tool: ${done} of ${targets.length} changed. Check the list below.`)
+      // A lost reply may hide a saved change, so show what the server has.
+      await listTools().then(setTools, () => {})
+    } finally {
+      setBusy(names, false)
+    }
   }
 
-  const toggle = (group: string) =>
-    setOpened(current => {
+  const toggle = (group: string) => {
+    const flip = (current: Set<string>) => {
       const next = new Set(current)
       if (!next.delete(group)) next.add(group)
       return next
-    })
+    }
+    if (query.trim()) setClosed(flip)
+    else setOpened(flip)
+  }
 
   const count = (policy: ToolPolicy) => tools.filter(tool => tool.policy === policy).length
   const groups = [...new Set(tools.map(tool => tool.group))]
@@ -258,13 +311,13 @@ export default function ToolsPage() {
           <label className="relative mt-8 block">
             <span className="sr-only">Search tools</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tools" className="h-9 pl-9 text-sm" />
+            <Input type="search" value={query} onChange={event => { setQuery(event.target.value); setClosed(new Set()) }} placeholder="Search tools" className="h-9 pl-9 text-sm" />
           </label>
           <div className="mt-3 space-y-3">
             {visible.map(group => {
               const all = tools.filter(tool => tool.group === group)
               return (
-                <ToolGroup key={group} group={group} tools={all} shown={all.filter(matches)} open={Boolean(search) || opened.has(group)} saving={saving}
+                <ToolGroup key={group} group={group} tools={all} shown={all.filter(matches)} open={search ? !closed.has(group) : opened.has(group)} saving={saving}
                   onToggle={() => toggle(group)} onChange={(tool, policy) => void changePolicy(tool, policy)} onChangeAll={policy => void changeGroup(group, policy)} />
               )
             })}

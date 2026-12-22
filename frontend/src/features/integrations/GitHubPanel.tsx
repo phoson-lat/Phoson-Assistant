@@ -46,13 +46,13 @@ function RecentEvents({ deliveries }: { deliveries: GitHubStatus['deliveries'] }
     <>
       <ul className="mt-2 grid grid-cols-1 gap-1.5" aria-label="Recent GitHub events">
         {(all ? groups : groups.slice(0, EVENTS_SHOWN)).map(delivery => (
-          <li key={delivery.delivery_id} className="flex min-w-0 items-center gap-2 text-xs">
+          <li key={delivery.delivery_id} className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs sm:flex-nowrap">
             <span className="min-w-0 truncate font-mono">
               {delivery.event}
               {delivery.action ? `.${delivery.action}` : ''}
             </span>
             {delivery.count > 1 && <span className="shrink-0 rounded-full border border-[var(--phoson-hairline)] px-1.5 text-[0.65rem] text-muted-foreground">×{delivery.count}</span>}
-            {delivery.repository && <span className="hidden min-w-0 truncate text-muted-foreground sm:block">{delivery.repository}</span>}
+            {delivery.repository && <span className="order-last w-full truncate text-muted-foreground sm:order-none sm:w-auto sm:min-w-0">{delivery.repository}</span>}
             <span className="ml-auto shrink-0 text-muted-foreground">{relativeTime(delivery.received_at)}</span>
           </li>
         ))}

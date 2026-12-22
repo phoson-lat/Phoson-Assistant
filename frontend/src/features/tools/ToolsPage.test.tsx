@@ -83,11 +83,41 @@ describe('ToolsPage', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderAt('/tools', '/tools', <ToolsPage />)
     fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Policy for all docs tools' })).getByRole('radio', { name: 'Allow' }))
+    // A connected server's tools are only allowed all at once after confirming.
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('button', { name: 'Allow all' })).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Policy for all docs tools' })).getByRole('radio', { name: 'Allow' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Allow all' }))
     expect(await screen.findByText(/docs: 2 set to Allow/)).toBeInTheDocument()
+    expect(screen.getByText('Set all 2')).toBeInTheDocument()
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2)
     expect(screen.queryByRole('radiogroup', { name: 'Policy for Delete file' })).not.toBeInTheDocument()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'delete' } })
     expect(screen.getByRole('radiogroup', { name: 'Policy for Delete file' })).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Policy for Read file' })).not.toBeInTheDocument()
+    // A match can still be folded away.
+    await open('docs')
+    expect(screen.queryByRole('radiogroup', { name: 'Policy for Delete file' })).not.toBeInTheDocument()
+  })
+
+  it('holds every tool of a group while saving it, and keeps similar names apart', async () => {
+    let answer = () => {}
+    const list = [tool('mcp_docs_read_file', 'read_file', 'MCP · docs', 'ask'), tool('mcp_docs_read_file_1', 'read-file', 'MCP · docs', 'ask')]
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return json(list)
+      await new Promise<void>(resolve => (answer = resolve))
+      return json({ detail: 'Nope' }, 500)
+    }))
+    renderAt('/tools', '/tools', <ToolsPage />)
+    await open('docs')
+    const other = screen.getByRole('radiogroup', { name: 'Policy for read-file' })
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Policy for all docs tools' })).getByRole('radio', { name: 'Allow' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Allow all' }))
+    expect(within(other).getByRole('radio', { name: 'Deny' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('radiogroup', { name: 'Policy for read_file' })).toBeInTheDocument())
+    answer()
+    expect(await screen.findByText(/0 of 2 changed/)).toBeInTheDocument()
+    await waitFor(() => expect(within(other).getByRole('radio', { name: 'Deny' })).toBeEnabled())
   })
 })
