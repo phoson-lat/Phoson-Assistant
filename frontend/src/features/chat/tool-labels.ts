@@ -13,6 +13,8 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   update_memory: { verb: 'updating memory', icon: BookOpen },
   bash: { verb: 'running command', icon: Terminal },
   web_search: { verb: 'searching the web', icon: Search },
+  github_repositories: { verb: 'listing repositories', icon: FolderTree },
+  github_pull_requests: { verb: 'listing pull requests', icon: GitPullRequest },
   github_pull_request: { verb: 'reading pull request', icon: GitPullRequest },
   github_file: { verb: 'reading repository file', icon: FileText },
   github_pr_discussion: { verb: 'reading the discussion', icon: MessagesSquare },

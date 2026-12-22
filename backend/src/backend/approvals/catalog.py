@@ -33,6 +33,8 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("web_search", "Search the web", "Search the internet and read the top results.", "Web"),
     ToolInfo("web_fetch", "Open web pages", "Read public web pages. Private and internal addresses are refused.", "Web"),
     ToolInfo("ask_user", "Ask you questions", "Pause and ask you multiple-choice questions when a decision blocks the work.", "Agents"),
+    ToolInfo("github_repositories", "List repositories", "List the repositories the GitHub App is installed on.", "GitHub"),
+    ToolInfo("github_pull_requests", "List pull requests", "List the pull requests of those repositories.", "GitHub"),
     ToolInfo("github_pull_request", "Read pull requests", "Read a pull request and its diff on repositories the GitHub App is installed on.", "GitHub"),
     ToolInfo("github_file", "Read repository files", "Read files from repositories the GitHub App is installed on.", "GitHub"),
     ToolInfo("github_pr_discussion", "Read pull request discussions", "Read the reviews and comments already on a pull request.", "GitHub"),
