@@ -1,6 +1,7 @@
 """Database migration tests (upgrade head, downgrade base, upgrade head, and schema drift)."""
 from __future__ import annotations
 
+import json
 import os
 import unittest
 from pathlib import Path
@@ -85,6 +86,36 @@ class MigrationTests(unittest.TestCase):
 
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
+
+    def test_github_deliveries_move_into_events(self):
+        cfg = _alembic_config(self.target_url)
+        command.upgrade(cfg, "0034_mcp_servers")
+        engine = create_engine(self.target_url)
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO users (id, display_name, email, password_hash) VALUES (1, 'A', 'a@example.org', 'x')"))
+                conn.execute(text("""INSERT INTO github_apps (id, user_id, app_id, slug, name, html_url, owner_login, client_id,
+                    client_secret_encrypted, webhook_secret_encrypted, private_key_encrypted, webhook_url)
+                    VALUES (1, 1, 2, 's', 'n', 'u', 'o', 'c', 'x', 'x', 'x', 'w')"""))
+                conn.execute(text("""INSERT INTO github_deliveries (delivery_id, github_app_id, event, action, repository, outcome, summary)
+                    VALUES ('d1', 1, 'issue_comment', 'created', 'octo/api', 'queued:1', CAST(:summary AS jsonb)),
+                           ('d2', 1, 'ping', NULL, NULL, 'ping', NULL)"""), {"summary": json.dumps({
+                    "issue": {"number": 3, "title": "Fix", "author": "ana", "body": "issue text", "labels": ["bug"]},
+                    "comment": {"author": "leo", "author_is_bot": False, "body": "comment text"}})})
+            command.upgrade(cfg, "head")
+            with engine.connect() as conn:
+                comment, ping = conn.execute(text("SELECT * FROM events ORDER BY external_id")).mappings().all()
+            self.assertEqual((comment["type"], comment["subject"], comment["title"], comment["body"], comment["outcome"]),
+                             ("github.issue_comment.created", "octo/api#3", "Fix", "comment text", "queued:1"))
+            self.assertEqual((comment["user_id"], comment["actor"]["name"], comment["attributes"]["event"],
+                              comment["attributes"]["labels"]), (1, "leo", "issue_comment", ["bug"]))
+            self.assertEqual((ping["type"], ping["subject"], ping["actor"], ping["body"]), ("github.ping", "", None, ""))
+            command.downgrade(cfg, "0034_mcp_servers")
+            with engine.connect() as conn:
+                rows = conn.execute(text("SELECT delivery_id, event, outcome FROM github_deliveries ORDER BY delivery_id")).all()
+            self.assertEqual([tuple(row) for row in rows], [("d1", "issue_comment", "queued:1"), ("d2", "ping", "ping")])
+        finally:
+            engine.dispose()
 
 
 if __name__ == "__main__":

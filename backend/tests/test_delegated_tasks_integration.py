@@ -279,7 +279,8 @@ class PostgreSQLDelegatedTaskTests(unittest.TestCase):
             self.assertIn('"event":"opened"', messages[0].content)
             worker_tasks = list(session.scalars(select(WorkerTask).where(WorkerTask.conversation_id == task.conversation_id)))
             self.assertEqual(len(worker_tasks), 1)
-            self.assertEqual(worker_tasks[0].payload, {"trigger": "webhook"})
+            self.assertEqual((worker_tasks[0].payload["trigger"], worker_tasks[0].payload["event"]["type"]),
+                             ("webhook", "webhook.request.received"))
 
     def test_pause_and_resume_schedule_task(self):
         response = self.create_task(trigger_kind="schedule", schedule_cron="* * * * *", schedule_timezone="UTC")

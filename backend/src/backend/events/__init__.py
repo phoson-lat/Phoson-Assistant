@@ -1,6 +1,5 @@
-"""Event envelope and in-memory asynchronous dispatch primitives."""
+"""Events from outside: their shared shape and what happens to them."""
 
-from backend.events.envelope import EventEnvelope
-from backend.events.manager import EventHandler, EventManager, InMemoryEventManager
+from backend.events.event import Actor, Event
 
-__all__ = ["EventEnvelope", "EventHandler", "EventManager", "InMemoryEventManager"]
+__all__ = ["Actor", "Event"]

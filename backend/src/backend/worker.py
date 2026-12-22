@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
+from backend.events import pipeline
 from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
 from backend.agents.memory import read_memory
@@ -64,6 +65,7 @@ LOOP_ERROR_BACKOFF = 5.0
 FAILURE_DETAIL_CHARS = 300
 INTERRUPTED = "The worker stopped before finishing this reply."
 # How often a running attempt checks whether the user stopped it.
+EVENT_CLEANUP_SECONDS = 3600
 CANCEL_POLL_SECONDS = 0.25
 _SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|(?:api[_-]?key|token|secret)\s*[=:]\s*\S+)", re.IGNORECASE)
 
@@ -971,6 +973,11 @@ async def _follow_tunnel(stopping: asyncio.Event) -> None:
             pass
 
 
+def _erase_old_event_bodies() -> int:
+    with SessionLocal.begin() as session:
+        return pipeline.erase_old_bodies(session)
+
+
 async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_TIMEOUT) -> None:
     """Run until SIGINT/SIGTERM; active work is cancelled and released for retry."""
     stopping = asyncio.Event()
@@ -981,7 +988,14 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
         except (NotImplementedError, RuntimeError):
             pass
     follower = asyncio.create_task(_follow_tunnel(stopping)) if tunnel.metrics_url() else None
+    next_cleanup = 0.0
     while not stopping.is_set():
+        if time.monotonic() >= next_cleanup:
+            next_cleanup = time.monotonic() + EVENT_CLEANUP_SECONDS
+            try:
+                await asyncio.to_thread(_erase_old_event_bodies)
+            except Exception:
+                logger.exception("Could not erase old event bodies")
         try:
             scheduled = await asyncio.to_thread(enqueue_due_tasks)
             if scheduled:

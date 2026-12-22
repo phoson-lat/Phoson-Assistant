@@ -6,16 +6,18 @@ import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.api.auth import current_user
 from backend.github import app as github_app
 from backend.github import client as github
+from backend.events import pipeline
 from backend.github import events, tunnel
 from backend.infrastructure.database.session import SessionLocal
-from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
+from backend.models.event import EventRecord
+from backend.models.github import GitHubApp, GitHubInstallation
 from backend.rate_limit import client_ip, enforce_rate_limit, webhook_limiter
 from backend.schemas.auth import CurrentUser
 from backend.schemas.github import (
@@ -45,8 +47,8 @@ def _status(session: Session, user_id: int) -> GitHubStatus:
         return GitHubStatus(app=None, installations=[], deliveries=[])
     installations = session.scalars(select(GitHubInstallation).where(GitHubInstallation.github_app_id == record.id)
                                     .order_by(GitHubInstallation.account_login)).all()
-    deliveries = session.scalars(select(GitHubDelivery).where(GitHubDelivery.github_app_id == record.id)
-                                 .order_by(GitHubDelivery.received_at.desc(), GitHubDelivery.id.desc()).limit(RECENT_DELIVERIES)).all()
+    deliveries = session.scalars(select(EventRecord).where(EventRecord.user_id == user_id, EventRecord.source == "github")
+                                 .order_by(EventRecord.received_at.desc(), EventRecord.id.desc()).limit(RECENT_DELIVERIES)).all()
     return GitHubStatus(
         app=GitHubAppView(app_id=record.app_id, slug=record.slug, name=record.name, html_url=record.html_url,
                           owner_login=record.owner_login, webhook_url=record.webhook_url,
@@ -57,8 +59,9 @@ def _status(session: Session, user_id: int) -> GitHubStatus:
             settings_url=(f"https://github.com/organizations/{item.account_login}/settings/installations/{item.id}"
                           if item.account_type == "Organization" else f"https://github.com/settings/installations/{item.id}"),
         ) for item in installations],
-        deliveries=[DeliveryView(delivery_id=item.delivery_id, event=item.event, action=item.action,
-                                 repository=item.repository, outcome=item.outcome, received_at=item.received_at)
+        deliveries=[DeliveryView(delivery_id=item.external_id, event=str(item.attributes.get("event") or ""),
+                                 action=item.attributes.get("action"), repository=item.attributes.get("repository"),
+                                 outcome=item.outcome, received_at=item.received_at)
                     for item in deliveries],
     )
 
@@ -169,6 +172,8 @@ def disconnect(user: CurrentUser = Depends(current_user)):
         if record is None:
             raise HTTPException(status_code=404, detail="No GitHub App is connected")
         github.forget_tokens(record.app_id)
+        # The app's history goes with it.
+        session.execute(delete(EventRecord).where(EventRecord.user_id == user.id, EventRecord.source == "github"))
         session.delete(record)
     return Response(status_code=204)
 
@@ -200,15 +205,11 @@ def _handle_delivery(event: str, delivery_id: str, signature: str | None, body: 
             raise HTTPException(status_code=400, detail="Payload must be a JSON object")
         action = payload.get("action") if isinstance(payload.get("action"), str) else None
         installation = payload.get("installation") if isinstance(payload.get("installation"), dict) else {}
-        repository = (payload.get("repository") or {}).get("full_name") if isinstance(payload.get("repository"), dict) else None
 
         # Recorded first: GitHub redelivers with the same id, and a redelivery changes nothing.
-        delivery = session.execute(insert(GitHubDelivery).values(
-            delivery_id=delivery_id, github_app_id=record.id, event=event[:64], action=action[:64] if action else None,
-            installation_id=installation.get("id"), repository=str(repository)[:200] if repository else None, outcome="received",
-            summary=events.delivery_summary(event, payload),
-        ).on_conflict_do_nothing(index_elements=["delivery_id"]).returning(GitHubDelivery.id)).scalar()
-        if delivery is None:
+        received = events.to_event(event, payload, delivery_id, record.slug)
+        record_id = pipeline.record(session, record.user_id, received)
+        if record_id is None:
             return {"duplicate": True}
 
         outcome = "received"
@@ -224,10 +225,11 @@ def _handle_delivery(event: str, delivery_id: str, signature: str | None, body: 
         elif event == "installation_repositories" and installation.get("id"):
             _save_installation(session, record.id, installation)
             outcome = "synced"
-        elif (pull_request := events.parse_event(event, payload, record.slug)) is not None:
-            queued, coalesced = events.dispatch(session, record.user_id, pull_request, delivery_id)
-            outcome = f"queued:{queued}" if queued else "coalesced" if coalesced else "filtered"
-        session.execute(update(GitHubDelivery).where(GitHubDelivery.id == delivery).values(outcome=outcome))
+        elif events.wakes(received):
+            outcome = pipeline.dispatch(session, record.user_id, record_id, received, trigger_kind="github",
+                                        accepts=lambda task: events.matches(task.github_filter or {}, received),
+                                        guidance=events.guidance(received))
+        pipeline.set_outcome(session, record_id, outcome)
         return {"outcome": outcome}
 
 
