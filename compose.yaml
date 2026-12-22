@@ -1,6 +1,11 @@
-# Production Docker Compose for a single-host VPS with automatic TLS via Caddy on port 443.
-# Required environment variables (in .env):
+# Production Docker Compose for a single-host VPS with Caddy.
+# Default: automatic TLS on port 443 using a public domain.
 #   PHOSON_DOMAIN          Public domain pointing to this server (e.g. assistant.example.com)
+#   PHOSON_SITE_ADDRESS    Caddy site address (defaults to PHOSON_DOMAIN; set ":80" for HTTP IP:PORT mode)
+#   PHOSON_HTTP_PORT       Host port mapped to Caddy (default: 443; e.g. 8080 for IP:PORT mode)
+#   PHOSON_CONTAINER_PORT  Container port Caddy listens on (default: 443; set "80" for IP:PORT mode)
+#
+# Required environment variables (in .env):
 #   POSTGRES_PASSWORD      Strong database password
 #   PHOSON_CREDENTIAL_KEY  Base64 Fernet key (python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 #   SANDBOX_SECRET         Shared secret between worker and sandbox (openssl rand -hex 32)
@@ -13,10 +18,10 @@ services:
   proxy:
     image: caddy:2-alpine
     ports:
-      - "443:443"
-      - "443:443/udp"
+      - "${PHOSON_HTTP_PORT:-443}:${PHOSON_CONTAINER_PORT:-443}"
+      - "${PHOSON_HTTP_PORT:-443}:${PHOSON_CONTAINER_PORT:-443}/udp"
     environment:
-      PHOSON_DOMAIN: ${PHOSON_DOMAIN:?PHOSON_DOMAIN is required}
+      PHOSON_SITE_ADDRESS: ${PHOSON_SITE_ADDRESS:-${PHOSON_DOMAIN:?PHOSON_DOMAIN or PHOSON_SITE_ADDRESS is required}}
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
