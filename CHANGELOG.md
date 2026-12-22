@@ -2,6 +2,12 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.5] - 2026-12-22
+
+### Added
+- MCP servers over HTTP, SSE and stdio: connect them in Integrations, with a Linear quick start. Their tools ask for approval until allowed. See `docs/mcp.md`.
+- An `mcp-runner` service that runs stdio MCP servers apart from Phoson's secrets and data.
+
 ## [0.1.4] - 2026-12-21
 
 ### Changed
