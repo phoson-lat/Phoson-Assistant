@@ -32,6 +32,8 @@ A stdio server is third-party code, so it does not run in the server or the work
 - Every MCP tool starts as **Ask**: the run pauses until you approve the call. Change it per tool in **Tools**.
 - Connect only servers you trust. Their tool descriptions and results reach the model; the agent is told to treat them as data, which does not guarantee it will.
 - Tokens and environment variables are encrypted with `PHOSON_CREDENTIAL_KEY`. Disconnecting deletes them and the tool policies of that server.
-- Link-local addresses are refused. Private addresses are allowed, so self-hosted servers work.
+- Hosts that resolve to link-local addresses are refused. Private addresses are allowed, so self-hosted servers work.
+- A token is sent over plain `http` only inside a private network; over the internet the URL must be `https`.
+- A server cannot be disconnected while one of its calls waits for approval or for its run to resume.
 
 The tool list is read when a server is connected. Use the refresh button after the server changes its tools.

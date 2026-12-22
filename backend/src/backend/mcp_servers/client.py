@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import socket
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -52,19 +53,37 @@ def check_url(url: str) -> str:
     next to itself; link-local ones (cloud metadata) are not.
     """
     url = url.strip()
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
+    try:
+        parts = urlsplit(url)
+        host, _ = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        raise McpError("The server URL is not valid") from None
     if parts.scheme not in ("http", "https") or not host:
         raise McpError("The server URL must be an http(s) URL")
     if parts.username or parts.password or parts.fragment:
         raise McpError("Put credentials in the token field, not in the URL")
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        address = None
-    if (address is not None and (address.is_link_local or address.is_unspecified)) or host == "metadata.google.internal":
-        raise McpError("That address is not allowed")
     return url
+
+
+async def check_destination(url: str, *, with_secrets: bool) -> None:
+    """Refuse where the host resolves to, which its spelling does not tell.
+
+    Link-local and unspecified addresses are refused (cloud metadata lives there), and a
+    token travels unencrypted only inside a private network. A name whose answer changes
+    between this check and the connection is not covered.
+    """
+    parts = urlsplit(url)
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(parts.hostname, parts.port or 80, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise McpError("The server's host name could not be resolved") from None
+    for entry in found:
+        address = ipaddress.ip_address(entry[4][0].split("%")[0])
+        address = getattr(address, "ipv4_mapped", None) or address
+        if address.is_link_local or address.is_unspecified:
+            raise McpError("That address is not allowed")
+        if with_secrets and parts.scheme == "http" and address.is_global:
+            raise McpError("Use https to send a token over the internet")
 
 
 def _describe(exc: BaseException) -> str:
@@ -85,6 +104,7 @@ def _describe(exc: BaseException) -> str:
 @asynccontextmanager
 async def _streams(connection: Connection):
     url = check_url(connection.url)
+    await check_destination(url, with_secrets=bool(connection.secrets))
     timeout = httpx.Timeout(CONNECT_TIMEOUT, read=CALL_TIMEOUT)
     if connection.transport == "sse":
         async with sse_client(url, headers=connection.secrets, timeout=CONNECT_TIMEOUT, sse_read_timeout=CALL_TIMEOUT) as (read, write):
@@ -144,7 +164,10 @@ async def _runner(path: str, payload: dict, timeout: float) -> dict:
         raise McpError("The server did not answer in time") from None
     except httpx.HTTPError:
         raise McpError("The MCP runner is not running; commands need the mcp-runner service") from None
-    body = response.json()
+    try:
+        body = response.json()
+    except ValueError:
+        raise McpError("The MCP runner failed") from None
     if response.status_code != 200:
         raise McpError(str(body.get("error", "The MCP runner failed")))
     return body

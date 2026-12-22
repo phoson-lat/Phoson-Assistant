@@ -7,7 +7,6 @@ import re
 from typing import Callable
 
 from phoson_agent import AgentTool
-from phoson_plugin_mcp._plugin import _sanitize_tool_parameters
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,11 +23,27 @@ MCP_PROMPT = ("Tools named mcp_<server>_<tool> come from services the user conne
 
 
 def tool_name(server: str, remote: str) -> str:
-    name = f"{PREFIX}{server}_{re.sub(r'[^A-Za-z0-9_-]', '_', remote)}"
-    if len(name) > MAX_NAME:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", remote)
+    name = f"{PREFIX}{server}_{cleaned}"
+    # A changed or cut name carries a digest, so two remote tools never share one.
+    if cleaned != remote or len(name) > MAX_NAME:
         digest = hashlib.sha256(remote.encode()).hexdigest()[:6]
         name = f"{name[:MAX_NAME - 7]}_{digest}"
     return name
+
+
+def parameters(schema) -> dict:
+    """An input schema shaped as model providers require: one bad tool fails the whole request."""
+    cleaned = {key: value for key, value in (schema if isinstance(schema, dict) else {}).items() if key != "$schema"}
+    cleaned["type"] = "object"
+    properties = cleaned.get("properties")
+    if not isinstance(properties, dict):
+        cleaned["properties"] = properties = {}
+    required = cleaned.pop("required", None)
+    kept = [item for item in required if item in properties] if isinstance(required, list) else []
+    if kept:
+        cleaned["required"] = kept
+    return cleaned
 
 
 def encrypt_secrets(values: dict[str, str]) -> str | None:
@@ -60,7 +75,7 @@ def _agent_tool(name: str, tool: dict, target: client.Connection) -> AgentTool:
         return await client.call_tool(target, remote, args if isinstance(args, dict) else {})
 
     return AgentTool(name=name, description=tool["description"],
-                     parameters=_sanitize_tool_parameters(tool.get("input_schema")), handler=handler, metadata={})
+                     parameters=parameters(tool.get("input_schema")), handler=handler, metadata={})
 
 
 def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -> list[AgentTool]:

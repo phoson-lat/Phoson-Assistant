@@ -47,7 +47,9 @@ async def _run(command: list[str], env: dict[str, str], timeout: float, operatio
     parameters = StdioServerParameters(command=command[0], args=command[1:], env=environment)
     with tempfile.TemporaryFile("w+", errors="replace") as stderr:
         try:
-            async with _slots, asyncio.timeout(timeout):
+            # The deadline covers the wait for a slot: a caller that gave up must not have
+            # its action run later.
+            async with asyncio.timeout(timeout), _slots:
                 async with stdio_client(parameters, errlog=stderr) as streams, client.open_session(*streams) as session:
                     return await operation(session)
         except TimeoutError:

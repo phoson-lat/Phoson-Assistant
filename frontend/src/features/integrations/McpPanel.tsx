@@ -21,13 +21,16 @@ const TRANSPORTS: { value: McpTransport; label: string }[] = [
 
 /** KEY=value lines → variables; the line that is not one, or null. */
 export function parseEnv(text: string): { env: Record<string, string>; invalid: string | null } {
-  const env: Record<string, string> = {}
-  for (const line of text.split('\n').map(item => item.trim()).filter(Boolean)) {
+  // Entries, not assignments: a variable may be called __proto__.
+  const entries: [string, string][] = []
+  for (const line of text.split(/\r?\n/).filter(item => item.trim())) {
     const at = line.indexOf('=')
-    if (at < 1) return { env, invalid: line }
-    env[line.slice(0, at).trim()] = line.slice(at + 1)
+    const name = line.slice(0, at).trim()
+    if (at < 0 || !name) return { env: Object.fromEntries(entries), invalid: line }
+    // The value is taken as written, spaces included.
+    entries.push([name, line.slice(at + 1)])
   }
-  return { env, invalid: null }
+  return { env: Object.fromEntries(entries), invalid: null }
 }
 
 const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`
@@ -131,7 +134,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={busy}>

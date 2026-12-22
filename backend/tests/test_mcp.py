@@ -24,9 +24,12 @@ from backend.approvals.catalog import effective_policy, user_policies
 from backend.integrations.engine.approval import PolicyMiddleware
 from backend.mcp_servers import client as mcp_client
 from backend.mcp_servers.tools import mcp_tools, tool_name
-from backend.models.approval import ToolPolicy
+from backend.models.approval import Approval, ToolPolicy
+from backend.models.conversation import Conversation
 from backend.models.mcp import McpServer
+from backend.models.conversation import Message
 from backend.models.user import Base, User
+from backend.models.worker_task import WorkerTask
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 KEY = {"PHOSON_CREDENTIAL_KEY": "wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs="}
@@ -35,7 +38,8 @@ TOKEN = "secret-token"
 
 class NameAndPolicyTests(unittest.TestCase):
     def test_names_fit_what_providers_accept(self):
-        self.assertEqual(tool_name("linear", "create.issue"), "mcp_linear_create_issue")
+        self.assertEqual(tool_name("linear", "create_issue"), "mcp_linear_create_issue")
+        self.assertRegex(tool_name("linear", "create.issue"), r"^mcp_linear_create_issue_[0-9a-f]{6}$")
         long = tool_name("linear", "x" * 100)
         self.assertEqual(len(long), 64)
         self.assertNotEqual(long, tool_name("linear", "x" * 99))
@@ -47,10 +51,29 @@ class NameAndPolicyTests(unittest.TestCase):
         self.assertEqual(PolicyMiddleware({}).policy("bash"), "allow")
 
     def test_metadata_addresses_and_urls_with_credentials_are_refused(self):
-        for url in ("ftp://x", "http://169.254.169.254/mcp", "https://user:pw@host/mcp", "not a url"):
+        for url in ("ftp://x", "https://user:pw@host/mcp", "not a url", "http://[", "http://host:99999/mcp"):
             with self.subTest(url=url), self.assertRaises(mcp_client.McpError):
                 mcp_client.check_url(url)
         self.assertEqual(mcp_client.check_url("http://host.docker.internal:3000/mcp"), "http://host.docker.internal:3000/mcp")
+
+
+class DestinationTests(unittest.TestCase):
+    def check(self, url, with_secrets=False):
+        asyncio.run(mcp_client.check_destination(url, with_secrets=with_secrets))
+
+    def test_metadata_is_refused_however_it_is_spelled(self):
+        for url in ("http://169.254.169.254/mcp", "http://2852039166/mcp", "http://0xa9fea9fe/mcp", "http://0.0.0.0/mcp",
+                    "http://[::ffff:169.254.169.254]/mcp"):
+            with self.subTest(url=url), self.assertRaises(mcp_client.McpError):
+                self.check(url)
+
+    def test_a_token_needs_https_outside_private_networks(self):
+        with self.assertRaisesRegex(mcp_client.McpError, "https"):
+            self.check("http://8.8.8.8/mcp", with_secrets=True)
+        for url, with_secrets in (("https://8.8.8.8/mcp", True), ("http://8.8.8.8/mcp", False),
+                                  ("http://10.0.0.5/mcp", True), ("http://127.0.0.1/mcp", True)):
+            with self.subTest(url=url, with_secrets=with_secrets):
+                self.check(url, with_secrets)
 
 
 def _serve(app) -> tuple[uvicorn.Server, str]:
@@ -144,7 +167,7 @@ class PostgreSQLMcpTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (ToolPolicy, McpServer, User):
+            for model in (Approval, WorkerTask, Message, Conversation, ToolPolicy, McpServer, User):
                 session.execute(delete(model))
             user = User(display_name="MCP test", email=f"{secrets.token_hex(8)}@example.org", password_hash="not-used")
             session.add(user)
@@ -234,3 +257,22 @@ class PostgreSQLMcpTests(unittest.TestCase):
         with patch.dict("os.environ", {"PHOSON_MCP_RUNNER_URL": "http://127.0.0.1:9"}):
             response = self.client.post("/mcp/servers", json={"name": "local", "transport": "stdio", "command": "npx -y x"})
         self.assertIn("runner is not running", response.json()["detail"])
+
+    def test_a_server_stays_while_a_call_waits_for_approval(self):
+        server_id = self.connect().json()["id"]
+        with self.sessions.begin() as session:
+            conversation = Conversation(user_id=self.user_id, title="t")
+            session.add(conversation)
+            session.flush()
+            message = Message(conversation_id=conversation.id, role="user", content="hi")
+            session.add(message)
+            session.flush()
+            task = WorkerTask(conversation_id=conversation.id, message_id=message.id, status="waiting")
+            session.add(task)
+            session.flush()
+            session.add(Approval(user_id=self.user_id, worker_task_id=task.id, call_id="c", tool_name="mcp_math_add", args={}))
+        refused = self.client.delete(f"/mcp/servers/{server_id}")
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "Answer this server's pending approvals first"))
+        with self.sessions.begin() as session:
+            session.execute(delete(Approval))
+        self.assertEqual(self.client.delete(f"/mcp/servers/{server_id}").status_code, 204)

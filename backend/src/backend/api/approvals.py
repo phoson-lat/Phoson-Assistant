@@ -16,6 +16,7 @@ from backend.models.agent import Agent
 from backend.models.approval import Approval, ToolPolicy
 from backend.models.conversation import Conversation
 from backend.models.delegated_task import DelegatedTask
+from backend.models.mcp import McpServer
 from backend.models.worker_task import WorkerTask
 from backend.schemas.approval import ApprovalAnswer, ApprovalDecision, ApprovalView, ToolPolicyUpdate, ToolView
 from backend.schemas.auth import CurrentUser
@@ -27,7 +28,7 @@ def _tool_views(session, user_id: int) -> list[ToolView]:
     """The built-in tools, then each connected server's."""
     policies = user_policies(session, user_id)
     connected = [ToolView(name=name, label=tool["name"], description=tool["description"][:300], group=f"MCP · {server.name}",
-                          policy=policies[name], default="ask", locked=False)
+                          policy=policies.get(name, "ask"), default="ask", locked=False)
                  for server in mcp.enabled_servers(session, user_id) for name, tool in mcp.server_tools(server)]
     return [ToolView(name=tool.name, label=tool.label, description=tool.description, group=tool.group,
                      policy=policies[tool.name], default="ask" if tool.locked else tool.default, locked=tool.locked)
@@ -43,6 +44,9 @@ def list_tools(user: CurrentUser = Depends(current_user)):
 @router.put("/tools/{tool_name}/policy", response_model=ToolView)
 def set_tool_policy(tool_name: str, payload: ToolPolicyUpdate, user: CurrentUser = Depends(current_user)):
     with SessionLocal.begin() as session:
+        # Held until the policy is saved, so a server cannot be disconnected in between and
+        # leave its "allow" behind for a later one with the same name.
+        session.execute(select(McpServer.id).where(McpServer.user_id == user.id).with_for_update())
         current = next((view for view in _tool_views(session, user.id) if view.name == tool_name), None)
         if current is None:
             raise HTTPException(status_code=404, detail="Tool not found")

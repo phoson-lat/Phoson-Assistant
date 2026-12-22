@@ -12,8 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.mcp_servers import client, tools
-from backend.models.approval import ToolPolicy
+from backend.models.approval import Approval, ToolPolicy
 from backend.models.mcp import McpServer
+from backend.models.user import User
+from backend.models.worker_task import WorkerTask
 from backend.schemas.auth import CurrentUser
 from backend.schemas.mcp import McpServerCreate, McpServerUpdate, McpServerView
 
@@ -39,8 +41,8 @@ def _view(record: McpServer) -> McpServerView:
                          tools=[tool["name"] for tool in record.tools], created_at=record.created_at)
 
 
-def _owned(session, server_id: int, user_id: int) -> McpServer:
-    record = session.get(McpServer, server_id)
+def _owned(session, server_id: int, user_id: int, *, lock: bool = False) -> McpServer:
+    record = session.get(McpServer, server_id, with_for_update=lock)
     if record is None or record.user_id != user_id:
         raise HTTPException(status_code=404, detail="MCP server not found")
     return record
@@ -93,14 +95,16 @@ def list_servers(user: CurrentUser = Depends(_admin)):
 def connect_server(payload: McpServerCreate, user: CurrentUser = Depends(_admin)):
     """Save a server only once it has answered with its tools."""
     with SessionLocal() as session:
-        if session.scalar(select(func.count()).select_from(McpServer).where(McpServer.user_id == user.id)) >= MAX_SERVERS:
-            raise HTTPException(status_code=409, detail=f"At most {MAX_SERVERS} MCP servers")
         if session.scalar(select(McpServer.id).where(McpServer.user_id == user.id, McpServer.name == payload.name)):
             raise HTTPException(status_code=409, detail="A server with that name is already connected")
     target = _connection(payload)
     found = _discover(target)
     try:
         with SessionLocal.begin() as session:
+            # Locked so two requests cannot both take the last free place.
+            session.execute(select(User.id).where(User.id == user.id).with_for_update())
+            if session.scalar(select(func.count()).select_from(McpServer).where(McpServer.user_id == user.id)) >= MAX_SERVERS:
+                raise HTTPException(status_code=409, detail=f"At most {MAX_SERVERS} MCP servers")
             record = McpServer(user_id=user.id, name=payload.name, transport=target.transport, url=target.url,
                                command=list(target.command) or None,
                                secrets_encrypted=tools.encrypt_secrets(target.secrets), tools=found)
@@ -139,9 +143,17 @@ def update_server(server_id: int, payload: McpServerUpdate, user: CurrentUser = 
 @router.delete("/{server_id}", status_code=204)
 def disconnect_server(server_id: int, user: CurrentUser = Depends(_admin)):
     with SessionLocal.begin() as session:
-        record = _owned(session, server_id, user.id)
+        record = _owned(session, server_id, user.id, lock=True)
+        prefix = f"{tools.PREFIX}{record.name}_"
+        # An approval names the tool, not the connection: one still waiting to run would
+        # reach whatever is connected under this name next.
+        unfinished = session.scalar(select(Approval.id).join(WorkerTask, WorkerTask.id == Approval.worker_task_id).where(
+            Approval.user_id == user.id, Approval.tool_name.startswith(prefix, autoescape=True),
+            (Approval.status == "pending") | ((Approval.status == "approved") & WorkerTask.status.in_(("waiting", "queued")))).limit(1))
+        if unfinished is not None:
+            raise HTTPException(status_code=409, detail="Answer this server's pending approvals first")
         # Its policies go too: a later server with this name must not inherit an "allow".
         session.execute(delete(ToolPolicy).where(
-            ToolPolicy.user_id == user.id, ToolPolicy.tool_name.startswith(f"{tools.PREFIX}{record.name}_", autoescape=True)))
+            ToolPolicy.user_id == user.id, ToolPolicy.tool_name.startswith(prefix, autoescape=True)))
         session.delete(record)
     return Response(status_code=204)

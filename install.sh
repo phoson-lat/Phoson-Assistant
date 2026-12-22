@@ -437,7 +437,7 @@ set_env PHOSON_VERSION "$(sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.
 step "Starting Phoson Assistant"
 SERVICES=""
 if [ "$HOST_SANDBOX" -eq 1 ]; then
-  SERVICES="proxy migrate server worker telegram web db updater"
+  SERVICES="proxy migrate server worker telegram web db mcp-runner updater"
   if grep -q '^COMPOSE_PROFILES=.*tunnel' .env; then
     SERVICES="$SERVICES tunnel"
   fi
