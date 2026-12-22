@@ -90,11 +90,14 @@ def test_the_updater_backs_up_pulls_and_restarts(installation, tmp_path):
     assert "PHOSON_VERSION=0.2.0" in (tmp_path / "install" / ".env").read_text()
 
 
-def test_a_failed_download_leaves_the_previous_version(installation):
+def test_a_failed_download_leaves_the_previous_version(installation, tmp_path):
     status, installed, log = installation("0.2.0", fails="pull")
     assert status["state"] == "failed"
     assert '"0.1.0"' in installed
     assert " up -d" not in log
+    # Still on its branch, so `git pull` keeps working.
+    head = subprocess.run(["git", "-C", str(tmp_path / "install"), "branch", "--show-current"], capture_output=True, text=True)
+    assert head.stdout.strip() == "main"
 
 
 @pytest.mark.parametrize("version", ["0.0.9", "0.1.0", "9.9.9", "main; rm -rf /"])

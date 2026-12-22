@@ -1015,4 +1015,7 @@ def run_timeout(environ: Mapping[str, str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Request URLs can carry secrets or private addresses; keep them out of the logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     asyncio.run(run_worker(timeout=run_timeout()))
