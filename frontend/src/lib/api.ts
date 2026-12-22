@@ -638,6 +638,19 @@ export const getVersion = () => request<VersionInfo>('/version')
 
 export const forceVersionCheck = () => request<VersionInfo>('/version/check', { method: 'POST' })
 
+export type UpdateStatus = {
+  /** Whether the server's host can install releases on request. */
+  supported: boolean
+  state: 'idle' | 'requested' | 'running' | 'succeeded' | 'failed'
+  version: string | null
+  message: string | null
+  updated_at: string | null
+}
+
+export const getUpdateStatus = () => request<UpdateStatus>('/version/update')
+
+export const startUpdate = () => request<UpdateStatus>('/version/update', { method: 'POST' })
+
 /* ── GitHub App ──────────────────────────────────────────────────────────── */
 
 export type GitHubApp = {

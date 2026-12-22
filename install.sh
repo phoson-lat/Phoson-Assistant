@@ -165,6 +165,12 @@ prompt_yn() {
   esac
 }
 
+# Add or replace one variable of .env, keeping the file's owner and permissions.
+set_env() {
+  updated="$(grep -v "^$1=" .env || true)"
+  printf '%s\n%s=%s\n' "$updated" "$1" "$2" > .env
+}
+
 start_host_sandbox() {
   repo_dir="$1"
   secret="$2"
@@ -412,12 +418,25 @@ if [ "$HOST_SANDBOX" -eq 1 ]; then
   start_host_sandbox "$REPO_DIR" "$SANDBOX_SECRET" "$SANDBOX_ALLOW_ROOT" "$SANDBOX_HOME_DIR"
 fi
 
+# The updater needs to know where the checkout is and which release it runs.
+set_env PHOSON_DIR "$REPO_DIR"
+set_env PHOSON_VERSION "$(sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | head -n1)"
+
 step "Starting Phoson Assistant"
+SERVICES=""
 if [ "$HOST_SANDBOX" -eq 1 ]; then
-  $DOCKER_COMPOSE up -d --build proxy migrate server worker web db
-  $DOCKER_COMPOSE stop sandbox >/dev/null 2>&1 || true
+  SERVICES="proxy migrate server worker telegram web db updater"
+fi
+# Published images when this version has them; otherwise build from the checkout.
+# shellcheck disable=SC2086
+if $DOCKER_COMPOSE pull $SERVICES; then
+  $DOCKER_COMPOSE up -d --no-build $SERVICES
 else
-  $DOCKER_COMPOSE up -d --build
+  info "No published images for this version; building them here."
+  $DOCKER_COMPOSE up -d --build $SERVICES
+fi
+if [ "$HOST_SANDBOX" -eq 1 ]; then
+  $DOCKER_COMPOSE stop sandbox >/dev/null 2>&1 || true
 fi
 ok "Stack started (migrations ran automatically)"
 

@@ -5,8 +5,12 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from backend import updates
+from backend.api.auth import current_user
+from backend.schemas.auth import CurrentUser
 
 router = APIRouter(prefix="/version", tags=["version"])
 
@@ -153,3 +157,37 @@ async def force_check() -> VersionInfo:
     _latest_version_cache = None
     _cache_timestamp = 0.0
     return await get_version()
+
+
+class UpdateStatus(BaseModel):
+    supported: bool
+    state: str
+    version: Optional[str] = None
+    message: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+def _admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only an administrator can update the installation")
+    return user
+
+
+@router.get("/update", response_model=UpdateStatus)
+def get_update_status(user: CurrentUser = Depends(_admin)) -> UpdateStatus:
+    return UpdateStatus(supported=updates.supported(), **updates.status())
+
+
+@router.post("/update", response_model=UpdateStatus, status_code=202)
+async def start_update(user: CurrentUser = Depends(_admin)) -> UpdateStatus:
+    """Ask the host to install the latest release. The client cannot choose the version."""
+    if not updates.supported():
+        raise HTTPException(status_code=409, detail="Updating from the web app is not enabled on this server")
+    info = await get_version()
+    if not info.update_available or not info.latest:
+        raise HTTPException(status_code=409, detail="There is no newer version to install")
+    try:
+        started = updates.request_update(info.latest)
+    except updates.UpdateInProgress:
+        raise HTTPException(status_code=409, detail="An update is already in progress") from None
+    return UpdateStatus(supported=True, **started)

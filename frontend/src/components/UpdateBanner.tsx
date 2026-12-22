@@ -76,31 +76,3 @@ export function UpdateBanner() {
     </div>
   )
 }
-
-/**
- * Simple version indicator for settings/about pages.
- * Shows current version and update status.
- */
-export function VersionIndicator() {
-  const { versionInfo, isChecking, check } = useVersionCheck({ immediate: true, intervalMs: 0 })
-
-  if (!versionInfo) return null
-
-  return (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">v{versionInfo.current}</span>
-      {versionInfo.update_available && (
-        <>
-          <span className="text-xs text-amber-600 dark:text-amber-400">→ {versionInfo.latest}</span>
-          <button
-            onClick={check}
-            disabled={isChecking}
-            className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-          >
-            {isChecking ? 'Comprobando…' : 'Verificar'}
-          </button>
-        </>
-      )}
-    </div>
-  )
-}

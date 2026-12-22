@@ -16,6 +16,8 @@ __pycache__/
 .sandbox.env
 .sandbox.pid
 sandbox.log
+# Update requests and database backups of an installation
+var/
 !.env.example
 
 # OS / editor

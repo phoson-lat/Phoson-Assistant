@@ -12,7 +12,8 @@ import { SignInRequired } from './controls'
 import { NotificationsSection } from './NotificationsSection'
 import { usePreferences } from './preferences'
 import { ModelsSection } from './ModelsSection'
-import { AboutSection, AppearanceSection, AutonomySection, DataSection } from './PreviewSections'
+import { AboutSection } from './AboutSection'
+import { AppearanceSection, AutonomySection, DataSection } from './PreviewSections'
 import { SecuritySection } from './SecuritySection'
 import { UsageSection } from './UsageSection'
 
@@ -168,7 +169,7 @@ export function SettingsDialog() {
               {current === 'appearance' && <AppearanceSection />}
               {current === 'autonomy' && <AutonomySection />}
               {current === 'data' && <DataSection onAction={setNotice} />}
-              {current === 'about' && <AboutSection />}
+              {current === 'about' && <AboutSection canUpdate={Boolean(user?.is_admin)} />}
 
               {PREVIEW_SAVES.includes(current) && (
                 <div className="mt-6 flex justify-end border-t border-[var(--phoson-hairline)] pt-4">
