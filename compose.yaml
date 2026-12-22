@@ -53,6 +53,7 @@ services:
     networks:
       - default
       - tunnel_edge
+      - mcp_edge
     environment:
       PHOSON_TUNNEL_METRICS: http://tunnel:2000
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
@@ -85,6 +86,7 @@ services:
     networks:
       - default
       - tunnel_edge
+      - mcp_edge
     environment:
       PHOSON_TUNNEL_METRICS: http://tunnel:2000
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
@@ -142,6 +144,24 @@ services:
       retries: 6
     restart: unless-stopped
 
+  # Starts stdio MCP servers, which are third-party programs: no secrets, no data volumes,
+  # and a network it shares only with the server and the worker.
+  mcp-runner:
+    image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
+    pull_policy: never
+    command: ["python", "-m", "backend.mcp_servers.runner"]
+    networks:
+      - mcp_edge
+    volumes:
+      # Packages downloaded by npx and uvx.
+      - mcp_home:/home/phoson
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    restart: unless-stopped
+
   # Optional: receives GitHub webhooks on a server without a public address, through a
   # Cloudflare Quick Tunnel. Enable with COMPOSE_PROFILES=tunnel in .env. It publishes only
   # /api/webhooks/* (see docker/Caddyfile) and gets a new hostname each time it starts.
@@ -196,12 +216,15 @@ services:
 networks:
   # What the tunnel can reach: the proxy, and the services that ask it for its address.
   tunnel_edge:
+  # The MCP runner and the two services that call it.
+  mcp_edge:
 
 volumes:
   postgres_data:
   avatar_data:
   attachments_data:
   sandbox_home:
+  mcp_home:
   update_data:
   caddy_data:
   caddy_config:

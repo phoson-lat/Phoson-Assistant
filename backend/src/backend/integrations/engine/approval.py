@@ -7,6 +7,7 @@ from typing import Any
 from phoson_agent.middleware import AgentMiddleware
 from phoson_agent.permissions import ToolBlockedError
 
+from backend.approvals.catalog import default_policy
 from backend.integrations.engine.questions import ASK_USER, normalize_questions
 
 # What the engine records for a tool call that was interrupted before it answered.
@@ -53,7 +54,7 @@ class PolicyMiddleware(AgentMiddleware):
         self._policies = dict(policies)
 
     def policy(self, tool_name: str) -> str:
-        return self._policies.get(tool_name, "allow")
+        return self._policies.get(tool_name, default_policy(tool_name))
 
     def decide(self, tool_name: str, args: Mapping[str, Any]) -> str:
         """What happens to this call: the tool's policy, except that a root command always asks."""

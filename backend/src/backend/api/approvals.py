@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from backend.api.auth import current_user
 from backend.approvals.catalog import CATALOG, user_policies
+from backend.mcp_servers import tools as mcp
 from backend.approvals.decisions import DecisionError, answer, approve_or_reject, decide
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
@@ -22,31 +23,35 @@ from backend.schemas.auth import CurrentUser
 router = APIRouter(tags=["approvals"])
 
 
-def _tool_views(policies: dict[str, str]) -> list[ToolView]:
+def _tool_views(session, user_id: int) -> list[ToolView]:
+    """The built-in tools, then each connected server's."""
+    policies = user_policies(session, user_id)
+    connected = [ToolView(name=name, label=tool["name"], description=tool["description"][:300], group=f"MCP · {server.name}",
+                          policy=policies[name], default="ask", locked=False)
+                 for server in mcp.enabled_servers(session, user_id) for name, tool in mcp.server_tools(server)]
     return [ToolView(name=tool.name, label=tool.label, description=tool.description, group=tool.group,
                      policy=policies[tool.name], default="ask" if tool.locked else tool.default, locked=tool.locked)
-            for tool in CATALOG.values()]
+            for tool in CATALOG.values()] + connected
 
 
 @router.get("/tools", response_model=list[ToolView])
 def list_tools(user: CurrentUser = Depends(current_user)):
     with SessionLocal() as session:
-        return _tool_views(user_policies(session, user.id))
+        return _tool_views(session, user.id)
 
 
 @router.put("/tools/{tool_name}/policy", response_model=ToolView)
 def set_tool_policy(tool_name: str, payload: ToolPolicyUpdate, user: CurrentUser = Depends(current_user)):
-    tool = CATALOG.get(tool_name)
-    if tool is None:
-        raise HTTPException(status_code=404, detail="Tool not found")
-    if tool.locked:
-        raise HTTPException(status_code=409, detail="This tool always asks for approval")
     with SessionLocal.begin() as session:
+        current = next((view for view in _tool_views(session, user.id) if view.name == tool_name), None)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Tool not found")
+        if current.locked:
+            raise HTTPException(status_code=409, detail="This tool always asks for approval")
         session.execute(insert(ToolPolicy).values(user_id=user.id, tool_name=tool_name, policy=payload.policy)
                         .on_conflict_do_update(index_elements=["user_id", "tool_name"],
                                                set_={"policy": payload.policy, "updated_at": func.now()}))
-        policies = user_policies(session, user.id)
-    return next(view for view in _tool_views(policies) if view.name == tool_name)
+    return current.model_copy(update={"policy": payload.policy})
 
 
 def _approval_query(user_id: int):

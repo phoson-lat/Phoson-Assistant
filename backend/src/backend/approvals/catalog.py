@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.mcp_servers import tools as mcp
 from backend.models.approval import POLICIES, ToolPolicy
 
 
@@ -47,16 +48,22 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
 )}
 
 
+def default_policy(tool_name: str) -> str:
+    """Tools from a connected server ask first: nobody here has reviewed what they do."""
+    return "ask" if tool_name.startswith(mcp.PREFIX) else "allow"
+
+
 def effective_policy(tool_name: str, saved: str | None) -> str:
     tool = CATALOG.get(tool_name)
     if tool is not None and tool.locked:
         return "ask"
     if saved in POLICIES:
         return saved
-    return tool.default if tool is not None else "allow"
+    return tool.default if tool is not None else default_policy(tool_name)
 
 
 def user_policies(session: Session, user_id: int) -> dict[str, str]:
-    """The policy of every catalog tool for this user."""
+    """The policy of every catalog tool and connected server's tool for this user."""
     saved = dict(session.execute(select(ToolPolicy.tool_name, ToolPolicy.policy).where(ToolPolicy.user_id == user_id)).all())
-    return {name: effective_policy(name, saved.get(name)) for name in CATALOG}
+    connected = [name for server in mcp.enabled_servers(session, user_id) for name, _ in mcp.server_tools(server)]
+    return {name: effective_policy(name, saved.get(name)) for name in [*CATALOG, *connected]}

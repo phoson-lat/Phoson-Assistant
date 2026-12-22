@@ -3,13 +3,17 @@ import { FolderTree } from 'lucide-react'
 import { BrandLogo } from '@/components/brand-logo'
 import { IconTile, Notice, Page, PageHeader, Panel, SectionTitle, SoonBadge, useNotice } from '@/components/page'
 import { integrations } from '@/lib/sample-data'
+import { useSession } from '@/lib/session'
 import { GitHubPanel } from './GitHubPanel'
+import { McpPanel } from './McpPanel'
 
-// Services planned after GitHub; listed so the direction is visible, not connectable yet.
-const upcoming = integrations.filter(item => item.id !== 'github')
+// Listed so the direction is visible, not connectable yet. GitHub has its own panel and
+// Linear is a quick start of the MCP one.
+const upcoming = integrations.filter(item => item.id !== 'github' && item.id !== 'linear')
 
 export default function IntegrationsPage() {
   const { notice, setNotice, clear } = useNotice()
+  const { user } = useSession()
 
   return (
     <Page labelledBy="page-title">
@@ -19,8 +23,9 @@ export default function IntegrationsPage() {
 
       <div className="mt-8">
         <SectionTitle title="Available" hint="Permissions for the tools each service provides are managed in Tools." />
-        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        <div className="mt-4 grid gap-3 lg:grid-cols-2 lg:items-start">
           <GitHubPanel onNotice={setNotice} />
+          {user?.is_admin && <McpPanel onNotice={setNotice} />}
         </div>
       </div>
 

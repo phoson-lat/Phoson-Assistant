@@ -774,3 +774,35 @@ export type RunUsage = UsageTotals & {
 
 export const getUsage = (days: number, signal?: AbortSignal) => request<UsageSummary>(`/usage?days=${days}`, { signal })
 export const getUsageRuns = (limit = 20, signal?: AbortSignal) => request<RunUsage[]>(`/usage/runs?limit=${limit}`, { signal })
+
+/* ── MCP servers ── */
+
+export type McpTransport = 'http' | 'sse' | 'stdio'
+
+export type McpServer = {
+  id: number
+  name: string
+  transport: McpTransport
+  url: string
+  command: string
+  enabled: boolean
+  has_secrets: boolean
+  tools: string[]
+  created_at: string
+}
+
+export const listMcpServers = (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal })
+
+export type McpConnection =
+  | { name: string; transport: 'http' | 'sse'; url: string; token: string | null; header?: string }
+  | { name: string; transport: 'stdio'; command: string; env: Record<string, string> }
+
+export const connectMcpServer = (body: McpConnection) =>
+  request<McpServer>('/mcp/servers', { method: 'POST', body: JSON.stringify(body) })
+
+export const refreshMcpServer = (id: number) => request<McpServer>(`/mcp/servers/${id}/refresh`, { method: 'POST' })
+
+export const setMcpServerEnabled = (id: number, enabled: boolean) =>
+  request<McpServer>(`/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
+
+export const disconnectMcpServer = (id: number) => request<null>(`/mcp/servers/${id}`, { method: 'DELETE' })

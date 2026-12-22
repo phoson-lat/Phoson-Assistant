@@ -27,7 +27,7 @@ const connected = {
 function mockServer(routes: Record<string, () => Response>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input)}`
-    const reply = routes[key]
+    const reply = routes[key] ?? (key === 'GET /api/mcp/servers' ? () => json([]) : undefined)
     if (!reply) throw new Error(`Unexpected request: ${key}`)
     return reply()
   })
@@ -110,5 +110,32 @@ describe('IntegrationsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
     expect(await screen.findByRole('status')).toHaveTextContent(/still exists on GitHub/)
     expect(await screen.findByRole('form', { name: 'Create a GitHub App' })).toBeInTheDocument()
+  })
+
+  it('connects an MCP server from the Linear quick start', async () => {
+    const server = { id: 1, name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', command: '', enabled: true, has_secrets: true, tools: ['create_issue'], created_at: '2026-12-22T10:00:00Z' }
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/mcp/servers': () => json(server, 201) })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add server' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Linear' }))
+    fireEvent.change(screen.getByLabelText(/^Token \(optional\)/), { target: { value: 'lin_api_x' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Connected linear: 1 tool.')
+    expect(body(fetchMock, 'POST /api/mcp/servers')).toEqual({ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', token: 'lin_api_x', header: 'Authorization' })
+    expect(within(screen.getByRole('list', { name: 'Connected MCP servers' })).getByText('create_issue')).toBeInTheDocument()
+  })
+
+  it('connects a command with its environment variables', async () => {
+    const server = { id: 2, name: 'db', transport: 'stdio', url: '', command: 'npx -y some-server', enabled: true, has_secrets: true, tools: [], created_at: '2026-12-22T10:00:00Z' }
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty), 'POST /api/mcp/servers': () => json(server, 201) })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add server' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Command (stdio)' }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'db' } })
+    fireEvent.change(screen.getByLabelText(/^Command/, { selector: 'input' }), { target: { value: 'npx -y some-server' } })
+    fireEvent.change(screen.getByLabelText(/^Environment variables/), { target: { value: 'API_KEY=a=b\n\nMODE=read' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    await screen.findByRole('status')
+    expect(body(fetchMock, 'POST /api/mcp/servers')).toEqual({ name: 'db', transport: 'stdio', command: 'npx -y some-server', env: { API_KEY: 'a=b', MODE: 'read' } })
   })
 })
