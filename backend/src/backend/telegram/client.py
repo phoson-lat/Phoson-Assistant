@@ -108,6 +108,10 @@ class BotApi:
         return self.call("sendMessage", chat_id=chat_id, text=_bounded(text, parse_mode), reply_markup=reply_markup,
                          parse_mode=parse_mode, link_preview_options={"is_disabled": True})
 
+    def send_rich_message(self, chat_id: int, html: str) -> dict:
+        """A message with blocks that HTML mode lacks, such as tables (Bot API 10.1)."""
+        return self.call("sendRichMessage", chat_id=chat_id, rich_message={"html": html})
+
     def edit_message_text(self, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None,
                           parse_mode: str | None = None) -> None:
         try:

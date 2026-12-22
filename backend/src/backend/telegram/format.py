@@ -2,13 +2,15 @@
 
 Telegram's HTML mode accepts only a few tags and rejects a message with anything
 malformed, so this converts the common Markdown forms (code, bold, italic, links,
-headings, lists) and escapes everything else. Long replies are split at paragraph or
+headings, lists) and escapes everything else. Tables are the exception: HTML mode has
+none, so they go as rich messages (see segments and table_html). Long replies are split at paragraph or
 line boundaries, never inside a code block, into messages Telegram accepts.
 """
 from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
 
 # Under Telegram's 4096 limit, leaving room for the tags conversion adds.
 CHUNK = 3500
@@ -132,3 +134,80 @@ def split(markdown: str, size: int = CHUNK) -> list[str]:
     if piece.strip():
         pieces.append(piece)
     return [item.strip("\n") for item in pieces if item.strip()]
+
+
+# A table's delimiter row, such as |:---|---:|
+_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+# Telegram's limit for a table in a rich message.
+MAX_COLUMNS = 20
+
+
+@dataclass(frozen=True)
+class Table:
+    header: list[str]
+    aligns: list[str]
+    rows: list[list[str]]
+
+
+def _cells(line: str) -> list[str]:
+    line = line.strip().removeprefix("|")
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
+
+
+def _align(delimiter: str) -> str:
+    if delimiter.endswith(":"):
+        return "center" if delimiter.startswith(":") else "right"
+    return "left"
+
+
+def segments(markdown: str) -> list[str | Table]:
+    """The reply as runs of Markdown and the tables between them, in order."""
+    lines = markdown.split("\n")
+    out: list[str | Table] = []
+    text: list[str] = []
+    fence, index = False, 0
+    while index < len(lines):
+        line = lines[index]
+        if _FENCE.match(line.strip()):
+            fence = not fence
+        elif not fence and "|" in line and index + 1 < len(lines):
+            delimiter = lines[index + 1]
+            header = _cells(line)
+            if "|" in delimiter and _DELIMITER.match(delimiter) and len(_cells(delimiter)) == len(header):
+                index += 2
+                rows = []
+                while index < len(lines) and "|" in lines[index] and not _FENCE.match(lines[index].strip()):
+                    cells = _cells(lines[index])
+                    rows.append((cells + [""] * len(header))[:len(header)])
+                    index += 1
+                if "\n".join(text).strip():
+                    out.append("\n".join(text))
+                text = []
+                out.append(Table(header, [_align(cell) for cell in _cells(delimiter)], rows))
+                continue
+        text.append(line)
+        index += 1
+    if "\n".join(text).strip():
+        out.append("\n".join(text))
+    return out
+
+
+def table_html(table: Table) -> str:
+    """The table in the HTML of rich messages."""
+    def row(cells: list[str], tag: str) -> str:
+        return "<tr>" + "".join(f'<{tag} align="{align}">{_inline(cell)}</{tag}>'
+                                for cell, align in zip(cells, table.aligns)) + "</tr>"
+
+    body = "".join(row(cells, "td") for cells in table.rows)
+    return f"<table bordered striped>{row(table.header, 'th')}{body}</table>"
+
+
+def table_text(table: Table) -> str:
+    """The table as aligned monospace text, for when Telegram refuses the rich message."""
+    plain = [[re.sub(r"\*\*|__|~~|`", "", cell) for cell in row] for row in (table.header, *table.rows)]
+    widths = [max(len(row[column]) for row in plain) for column in range(len(table.header))]
+    lines = [" | ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in plain]
+    lines.insert(1, "-+-".join("-" * width for width in widths))
+    return "```\n" + "\n".join(lines) + "\n```"
