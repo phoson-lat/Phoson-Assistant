@@ -272,6 +272,13 @@ if [ ! -f "compose.yaml" ]; then
   if [ -f "${INSTALL_DIR}/compose.yaml" ]; then
     info "Using existing checkout in ./${INSTALL_DIR}"
     cd "$INSTALL_DIR"
+    if command -v git >/dev/null 2>&1 && [ -d ".git" ]; then
+      if git pull --ff-only >/dev/null 2>&1; then
+        ok "Updated checkout to latest main"
+      else
+        warn "Could not fast-forward ./${INSTALL_DIR}; continuing with existing files."
+      fi
+    fi
   else
     command -v git >/dev/null 2>&1 || fail "git is required to clone Phoson-Assistant."
     step "Downloading Phoson Assistant"
