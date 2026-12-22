@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.2] - 2026-12-21
+
+### Fixed
+- Agents can list the repositories and pull requests the GitHub App reaches, and browse folders. Before, every GitHub tool needed a repository already named, so agents searched the sandbox for GitHub credentials.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added
