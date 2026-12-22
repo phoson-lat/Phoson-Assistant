@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Connect Notion, Linear, Slack and Google Workspace by signing in (OAuth). Each adds its hosted MCP tools, which ask for approval until allowed in Tools.
+
 ## [0.1.8] - 2026-12-22
 
 ### Changed

@@ -33,5 +33,7 @@ class McpServerView(BaseModel):
     command: str
     enabled: bool
     has_secrets: bool
+    # Added by signing in to a service, and managed from its card.
+    integration: bool = False
     tools: list[str]
     created_at: datetime

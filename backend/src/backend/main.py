@@ -14,6 +14,7 @@ from backend.api.approvals import router as approvals_router
 from backend.api.attachments import router as attachments_router
 from backend.api.github import router as github_router, webhook_router as github_webhook_router
 from backend.api.mcp import router as mcp_router
+from backend.api.oauth import router as oauth_router
 from backend.api.provider_connections import router as provider_connections_router, catalog_router
 from backend.api.provider_discovery import router as provider_discovery_router
 from backend.api.chatgpt_device_authorization import router as chatgpt_device_authorization_router
@@ -42,6 +43,7 @@ app.include_router(approvals_router)
 app.include_router(attachments_router)
 app.include_router(github_router)
 app.include_router(mcp_router)
+app.include_router(oauth_router)
 app.include_router(github_webhook_router)
 app.include_router(telegram_router)
 app.include_router(usage_router)
