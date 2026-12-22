@@ -219,7 +219,8 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
       $sudo_prefix systemctl daemon-reload
-      $sudo_prefix systemctl enable --now phoson-sandbox.service
+      $sudo_prefix systemctl enable phoson-sandbox.service
+      $sudo_prefix systemctl restart phoson-sandbox.service
       ok "Started and enabled phoson-sandbox.service (home: ${sandbox_home})"
       return 0
     fi
