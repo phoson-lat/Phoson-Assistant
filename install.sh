@@ -165,6 +165,94 @@ prompt_yn() {
   esac
 }
 
+start_host_sandbox() {
+  repo_dir="$1"
+  secret="$2"
+  allow_root="$3"
+  sandbox_home="$4"
+  sandbox_port="${SANDBOX_PORT:-8765}"
+  python_bin="$(command -v python3)"
+  run_user="$(id -un)"
+
+  mkdir -p "$sandbox_home"
+
+  step "Starting host sandbox runner"
+  # Prefer systemd when available so the runner survives reboots.
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    sudo_prefix=""
+    if [ "$(id -u)" -ne 0 ]; then
+      if command -v sudo >/dev/null 2>&1; then
+        sudo_prefix="sudo"
+      fi
+    fi
+
+    unit_path="/etc/systemd/system/phoson-sandbox.service"
+    env_path="${repo_dir}/.sandbox.env"
+    umask 077
+    cat > "$env_path" <<EOF
+SANDBOX_HOME=${sandbox_home}
+SANDBOX_INTERNAL_SECRET=${secret}
+SANDBOX_HOST_MODE=true
+SANDBOX_BIND_HOST=0.0.0.0
+SANDBOX_PORT=${sandbox_port}
+SANDBOX_ALLOW_ROOT=${allow_root}
+EOF
+    chmod 600 "$env_path"
+
+    if [ "$(id -u)" -eq 0 ] || [ -n "$sudo_prefix" ]; then
+      $sudo_prefix tee "$unit_path" >/dev/null <<EOF
+[Unit]
+Description=Phoson Assistant Host Sandbox Runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=${run_user}
+WorkingDirectory=${repo_dir}
+EnvironmentFile=${env_path}
+ExecStart=${python_bin} ${repo_dir}/sandbox/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+      $sudo_prefix systemctl daemon-reload
+      $sudo_prefix systemctl enable --now phoson-sandbox.service
+      ok "Started and enabled phoson-sandbox.service (home: ${sandbox_home})"
+      return 0
+    fi
+    warn "No root/sudo privileges to install systemd unit; falling back to background process."
+  fi
+
+  # Fallback: launch in background with nohup and track PID.
+  pid_file="${repo_dir}/.sandbox.pid"
+  log_file="${repo_dir}/sandbox.log"
+  if [ -f "$pid_file" ]; then
+    old_pid="$(cat "$pid_file" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      kill "$old_pid" 2>/dev/null || true
+      sleep 1
+    fi
+  fi
+
+  SANDBOX_HOME="$sandbox_home" \
+  SANDBOX_INTERNAL_SECRET="$secret" \
+  SANDBOX_HOST_MODE=true \
+  SANDBOX_BIND_HOST=0.0.0.0 \
+  SANDBOX_PORT="$sandbox_port" \
+  SANDBOX_ALLOW_ROOT="$allow_root" \
+    nohup "$python_bin" "${repo_dir}/sandbox/server.py" >> "$log_file" 2>&1 < /dev/null &
+  echo "$!" > "$pid_file"
+  sleep 1
+  if kill -0 "$(cat "$pid_file")" 2>/dev/null; then
+    ok "Started host sandbox runner in background (pid: $(cat "$pid_file"), log: ${log_file})"
+  else
+    warn "Host sandbox runner exited early. Check ${log_file}."
+  fi
+}
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 print_banner
 
@@ -194,6 +282,9 @@ if [ ! -f "compose.yaml" ]; then
   fi
 fi
 
+REPO_DIR="$(pwd)"
+DEFAULT_SANDBOX_HOME="${HOME}/phoson-home"
+
 WRITE_ENV=1
 if [ -f ".env" ]; then
   warn "An existing .env file was found."
@@ -205,6 +296,9 @@ fi
 
 HOST_SANDBOX=0
 PHOSON_DOMAIN=""
+SANDBOX_SECRET=""
+SANDBOX_ALLOW_ROOT="false"
+SANDBOX_HOME_DIR="$DEFAULT_SANDBOX_HOME"
 if [ "$WRITE_ENV" -eq 1 ]; then
   step "Configuration"
   while [ -z "$PHOSON_DOMAIN" ]; do
@@ -215,12 +309,12 @@ if [ "$WRITE_ENV" -eq 1 ]; then
   if prompt_yn "Run the agent directly on this host instead of the sandbox container?" "N"; then
     HOST_SANDBOX=1
     SANDBOX_URL="http://host.docker.internal:8765"
+    prompt_value SANDBOX_HOME_DIR "Host directory for agent workspace" "$DEFAULT_SANDBOX_HOME"
     warn "Host mode lets the agent run commands on this machine."
   else
     SANDBOX_URL="http://sandbox:8765"
   fi
 
-  SANDBOX_ALLOW_ROOT="false"
   if prompt_yn "Allow root execution inside the sandbox (always asks approval)?" "N"; then
     SANDBOX_ALLOW_ROOT="true"
   fi
@@ -251,9 +345,17 @@ EOF
 else
   PHOSON_DOMAIN="$(grep -E '^PHOSON_DOMAIN=' .env | head -n1 | cut -d= -f2- || true)"
   SANDBOX_URL="$(grep -E '^SANDBOX_URL=' .env | head -n1 | cut -d= -f2- || true)"
+  SANDBOX_SECRET="$(grep -E '^SANDBOX_SECRET=' .env | head -n1 | cut -d= -f2- || true)"
+  SANDBOX_ALLOW_ROOT="$(grep -E '^SANDBOX_ALLOW_ROOT=' .env | head -n1 | cut -d= -f2- || true)"
+  SANDBOX_ALLOW_ROOT="${SANDBOX_ALLOW_ROOT:-false}"
   case "$SANDBOX_URL" in
     *host.docker.internal*) HOST_SANDBOX=1 ;;
   esac
+fi
+
+if [ "$HOST_SANDBOX" -eq 1 ]; then
+  [ -n "$SANDBOX_SECRET" ] || fail "SANDBOX_SECRET is missing in .env; cannot start host sandbox runner."
+  start_host_sandbox "$REPO_DIR" "$SANDBOX_SECRET" "$SANDBOX_ALLOW_ROOT" "$SANDBOX_HOME_DIR"
 fi
 
 step "Starting Phoson Assistant"
@@ -291,10 +393,7 @@ fi
 
 if [ "$HOST_SANDBOX" -eq 1 ]; then
   printf "\n"
-  warn "Host-sandbox mode is enabled. Start the host runner with:"
-  info "  SANDBOX_HOME=/path/to/agent-home SANDBOX_INTERNAL_SECRET=<SANDBOX_SECRET from .env> \\"
-  info "    SANDBOX_HOST_MODE=true SANDBOX_BIND_HOST=0.0.0.0 SANDBOX_PORT=8765 \\"
-  info "    python3 sandbox/server.py"
+  info "Host-sandbox mode is active (restrict port ${SANDBOX_PORT:-8765} to localhost/Docker bridge in your firewall)."
 fi
 
 printf "%s\n\n" "$RULE"
