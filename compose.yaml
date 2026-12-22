@@ -32,9 +32,8 @@ services:
     restart: unless-stopped
 
   migrate:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
+    pull_policy: never
     command: ["alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
@@ -44,6 +43,7 @@ services:
     restart: "no"
 
   server:
+    image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -53,7 +53,10 @@ services:
       PHOSON_OLLAMA_ALLOWLIST: ${PHOSON_OLLAMA_ALLOWLIST:-}
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
+      PHOSON_UPDATE_DIR: /app/update
     volumes:
+      # Update requests for the updater service.
+      - update_data:/app/update
       - avatar_data:/app/data/avatars
       - attachments_data:/app/data/attachments
     expose:
@@ -69,9 +72,8 @@ services:
     restart: unless-stopped
 
   worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
+    pull_policy: never
     command: ["python", "-m", "backend.worker"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
@@ -93,10 +95,27 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  telegram:
+    # Long-polls each user's Telegram bot: no public URL or extra port needed.
+    image: ghcr.io/phoson-lat/phoson-assistant-backend:${PHOSON_VERSION:-latest}
+    pull_policy: never
+    command: ["python", "-m", "backend.telegram"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
+      PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:?PHOSON_CREDENTIAL_KEY is required}
+    volumes:
+      # Files sent from Telegram are stored like web uploads; the agent's shared files are read from here.
+      - attachments_data:/app/data/attachments
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   sandbox:
     build:
       context: ./sandbox
       dockerfile: Dockerfile
+    image: ghcr.io/phoson-lat/phoson-assistant-sandbox:${PHOSON_VERSION:-latest}
     environment:
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_SECRET:?SANDBOX_SECRET is required}
       SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
@@ -110,6 +129,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
+
+  # Installs releases requested from Settings -> About. It controls Docker, so it publishes no
+  # ports and takes nothing but a version number.
+  updater:
+    image: ghcr.io/phoson-lat/phoson-assistant-updater:${PHOSON_VERSION:-latest}
+    build: ./updater
+    environment:
+      # The checkout's path on the host, written to .env by install.sh. Updates are off without it.
+      PHOSON_DIR: ${PHOSON_DIR:-}
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - update_data:/update
+      # Mounted at the same path as on the host, so Compose resolves bind mounts correctly.
+      - ${PHOSON_DIR:-.}:${PHOSON_DIR:-/installation}
     restart: unless-stopped
 
   db:
@@ -128,6 +163,7 @@ services:
     restart: unless-stopped
 
   web:
+    image: ghcr.io/phoson-lat/phoson-assistant-web:${PHOSON_VERSION:-latest}
     build: ./frontend
     expose:
       - "80"
@@ -138,5 +174,6 @@ volumes:
   avatar_data:
   attachments_data:
   sandbox_home:
+  update_data:
   caddy_data:
   caddy_config:

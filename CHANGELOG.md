@@ -2,6 +2,16 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.1] - 2026-12-21
+
+### Added
+- Settings -> About checks for new releases and lets the administrator install them. A new `updater` service backs up the database, pulls the release's images and restarts the stack.
+- Releases publish `backend`, `web`, `sandbox` and `updater` images to GHCR for amd64 and arm64.
+
+### Fixed
+- The production Compose stack and the installer's host-sandbox mode now start the `telegram` service, so linked bots receive and answer messages.
+- Markdown tables in replies are sent to Telegram as native tables (Bot API 10.1 rich messages), falling back to aligned monospace text.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

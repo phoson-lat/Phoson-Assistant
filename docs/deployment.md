@@ -82,6 +82,18 @@ By default, the agent runs inside the isolated `sandbox` container. If you expli
    docker compose stop sandbox
    ```
 
+## Updating
+
+Settings → About shows the installed version and checks GitHub for a newer release. **Update** backs up the database to `var/backups` (the last three are kept), switches the checkout to the release tag, pulls its images and restarts the stack. The app is unavailable for a few minutes and running agent tasks are interrupted.
+
+The `updater` service does this. It mounts the Docker socket, which amounts to root on the server: it publishes no ports and accepts only a version number newer than the installed one. Remove the service from `compose.yaml` if you prefer to update by hand.
+
+It needs `PHOSON_DIR` (the absolute path of the checkout) and `PHOSON_VERSION` in `.env`; `./install.sh` writes both. Installations made before this feature run `git pull && ./install.sh` once, keeping the existing `.env`.
+
+In host-sandbox mode the runner on the host is not restarted; after an update run `sudo systemctl restart phoson-sandbox`.
+
+If an update fails, the reason is shown in About and in `docker compose logs updater`. A failed download changes nothing. A failure after the restart is not rolled back, because migrations may have run: restore the backup before returning to the previous version.
+
 ## Backups
 
 Back up the PostgreSQL database and the named Docker volumes:

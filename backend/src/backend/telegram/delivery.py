@@ -171,7 +171,29 @@ def is_working(session, bot: TelegramBot) -> bool:
 
 
 def send_markdown(api: BotApi, chat_id: int, text: str) -> None:
-    """Send Markdown as Telegram HTML, piece by piece; plain text if Telegram refuses the HTML."""
+    """Send Markdown as Telegram HTML, piece by piece, with each table as a rich message."""
+    for segment in tg_format.segments(text):
+        if isinstance(segment, tg_format.Table):
+            _send_table(api, chat_id, segment)
+        else:
+            _send_pieces(api, chat_id, segment)
+
+
+def _send_table(api: BotApi, chat_id: int, table: tg_format.Table) -> None:
+    if len(table.header) <= tg_format.MAX_COLUMNS:
+        try:
+            api.send_rich_message(chat_id, tg_format.table_html(table))
+            return
+        except TelegramError as exc:
+            # 400: over another limit or malformed; 404: a Bot API server without rich messages.
+            if exc.status not in (400, 404):
+                raise
+            logger.warning("Telegram refused a table; sending it as text: %s", exc)
+    _send_pieces(api, chat_id, tg_format.table_text(table))
+
+
+def _send_pieces(api: BotApi, chat_id: int, text: str) -> None:
+    """Plain text if Telegram refuses the HTML."""
     for piece in tg_format.split(text):
         try:
             api.send_message(chat_id, tg_format.to_html(piece), parse_mode="HTML")

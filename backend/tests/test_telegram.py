@@ -153,6 +153,45 @@ class FormatTests(unittest.TestCase):
                 self.assertTrue(all(len(piece) <= 3520 and piece.count("```") % 2 == 0 for piece in pieces))
 
 
+class TableTests(unittest.TestCase):
+    MARKDOWN = "Results:\n\n| Name | Score |\n|:-----|------:|\n| **Ada** | 1<2 |\n| a \\| b |\n\nDone."
+
+    def test_tables_are_separated_from_the_text_around_them(self):
+        from backend.telegram.format import Table, segments
+        before, table, after = segments(self.MARKDOWN)
+        self.assertEqual((before.strip(), after.strip()), ("Results:", "Done."))
+        self.assertEqual(table, Table(["Name", "Score"], ["left", "right"], [["**Ada**", "1<2"], ["a | b", ""]]))
+        for text in ("a | b\nno table", "```\n| a | b |\n|---|---|\n```", "title\n---"):
+            self.assertEqual(segments(text), [text])
+
+    def test_a_table_becomes_rich_html_or_aligned_text(self):
+        from backend.telegram.format import segments, table_html, table_text
+        table = segments(self.MARKDOWN)[1]
+        self.assertEqual(table_html(table),
+                         '<table bordered striped><tr><th align="left">Name</th><th align="right">Score</th></tr>'
+                         '<tr><td align="left"><b>Ada</b></td><td align="right">1&lt;2</td></tr>'
+                         '<tr><td align="left">a | b</td><td align="right"></td></tr></table>')
+        self.assertEqual(table_text(table), "```\nName  | Score\n------+------\nAda   | 1<2\na | b |\n```")
+
+    def test_a_refused_table_is_sent_as_preformatted_text(self):
+        from backend.telegram.delivery import send_markdown
+        for status in (400, 404):
+            calls = []
+
+            def handler(request):
+                method = request.url.path.rsplit("/", 1)[-1]
+                calls.append((method, json.loads(request.content)))
+                if method == "sendRichMessage":
+                    return httpx.Response(status, json={"ok": False, "error_code": status, "description": "no"})
+                return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+            send_markdown(_api(handler), 1, self.MARKDOWN)
+            self.assertEqual([method for method, _ in calls],
+                             ["sendMessage", "sendRichMessage", "sendMessage", "sendMessage"])
+            self.assertIn("<table", calls[1][1]["rich_message"]["html"])
+            self.assertTrue(calls[2][1]["text"].startswith("<pre><code>Name"))
+
+
 class MessageSizeTests(unittest.TestCase):
     def test_html_is_never_cut_but_plain_text_is(self):
         from unittest.mock import patch
