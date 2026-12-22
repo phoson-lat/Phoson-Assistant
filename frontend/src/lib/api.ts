@@ -808,7 +808,7 @@ export const setMcpServerEnabled = (id: number, enabled: boolean) =>
 
 export const disconnectMcpServer = (id: number) => request<null>(`/mcp/servers/${id}`, { method: 'DELETE' })
 
-export type OAuthProviderId = 'notion' | 'linear' | 'slack' | 'google'
+export type OAuthProviderId = 'notion' | 'linear' | 'atlassian' | 'clickup' | 'slack' | 'google'
 
 export type OAuthConnection = {
   provider: OAuthProviderId

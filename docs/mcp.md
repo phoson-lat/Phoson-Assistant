@@ -40,7 +40,7 @@ The tool list is read when a server is connected. Use the refresh button after t
 
 ## Signing in (OAuth)
 
-Notion, Linear, Slack and Google Workspace are connected from their cards on the Integrations page. Each adds MCP servers whose token is renewed automatically; their tools ask for approval until allowed in Tools. Notion and Linear register a client by themselves. Slack and Google need an app registered by the administrator; the card lists the steps.
+Notion, Linear, Jira and Confluence (Atlassian), ClickUp, Slack and Google Workspace are connected from their cards on the Integrations page. Each adds MCP servers whose token is renewed automatically; their tools ask for approval until allowed in Tools. Notion, Linear, Atlassian and ClickUp register a client by themselves. Slack and Google need an app registered by the administrator; the card lists the steps.
 
 Services send the browser back to `<this site>/integrations/oauth/callback` when the site uses HTTPS with a domain name, or runs on `localhost`. Otherwise they are given `http://localhost/integrations/oauth/callback`: that page does not load, and its address is pasted into the card to finish.
 

@@ -1,7 +1,7 @@
 """The services Phoson can sign in to.
 
-Each offers hosted MCP servers. Notion and Linear register a client by themselves; Slack
-and Google need an app the administrator registered with them.
+Each offers hosted MCP servers. Slack and Google need an app the administrator registered
+with them; the others register a client by themselves.
 """
 from __future__ import annotations
 
@@ -41,6 +41,12 @@ PROVIDERS: dict[str, Provider] = {provider.id: provider for provider in (
              metadata_url="https://mcp.notion.com/.well-known/oauth-authorization-server"),
     Provider("linear", (Server("linear", "https://mcp.linear.app/mcp", ("read", "write")),),
              metadata_url="https://mcp.linear.app/.well-known/oauth-authorization-server"),
+    # Jira and Confluence.
+    Provider("atlassian", (Server("atlassian", "https://mcp.atlassian.com/v1/mcp"),),
+             metadata_url="https://mcp.atlassian.com/.well-known/oauth-authorization-server"),
+    Provider("clickup", (Server("clickup", "https://mcp.clickup.com/mcp", ("read", "write")),),
+             metadata_url="https://mcp.clickup.com/.well-known/oauth-authorization-server",
+             extra={"resource": "https://mcp.clickup.com/mcp"}),
     Provider("slack", (Server("slack", "https://mcp.slack.com/mcp", SLACK_SCOPES),),
              authorize_url="https://slack.com/oauth/v2_user/authorize",
              token_url="https://slack.com/api/oauth.v2.user.access", needs_client=True),
