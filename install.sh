@@ -418,6 +418,18 @@ if [ "$HOST_SANDBOX" -eq 1 ]; then
   start_host_sandbox "$REPO_DIR" "$SANDBOX_SECRET" "$SANDBOX_ALLOW_ROOT" "$SANDBOX_HOME_DIR"
 fi
 
+# A server behind no domain usually cannot be reached by GitHub. Asked once.
+if [ "$IP_MODE" -eq 1 ] && ! grep -q '^COMPOSE_PROFILES=' .env; then
+  info "Without a public address, GitHub cannot send events to this server."
+  info "A free Cloudflare Quick Tunnel can forward only the webhooks to it (no account needed;"
+  info "meant by Cloudflare for testing, with no uptime guarantee)."
+  if prompt_yn "Receive GitHub events through a tunnel?" "N"; then
+    set_env COMPOSE_PROFILES tunnel
+  else
+    set_env COMPOSE_PROFILES ""
+  fi
+fi
+
 # The updater needs to know where the checkout is and which release it runs.
 set_env PHOSON_DIR "$REPO_DIR"
 set_env PHOSON_VERSION "$(sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | head -n1)"
@@ -426,6 +438,9 @@ step "Starting Phoson Assistant"
 SERVICES=""
 if [ "$HOST_SANDBOX" -eq 1 ]; then
   SERVICES="proxy migrate server worker telegram web db updater"
+  if grep -q '^COMPOSE_PROFILES=.*tunnel' .env; then
+    SERVICES="$SERVICES tunnel"
+  fi
 fi
 # Published images when this version has them; otherwise build from the checkout.
 # shellcheck disable=SC2086

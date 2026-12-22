@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.3] - 2026-12-21
+
+### Added
+- Optional `tunnel` service: servers without a public address receive GitHub webhooks through a Cloudflare Quick Tunnel, and the GitHub App's webhook URL is updated automatically.
+
 ## [0.1.2] - 2026-12-21
 
 ### Fixed

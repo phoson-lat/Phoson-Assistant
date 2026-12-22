@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend.api.auth import current_user
 from backend.github import app as github_app
 from backend.github import client as github
-from backend.github import events
+from backend.github import events, tunnel
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.github import GitHubApp, GitHubDelivery, GitHubInstallation
 from backend.rate_limit import client_ip, enforce_rate_limit, webhook_limiter
@@ -79,7 +79,9 @@ def _save_installation(session: Session, app_row_id: int, installation: dict) ->
 @router.get("", response_model=GitHubStatus)
 def get_status(user: CurrentUser = Depends(current_user)):
     with SessionLocal() as session:
-        return _status(session, user.id)
+        status = _status(session, user.id)
+    status.tunnel_webhook_url = tunnel.webhook_url()
+    return status
 
 
 @router.post("/manifest", response_model=ManifestStart)

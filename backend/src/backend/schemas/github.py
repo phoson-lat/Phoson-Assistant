@@ -36,6 +36,8 @@ class GitHubStatus(BaseModel):
     app: GitHubAppView | None
     installations: list[InstallationView]
     deliveries: list[DeliveryView]
+    # The webhook address of the tunnel service, when one is running.
+    tunnel_webhook_url: str | None = None
 
 
 class ManifestRequest(BaseModel):

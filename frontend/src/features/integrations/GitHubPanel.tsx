@@ -34,9 +34,9 @@ function GitHubLogo() {
 }
 
 /** Creates the deployment's own GitHub App with everything filled in (GitHub's manifest flow). */
-function CreateApp() {
+function CreateApp({ tunnelUrl }: { tunnelUrl?: string | null }) {
   const [organization, setOrganization] = useState('')
-  const [webhookUrl, setWebhookUrl] = useState(defaultWebhookUrl)
+  const [webhookUrl, setWebhookUrl] = useState(() => tunnelUrl || defaultWebhookUrl())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(webhookUrl.trim())
@@ -334,7 +334,7 @@ export function GitHubPanel({ onNotice }: { onNotice: (message: string) => void 
           {returning ? 'Finishing the GitHub setup…' : 'Loading…'}
         </p>
       )}
-      {status && !app && !returning && <CreateApp />}
+      {status && !app && !returning && <CreateApp tunnelUrl={status.tunnel_webhook_url} />}
     </Panel>
   )
 }
