@@ -89,7 +89,8 @@ update() {
 
   changes="$(repo_git status --porcelain --untracked-files=no)" || fail "The installation's git checkout cannot be read."
   [ -z "$changes" ] || fail "The installation has local changes to tracked files. Commit or discard them first."
-  previous="$(repo_git rev-parse HEAD)"
+  # The branch, so a failed update leaves the checkout as it was; a commit if detached.
+  previous="$(repo_git symbolic-ref --quiet --short HEAD || repo_git rev-parse HEAD)"
   repo_git fetch --depth 1 origin "+refs/tags/v${target}:refs/tags/v${target}" \
     || fail "Release v${target} could not be downloaded."
 
@@ -106,8 +107,8 @@ update() {
   # The running containers are untouched until every image has arrived.
   # shellcheck disable=SC2046
   if ! PHOSON_VERSION="$target" compose pull $(services) updater; then
-    repo_git checkout --quiet --detach "$previous"
-    fail "The images could not be downloaded; the previous version is still running."
+    repo_git checkout --quiet "$previous"
+    fail "The images could not be downloaded; the previous version is still running. See: docker compose logs updater"
   fi
 
   report running "Restarting services"

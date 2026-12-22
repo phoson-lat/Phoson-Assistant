@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from backend.github.events import MAX_BODY_CHARS, delivery_summary, matches, mentions, parse_event
+from backend.github.events import MAX_BODY_CHARS, delivery_summary, event_message, matches, mentions, parse_event
 
 
 def pull_request(**pr):
@@ -46,6 +46,9 @@ class GitHubEventTests(unittest.TestCase):
         event = parse_event("issue_comment", payload, "phoson")
         self.assertTrue(matches({"repositories": ["octo/api"], "labels": ["frontend"]}, event))
         self.assertFalse(matches({"repositories": ["octo/api"], "mentions": False}, event))
+        # The answer is tied to the comment and notifies whoever asked; other events ask for neither.
+        self.assertIn("starting with @dev, then a short quote", event_message("Review.", event))
+        self.assertNotIn("starting with @", event_message("Review.", pull_request()))
         # A comment on an issue, not a pull request, wakes nothing.
         self.assertIsNone(parse_event("issue_comment", {**payload, "issue": {"number": 3}}, "phoson"))
 

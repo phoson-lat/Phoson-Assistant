@@ -106,7 +106,7 @@ Settings → About shows the installed version and checks GitHub for a newer rel
 
 The `updater` service does this. It mounts the Docker socket, which amounts to root on the server: it publishes no ports and accepts only a version number newer than the installed one. Remove the service from `compose.yaml` if you prefer to update by hand.
 
-It needs `PHOSON_DIR` (the absolute path of the checkout) and `PHOSON_VERSION` in `.env`; `./install.sh` writes both. Installations made before this feature run `git pull && ./install.sh` once, keeping the existing `.env`.
+It needs `PHOSON_DIR` (the absolute path of the checkout) and `PHOSON_VERSION` in `.env`; `./install.sh` writes both. Installations made before this feature run `git pull && ./install.sh` once, keeping the existing `.env`. An update from About leaves the checkout on the release tag: run `git switch main` before pulling by hand.
 
 In host-sandbox mode the runner on the host is not restarted; after an update run `sudo systemctl restart phoson-sandbox`.
 

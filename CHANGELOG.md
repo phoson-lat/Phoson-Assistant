@@ -2,6 +2,15 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.4] - 2026-12-21
+
+### Changed
+- Answers to a GitHub mention start by mentioning the commenter and quoting their question.
+
+### Fixed
+- The worker's informational messages, such as the webhook address it registers with GitHub, are now logged.
+- A failed update leaves the installation's checkout on its branch, not detached, so `git pull` keeps working.
+
 ## [0.1.3] - 2026-12-21
 
 ### Added
