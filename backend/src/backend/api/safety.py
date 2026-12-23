@@ -34,9 +34,12 @@ def set_safety(payload: SafetyUpdate, user: CurrentUser = Depends(current_user))
         settings = safety.settings_to_change(session, user.id)
         if payload.paused is not None:
             settings.paused = payload.paused
-            if payload.paused:
-                safety.stop_runs(session, user.id)
         if "monthly_limit_usd" in payload.model_fields_set:
             settings.monthly_limit_usd = payload.monthly_limit_usd
-        session.flush()
+    # Stopped only once the pause is committed: a run claimed before then may not have seen it
+    # (the first time there is no row to lock), and this sweep is what catches it.
+    if payload.paused:
+        with SessionLocal.begin() as session:
+            safety.stop_runs(session, user.id)
+    with SessionLocal() as session:
         return _view(session, user.id)

@@ -81,9 +81,19 @@ def _already_told(session: Session, conversation_id: int | None) -> list[str]:
     return [reply for reply in replies if not is_quiet(reply)]
 
 
+def _seen_until(session: Session, conversation_id: int | None) -> datetime | None:
+    """When the last check that finished was queued. One that was refused, stopped or
+    failed looked at nothing, so what it was given is looked at again."""
+    if conversation_id is None:
+        return None
+    return session.scalar(select(func.max(WorkerTask.created_at)).where(
+        WorkerTask.conversation_id == conversation_id, WorkerTask.status == "done",
+        WorkerTask.payload["trigger"].astext == TRIGGER))
+
+
 def _prompt(session: Session, record: Proactivity, now: datetime, forced: bool) -> str | None:
     """What a check is asked; None when there is nothing to look at."""
-    since = record.last_check_at or now - LOOK_BACK
+    since = _seen_until(session, record.conversation_id) or now - LOOK_BACK
     watch = record.watch.strip()
     events = _events(session, record.user_id, since)
     fresh = record.suggestions and bool(_requests(session, record.user_id, record.conversation_id, since))

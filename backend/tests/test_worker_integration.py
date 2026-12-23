@@ -242,6 +242,20 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(session.scalar(select(WorkerTask.status)), "cancelled")
 
+    def test_a_pause_is_committed_before_runs_are_stopped(self):
+        from backend import safety
+        from backend.api import safety as safety_api
+        from backend.models.safety import Safety
+        seen = []
+
+        def sweep(session, user_id):
+            with self.sessions() as other:  # What a worker claiming a run would read.
+                seen.append(other.get(Safety, user_id).paused)
+
+        with patch.object(safety_api, "SessionLocal", self.sessions), patch.object(safety, "stop_runs", sweep):
+            self.client.patch("/safety", json={"paused": True})
+        self.assertEqual(seen, [True])
+
     def test_pausing_stops_what_is_running(self):
         from backend.api import safety as safety_api
         conversation_id = self.create_conversation()

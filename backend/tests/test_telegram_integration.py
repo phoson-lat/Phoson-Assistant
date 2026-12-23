@@ -429,6 +429,19 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         with patch.object(proactivity_api, "SessionLocal", self.sessions):
             self.assertEqual(self.client.post("/proactivity/check").status_code, 200)
             self.assertEqual(self.client.post("/proactivity/check").status_code, 409)
+            # What a check never got to look at is given to the next one.
+            from backend.models.event import EventRecord
+            with self.sessions.begin() as session:
+                session.query(WorkerTask).filter_by(status="queued").one().status = "done"
+            with self.sessions.begin() as session:
+                session.add(EventRecord(user_id=self.user_id, source="github", type="ci.failed", external_id="1",
+                                        occurred_at=noon, title="Deploy broke", outcome="stored"))
+            for _ in range(2):
+                self.assertEqual(self.client.post("/proactivity/check").status_code, 200)
+                with self.sessions.begin() as session:
+                    run = session.query(WorkerTask).filter_by(status="queued").one()
+                    self.assertIn("Deploy broke", session.get(Message, run.message_id).content)
+                    run.status = "failed"
 
     def test_a_reply_to_a_voice_note_is_also_said(self):
         from backend.telegram import speech
