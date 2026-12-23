@@ -16,7 +16,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
-from backend import proactivity
+from backend import proactivity, safety
 from backend.events import pipeline
 from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
@@ -722,6 +722,15 @@ def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "erro
                        task_id, task.attempts, final, reason, type(error).__name__, detail)
 
 
+def _blocked(task_id: int, token: str) -> str | None:
+    """Why this run may not start: the user paused their agents or reached their limit."""
+    with SessionLocal.begin() as session:
+        user_id = session.scalar(select(Conversation.user_id).join(
+            WorkerTask, WorkerTask.conversation_id == Conversation.id
+        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
+        return None if user_id is None else safety.blocked_reason(session, user_id)
+
+
 SCHEDULER_BATCH = 20
 
 
@@ -747,6 +756,11 @@ def enqueue_due_tasks(now: datetime | None = None) -> int:
                 except Exception:
                     logger.warning("Scheduled task has an invalid cron expression task_id=%s", task.id)
                     continue
+            # A repeating task skips the time it is blocked, instead of piling up failed runs.
+            # A one-time task runs, and says why it could not.
+            if task.trigger_kind == "schedule" and safety.blocked_reason(session, task.user_id, now):
+                task.next_run_at = upcoming
+                continue
             enqueue_message(session, task.conversation_id, task.instructions, {"trigger": task.trigger_kind})
             task.next_run_at = upcoming
             task.last_run_at = now
@@ -786,6 +800,14 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
             tools_ran = True
             if resume.get("text"):
                 chunks.append(resume["text"])
+        blocked = await asyncio.to_thread(_blocked, task_id, token)
+        if blocked:
+            text = "".join(chunks)
+            await asyncio.to_thread(_fail, task_id, token, RuntimeError(blocked), reason="blocked", retryable=False,
+                                    partial=(text, settled))
+            # A pause that landed after the claim left the run stopping, which _fail leaves alone.
+            await asyncio.to_thread(_finish_stopped, task_id, token, text, settled or None)
+            return True
         requested: list[dict] = []
         # Text after a tool call is a new paragraph of the stored reply, not a continuation
         # of the sentence before it ("...the sandbox.Results:").

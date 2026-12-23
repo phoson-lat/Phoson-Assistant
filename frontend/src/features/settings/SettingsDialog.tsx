@@ -14,7 +14,8 @@ import { usePreferences } from './preferences'
 import { ModelsSection } from './ModelsSection'
 import { ProactivitySection } from './ProactivitySection'
 import { AboutSection } from './AboutSection'
-import { AppearanceSection, AutonomySection, DataSection } from './PreviewSections'
+import { AppearanceSection, DataSection } from './PreviewSections'
+import { SafetySection } from './SafetySection'
 import { SecuritySection } from './SecuritySection'
 import { UsageSection } from './UsageSection'
 import { VoiceSection } from './VoiceSection'
@@ -36,15 +37,13 @@ const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'models', label: 'Models', icon: Cpu },
   { id: 'usage', label: 'Usage', icon: ChartColumn },
-  { id: 'autonomy', label: 'Autonomy & safety', icon: ShieldCheck, preview: true },
+  { id: 'autonomy', label: 'Autonomy & safety', icon: ShieldCheck },
   { id: 'data', label: 'Data', icon: Database, preview: true },
   { id: 'about', label: 'About', icon: Info },
 ]
 
 // Sections saved by the server need a signed-in user.
-const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications', 'proactivity', 'voice', 'models', 'usage']
-// Preview sections keep a save that only explains nothing is stored yet.
-const PREVIEW_SAVES: SectionId[] = ['autonomy']
+const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications', 'proactivity', 'voice', 'models', 'usage', 'autonomy']
 
 const PARAM = 'settings'
 
@@ -170,20 +169,13 @@ export function SettingsDialog() {
                   {current === 'voice' && <VoiceSection />}
                   {current === 'models' && <ModelsSection />}
                   {current === 'usage' && <UsageSection />}
+                  {current === 'autonomy' && <SafetySection />}
                 </>
               )}
               {current === 'appearance' && <AppearanceSection />}
-              {current === 'autonomy' && <AutonomySection />}
               {current === 'data' && <DataSection onAction={setNotice} />}
               {current === 'about' && <AboutSection canUpdate={Boolean(user?.is_admin)} />}
 
-              {PREVIEW_SAVES.includes(current) && (
-                <div className="mt-6 flex justify-end border-t border-[var(--phoson-hairline)] pt-4">
-                  <Button size="sm" onClick={() => setNotice('This section is a preview and was not saved.')}>
-                    Save changes
-                  </Button>
-                </div>
-              )}
               <Notice message={notice} onDismiss={clear} className="mt-4" />
             </div>
           </div>

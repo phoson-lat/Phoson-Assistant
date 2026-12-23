@@ -192,7 +192,8 @@ def render(said: str, language: str, voice: str, speed: float, service: remote.S
     """Speakable text as OGG/Opus, by the chosen service or on this server."""
     if service is not None:
         try:
-            return _ogg_opus(*remote.speak(service, said, _remote_voice(language, voice), speed))
+            return _ogg_opus(*remote.speak(
+                service, said, service.voices[language] if service.model else _remote_voice(language, voice), speed))
         except Exception as exc:  # noqa: BLE001
             logger.warning("%s could not make a voice reply (%s); using the local model", service.name, exc)
     with _lock:

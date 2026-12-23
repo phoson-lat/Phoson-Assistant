@@ -1,77 +1,11 @@
-import { useState } from 'react'
 import { useTheme } from 'next-themes'
 import { AlertTriangle, Download, Monitor, Moon, Sun } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { Field, SectionTitle, ToggleRow } from './controls'
+import { SectionTitle } from './controls'
 
 /* Sections without a server API yet: they work in the page but nothing is saved. */
-
-const LEVELS = [
-  { level: 0, name: 'Reactive', body: 'Only responds to your requests.' },
-  { level: 1, name: 'Observer', body: 'Watches events and sends notifications.' },
-  { level: 2, name: 'Advisor', body: 'Investigates and proposes actions.' },
-  { level: 3, name: 'Executor', body: 'Runs actions you have authorized.' },
-  { level: 4, name: 'Autonomous', body: 'Plans and acts within your policies.' },
-]
-
-export function AutonomySection() {
-  const [level, setLevel] = useState(2)
-  const [paused, setPaused] = useState(false)
-  const [tokens, setTokens] = useState('2000000')
-  const [cost, setCost] = useState('50')
-  return (
-    <div className="space-y-5">
-      <SectionTitle title="Autonomy & safety" hint="Defaults for new agents. No level grants unlimited permissions." />
-      <div role="radiogroup" aria-label="Default autonomy level" className="space-y-1.5">
-        {LEVELS.map(item => {
-          const active = item.level === level
-          return (
-            <button
-              key={item.level}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => setLevel(item.level)}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors',
-                active ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)]' : 'border-[var(--phoson-hairline)] dashboard-hover',
-              )}
-            >
-              <span className={cn('grid size-6 shrink-0 place-items-center rounded-md border text-[0.7rem] tabular-nums', active ? 'border-violet bg-violet text-white' : 'border-[var(--phoson-hairline)] text-muted-foreground')}>
-                {item.level}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-xs font-medium">{item.name}</span>
-                <span className="block text-[0.68rem] text-muted-foreground">{item.body}</span>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      <div className="space-y-4 border-t border-[var(--phoson-hairline)] pt-5">
-        <ToggleRow id="autonomy-approval" label="Ask before sensitive actions" hint="External email, purchases, infrastructure changes and deletions always need approval." checked disabled />
-        <ToggleRow id="autonomy-pause" label="Pause all agents" hint="Emergency stop: no agent starts new work until you resume." checked={paused} onChange={setPaused} />
-        {paused && (
-          <p className="flex items-center gap-1.5 text-[0.68rem] text-warning" role="status">
-            <AlertTriangle className="size-3.5" />
-            All agents would be paused. This preview does not stop anything.
-          </p>
-        )}
-      </div>
-      <div className="grid gap-4 border-t border-[var(--phoson-hairline)] pt-5 sm:grid-cols-2">
-        <Field label="Monthly token budget" htmlFor="budget-tokens">
-          <Input id="budget-tokens" inputMode="numeric" value={tokens} onChange={e => setTokens(e.target.value.replace(/\D/g, ''))} className="h-9 text-xs tabular-nums md:text-xs" />
-        </Field>
-        <Field label="Monthly cost limit (USD)" htmlFor="budget-cost" hint="Agents pause when either limit is reached.">
-          <Input id="budget-cost" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value.replace(/[^\d.]/g, ''))} className="h-9 text-xs tabular-nums md:text-xs" />
-        </Field>
-      </div>
-    </div>
-  )
-}
 
 export function AppearanceSection() {
   const { theme, setTheme } = useTheme()

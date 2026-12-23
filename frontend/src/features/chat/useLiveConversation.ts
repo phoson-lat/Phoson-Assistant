@@ -172,7 +172,7 @@ export function useLiveConversation(conversationId: number) {
         const last = history.at(-1)
         if (last?.role !== 'user') return
         const task = await getMessageTask(conversationId, last.id, abort.signal)
-        if (task.status === 'failed') setFailure(describeFailure())
+        if (task.status === 'failed') setFailure(describeFailure(task.reason, task.detail))
         else if (task.status === 'cancelled') setNotice(STOPPED)
         else if (task.status === 'done') setMessages(await listMessages(conversationId, abort.signal))
         else await follow(task.id, last.id, abort.signal)

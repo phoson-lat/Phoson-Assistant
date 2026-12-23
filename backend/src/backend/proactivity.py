@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend import safety
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.event import EventRecord
@@ -80,9 +81,19 @@ def _already_told(session: Session, conversation_id: int | None) -> list[str]:
     return [reply for reply in replies if not is_quiet(reply)]
 
 
+def _seen_until(session: Session, conversation_id: int | None) -> datetime | None:
+    """When the last check that finished was queued. One that was refused, stopped or
+    failed looked at nothing, so what it was given is looked at again."""
+    if conversation_id is None:
+        return None
+    return session.scalar(select(func.max(WorkerTask.created_at)).where(
+        WorkerTask.conversation_id == conversation_id, WorkerTask.status == "done",
+        WorkerTask.payload["trigger"].astext == TRIGGER))
+
+
 def _prompt(session: Session, record: Proactivity, now: datetime, forced: bool) -> str | None:
     """What a check is asked; None when there is nothing to look at."""
-    since = record.last_check_at or now - LOOK_BACK
+    since = _seen_until(session, record.conversation_id) or now - LOOK_BACK
     watch = record.watch.strip()
     events = _events(session, record.user_id, since)
     fresh = record.suggestions and bool(_requests(session, record.user_id, record.conversation_id, since))
@@ -176,6 +187,8 @@ def enqueue_due_checks(sessions, now: datetime | None = None) -> int:
             if not record.start_hour <= local.hour < record.end_hour or _muted(session, record.user_id, local):
                 continue
             if _spent_today(session, record, local) >= float(record.daily_budget_usd):
+                continue
+            if safety.blocked_reason(session, record.user_id, now):
                 continue
             count += start_check(session, record, now)
         return count

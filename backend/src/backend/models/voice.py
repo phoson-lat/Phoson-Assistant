@@ -25,3 +25,7 @@ class VoiceSettings(Base):
     speaker: Mapped[str] = mapped_column(String(12), nullable=False, default="local", server_default="local")
     groq_key_encrypted: Mapped[str | None] = mapped_column(Text)
     transcription_model: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    # The service's speech model; empty for its default, which uses the voices above.
+    speech_model: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    speech_voice_es: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    speech_voice_en: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")

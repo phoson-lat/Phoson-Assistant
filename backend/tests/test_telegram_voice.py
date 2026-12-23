@@ -3,6 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 import httpx
+import numpy
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -104,6 +105,46 @@ class OutsideServiceTests(unittest.TestCase):
                 patch.object(speech, "_ogg_opus", return_value=b"ogg"):
             speech.synthesize("Listo.", "es", "M3", 1.2, remote.Service("openrouter", "k"))
         self.assertEqual(speak.call_args.args[2], "em_alex")
+
+    def test_speech_models_are_those_with_listed_voices_and_audio_we_can_read(self):
+        def model(name, **parameters):
+            return {"id": name, "output_modalities": [{"type": "speech", "supported_parameters": parameters}]}
+
+        voices = {"type": "enum", "values": ["ana"]}
+        data = [model("a/mp3", voice=voices, response_format={"values": ["mp3", "pcm"]}, speed={"min": 0.7, "max": 1.2}),
+                model("b/wav", voice=voices, response_format={"values": ["pcm", "wav"]}),
+                model("c/raw", voice=voices, response_format={"values": ["pcm"]}),
+                model("d/any", voice={"type": "unknown"}, response_format={"values": ["mp3"]})]
+        reply = httpx.Response(200, json={"data": data}, request=httpx.Request("GET", "https://x"))
+        with patch.object(remote, "_catalog", None), patch.object(remote.httpx, "get", return_value=reply):
+            models = remote.speech_models(remote.Service("openrouter", "k"))
+        self.assertEqual([(m.id, m.format, m.speed) for m in models.values()],
+                         [("a/mp3", "mp3", (0.7, 1.2)), ("b/wav", "wav", None)])
+
+    def test_the_default_voice_is_one_made_for_the_language(self):
+        voices = ("aura-2-thalia-en", "aura-2-agustina-es")
+        self.assertEqual(remote.default_voice(voices, "es"), "aura-2-agustina-es")
+        self.assertEqual(remote.default_voice(("en-US-Harper:x", "es-MX-Valeria:x"), "es"), "es-MX-Valeria:x")
+        self.assertEqual(remote.default_voice(("zf_a", "am_b", "ef_c"), "en"), "am_b")
+        self.assertEqual(remote.default_voice(("eve", "leo"), "es"), "eve")
+
+    def test_a_chosen_model_gets_its_voice_and_the_speed_it_can_do(self):
+        models = {"a/b": remote.SpeechModel("a/b", ("ana",), "wav"),
+                  "c/d": remote.SpeechModel("c/d", ("ana",), "mp3", (0.7, 1.2))}
+        reply = httpx.Response(200, content=b"audio", request=httpx.Request("POST", "https://x"))
+        with patch.object(remote, "speech_models", return_value=models), \
+                patch.object(remote.httpx, "post", return_value=reply) as post, \
+                patch("faster_whisper.audio.decode_audio", return_value=numpy.zeros(24000, dtype=numpy.float32)), \
+                patch.object(speech, "_ogg_opus", return_value=b"ogg") as encoded:
+            voices = {"es": "ana", "en": "bob"}
+            speech.render("Listo.", "es", "F1", 1.5, remote.Service("openrouter", "k", "a/b", voices))
+            body = post.call_args.kwargs["json"]
+            self.assertEqual((body["model"], body["voice"], body["response_format"]), ("a/b", "ana", "wav"))
+            self.assertNotIn("speed", body)
+            self.assertAlmostEqual(len(encoded.call_args.args[0]), 16000, delta=2000)  # Sped up here.
+            speech.render("Listo.", "es", "F1", 1.5, remote.Service("openrouter", "k", "c/d", voices))
+            self.assertEqual(post.call_args.kwargs["json"]["speed"], 1.2)
+            self.assertAlmostEqual(len(encoded.call_args.args[0]), 19200, delta=2000)  # The rest of 1.5x.
 
 
 if __name__ == "__main__":

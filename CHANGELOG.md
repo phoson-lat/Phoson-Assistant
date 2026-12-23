@@ -2,6 +2,15 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.15] - 2026-12-23
+
+### Added
+- Settings → Autonomy & safety now works: pause all your agents, which also stops what is running, and set a monthly spending limit that is checked before each run.
+- Settings → Voice: with OpenRouter, the speech model and its Spanish and English voices can be chosen. Speed also applies to models that have no speed control of their own.
+
+### Removed
+- The preview autonomy levels, token budget and approval note in that section, which were never saved or applied.
+
 ## [0.1.14] - 2026-12-23
 
 ### Changed

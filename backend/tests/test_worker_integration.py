@@ -184,6 +184,89 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 self.assertIsNone(task.claim_token)
                 self.assertEqual(session.scalar(select(Message).where(Message.role == "assistant")).content, "hello back")
 
+    def test_pausing_and_the_monthly_limit_keep_runs_from_starting(self):
+        from backend import safety, worker
+        from backend.api import safety as safety_api
+        from backend.models.usage import UsageRecord
+
+        class Runtime:
+            ran = 0
+
+            async def stream(self, history):
+                Runtime.ran += 1
+                yield "done"
+
+        def run(content):
+            conversation_id = self.create_conversation()
+            self.client.post(f"/conversations/{conversation_id}/messages", json={"content": content})
+            with patch.object(worker, "SessionLocal", self.sessions):
+                asyncio.run(worker.process_one(Runtime()))
+            with self.sessions() as session:
+                task = session.scalar(select(WorkerTask).where(WorkerTask.conversation_id == conversation_id))
+                last = session.scalar(select(WorkerTaskEvent).where(WorkerTaskEvent.worker_task_id == task.id)
+                                      .order_by(WorkerTaskEvent.sequence.desc()).limit(1))
+                if task.status == "failed":
+                    # A reloaded chat is told why too.
+                    reloaded = self.client.get(f"/conversations/{conversation_id}/messages/{task.message_id}/task").json()
+                    self.assertEqual((reloaded["reason"], reloaded["detail"]), ("blocked", last.data["detail"]))
+                return task.status, last.data
+
+        with patch.object(safety_api, "SessionLocal", self.sessions):
+            self.assertFalse(self.client.get("/safety").json()["paused"])
+            self.assertTrue(self.client.patch("/safety", json={"paused": True}).json()["paused"])
+            self.assertEqual(run("one"), ("failed", {"reason": "blocked", "detail": safety.PAUSED}))
+            self.client.patch("/safety", json={"paused": False, "monthly_limit_usd": 1})
+            self.assertEqual(run("two")[0], "done")
+            with self.sessions.begin() as session:
+                session.add(UsageRecord(user_id=self.user_id, provider="openai", model="m", billing="api", cost_usd=1.5))
+            self.assertEqual(run("three"), ("failed", {"reason": "blocked", "detail": safety.OVER_LIMIT}))
+            self.assertEqual(self.client.get("/safety").json()["spent_usd"], 1.5)
+            self.assertIsNone(self.client.patch("/safety", json={"monthly_limit_usd": None}).json()["monthly_limit_usd"])
+            self.assertEqual(run("four")[0], "done")
+            self.assertEqual(self.client.patch("/safety", json={"monthly_limit_usd": 0}).status_code, 422)
+        self.assertEqual(Runtime.ran, 2)
+
+    def test_a_pause_that_lands_after_the_claim_ends_the_run(self):
+        from backend import safety, worker
+
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+
+        def paused_meanwhile(task_id, token):
+            with self.sessions.begin() as session:
+                session.execute(update(WorkerTask).values(status="cancelling"))
+            return safety.PAUSED
+
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "_blocked", paused_meanwhile):
+            asyncio.run(worker.process_one(object()))
+        with self.sessions() as session:
+            self.assertEqual(session.scalar(select(WorkerTask.status)), "cancelled")
+
+    def test_a_pause_is_committed_before_runs_are_stopped(self):
+        from backend import safety
+        from backend.api import safety as safety_api
+        from backend.models.safety import Safety
+        seen = []
+
+        def sweep(session, user_id):
+            with self.sessions() as other:  # What a worker claiming a run would read.
+                seen.append(other.get(Safety, user_id).paused)
+
+        with patch.object(safety_api, "SessionLocal", self.sessions), patch.object(safety, "stop_runs", sweep):
+            self.client.patch("/safety", json={"paused": True})
+        self.assertEqual(seen, [True])
+
+    def test_pausing_stops_what_is_running(self):
+        from backend.api import safety as safety_api
+        conversation_id = self.create_conversation()
+        self.client.post(f"/conversations/{conversation_id}/messages", json={"content": "go"})
+        with self.sessions.begin() as session:
+            session.execute(update(WorkerTask).values(status="running", claim_token="t"))
+        with patch.object(safety_api, "SessionLocal", self.sessions):
+            self.client.patch("/safety", json={"paused": True})
+        with self.sessions() as session:
+            self.assertEqual(session.scalar(select(WorkerTask.status)), "cancelling")
+
     def test_tool_events_are_persisted_with_bounded_details(self):
         conversation_id = self.create_conversation()
         self.post_message(conversation_id)

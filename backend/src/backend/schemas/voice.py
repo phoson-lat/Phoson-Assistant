@@ -17,6 +17,14 @@ class VoiceView(BaseModel):
     openrouter: bool
     groq_key: bool
     transcription_model: str
+    speech_model: str
+    speech_voice_es: str
+    speech_voice_en: str
+
+
+class SpeechModelView(BaseModel):
+    id: str
+    voices: list[str]
 
 
 class VoiceUpdate(BaseModel):
@@ -33,6 +41,11 @@ class VoiceUpdate(BaseModel):
     groq_key: str | None = Field(default=None, max_length=200)
     # Empty for the default model of the service.
     transcription_model: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
+
+    # Empty for the default speech model of the service.
+    speech_model: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
+    speech_voice_es: str | None = Field(default=None, max_length=100)
+    speech_voice_en: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def known_voices(self):

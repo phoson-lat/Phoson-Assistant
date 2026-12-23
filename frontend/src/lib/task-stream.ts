@@ -46,6 +46,8 @@ const MAX_ATTEMPTS = 3
 
 /** What a failed run means for the user, from the worker's failure reason code and error detail. */
 export function describeFailure(reason?: string, detail?: string) {
+  // The user paused the agents or set a limit: the detail says which, and nothing else failed.
+  if (reason === 'blocked' && detail) return detail
   const notRepeated = 'It was not retried so its actions are not repeated. Check what it did, then send your message again if needed.'
   const message =
     reason === 'lease_expired' ? 'The agent stopped responding before finishing. Send your message again to retry.'
