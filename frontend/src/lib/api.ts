@@ -713,6 +713,13 @@ export type TelegramStatus = {
   listening: boolean
 }
 
+/* ── Safety ──────────────────────────────────────────────────────────────── */
+
+export type Safety = { paused: boolean; monthly_limit_usd: number | null; spent_usd: number; unpriced: boolean }
+
+export const getSafety = () => request<Safety>('/safety')
+export const saveSafety = (change: { paused?: boolean; monthly_limit_usd?: number | null }) => request<Safety>('/safety', { method: 'PATCH', body: JSON.stringify(change) })
+
 /* ── Voice ───────────────────────────────────────────────────────────────── */
 
 export type VoiceSettings = {
@@ -726,7 +733,13 @@ export type VoiceSettings = {
   openrouter: boolean
   groq_key: boolean
   transcription_model: string
+  speech_model: string
+  speech_voice_es: string
+  speech_voice_en: string
 }
+
+export type SpeechModel = { id: string; voices: string[] }
+export const speechModels = () => request<SpeechModel[]>('/voice/speech-models')
 
 // What can be changed; a Groq key is only ever sent, never read back.
 export type VoiceChange = Partial<Omit<VoiceSettings, 'openrouter' | 'groq_key'>> & { groq_key?: string }

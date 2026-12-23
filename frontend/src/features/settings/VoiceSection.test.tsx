@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { VoiceSection } from './VoiceSection'
 
-const VOICE = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15, transcriber: 'local', speaker: 'local', openrouter: false, groq_key: false, transcription_model: '' }
+const VOICE = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15, transcriber: 'local', speaker: 'local', openrouter: false, groq_key: false, transcription_model: '', speech_model: '', speech_voice_es: '', speech_voice_en: '' }
 
 function mockServer(saved: object) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -26,6 +26,17 @@ describe('VoiceSection', () => {
     fireEvent.change(await screen.findByLabelText('Speaking speed'), { target: { value: '1.3' } })
     await waitFor(() => expect(screen.getByLabelText('Speaking speed')).toHaveValue('1.3'))
     expect(patched(fetchMock)).toEqual([{ speed: 1.3 }])
+  })
+
+  it('offers the voices of the chosen speech model', async () => {
+    const chosen = { ...VOICE, speaker: 'openrouter', openrouter: true, speech_model: 'acme/tts', speech_voice_es: 'ana', speech_voice_en: 'bob' }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(
+      String(input) === '/api/voice/speech-models' ? [{ id: 'acme/tts', voices: ['ana', 'bob', 'eva'] }] : chosen,
+    ), { headers: { 'Content-Type': 'application/json' } })))
+    render(<MemoryRouter><VoiceSection /></MemoryRouter>)
+    expect(await screen.findByLabelText('Speech model')).toHaveValue('acme/tts')
+    await waitFor(() => expect(screen.getByLabelText('Spanish voice').querySelectorAll('option')).toHaveLength(3))
+    expect(screen.getByLabelText('English voice')).toHaveValue('bob')
   })
 
   it('asks for a Groq key before transcribing with Groq', async () => {

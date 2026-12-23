@@ -248,10 +248,8 @@ describe('SettingsDialog', () => {
     })
 
     it('labels server-less sections as previews', () => {
-      renderSettings('/settings/autonomy')
+      renderSettings('/settings/data')
       expect(screen.getByText(/not connected to the server yet/i)).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('switch', { name: 'Pause all agents' }))
-      expect(screen.getByRole('status')).toHaveTextContent(/does not stop anything/)
     })
 
     it('opens old /settings links as the modal, mapping the former profile section to the account', () => {

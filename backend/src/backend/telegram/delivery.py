@@ -104,7 +104,7 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
     tasks = session.scalars(query.order_by(WorkerTask.id).limit(BATCH)).all()
     out = []
     settings = settings_of(session, bot.user_id)
-    service = remote.service_for(session, settings, settings.speaker) if tasks else None
+    service = remote.speaker_of(session, settings) if tasks else None
     for task in tasks:
         text = reply_text(session, task)
         message = session.get(Message, task.message_id)

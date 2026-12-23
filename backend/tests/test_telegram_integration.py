@@ -269,8 +269,10 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         from backend.telegram.tool import voice_replies_tool
         self.assertEqual(self.client.get("/voice/settings").json(),
                          {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15,
-                          "transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": ""})
-        unchosen = {"transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": ""}
+                          "transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": "",
+                          "speech_model": "", "speech_voice_es": "", "speech_voice_en": ""})
+        unchosen = {"transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": "",
+                    "speech_model": "", "speech_voice_es": "", "speech_voice_en": ""}
         chosen = {"input": False, "replies": "always", "voice_es": "M2", "voice_en": "bm_george", "speed": 1.4}
         self.assertEqual(self.client.patch("/voice/settings", json=chosen).json(), {**chosen, **unchosen})
         # One setting at a time: the others stay as they are now.
@@ -335,6 +337,21 @@ class PostgreSQLTelegramTests(unittest.TestCase):
                          "openai/gpt-transcribe")
         self.assertEqual(patch_voice({"transcription_model": "bad model"}).status_code, 422)
         self.assertEqual(patch_voice({"transcriber": "local"}).json()["transcription_model"], "")
+        models = {"acme/tts": remote.SpeechModel("acme/tts", ("ana-en", "eva-es"), "mp3"),
+                  remote.SPEECH_MODEL: remote.SpeechModel(remote.SPEECH_MODEL, ("af_heart",), "mp3")}
+        with patch.object(remote, "speech_models", return_value=models):
+            listed = self.client.get("/voice/speech-models").json()
+            self.assertEqual(listed, [{"id": "acme/tts", "voices": ["ana-en", "eva-es"]}])
+            self.assertEqual(patch_voice({"speech_model": "acme/none"}).status_code, 400)
+            picked = patch_voice({"speech_model": "acme/tts"}).json()
+            self.assertEqual((picked["speech_voice_es"], picked["speech_voice_en"]), ("eva-es", "ana-en"))
+            self.assertEqual(patch_voice({"speech_voice_es": "nobody"}).status_code, 400)
+            self.assertEqual(patch_voice({"speech_voice_es": "ana-en"}).json()["speech_voice_es"], "ana-en")
+            with self.sessions() as session:
+                speaker = remote.speaker_of(session, session.get(VoiceSettings, self.user_id))
+            self.assertEqual((speaker.model, speaker.voices), ("acme/tts", {"es": "ana-en", "en": "ana-en"}))
+        default = patch_voice({"speech_model": ""}).json()
+        self.assertEqual((default["speech_model"], default["speech_voice_es"]), ("", ""))
 
     def test_dictating_and_reading_aloud_in_the_web_app(self):
         from backend.api import voice as voice_api

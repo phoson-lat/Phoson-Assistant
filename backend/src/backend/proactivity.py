@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend import safety
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.event import EventRecord
@@ -176,6 +177,8 @@ def enqueue_due_checks(sessions, now: datetime | None = None) -> int:
             if not record.start_hour <= local.hour < record.end_hour or _muted(session, record.user_id, local):
                 continue
             if _spent_today(session, record, local) >= float(record.daily_budget_usd):
+                continue
+            if safety.blocked_reason(session, record.user_id, now):
                 continue
             count += start_check(session, record, now)
         return count

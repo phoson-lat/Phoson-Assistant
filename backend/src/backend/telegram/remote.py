@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import io
 import logging
-from dataclasses import dataclass, field
+import re
+import time
+from dataclasses import dataclass, field, replace
 
 import httpx
 from sqlalchemy import select
@@ -26,14 +28,30 @@ SPEECH_MODEL = "hexgrad/kokoro-82m"
 LANGUAGE_NAMES = {"spanish": "es", "english": "en"}
 TIMEOUT = 60
 SPEECH_RATE = 24000
+# Formats the server can decode without knowing anything else about the audio.
+SPEECH_FORMATS = ("mp3", "wav")
+# How long the list of speech models is kept, in seconds.
+CATALOG_SECONDS = 3600
+_catalog: tuple[float, dict] | None = None
+
+
+@dataclass(frozen=True)
+class SpeechModel:
+    id: str
+    voices: tuple[str, ...]
+    format: str
+    # The slowest and fastest it can speak; None when it has its own pace.
+    speed: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
 class Service:
     name: str
     key: str = field(repr=False)
-    # The transcription model chosen; empty for the default.
+    # The model chosen; empty for the default.
     model: str = ""
+    # For a chosen speech model: the voice by language.
+    voices: dict[str, str] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -69,6 +87,44 @@ def service_for(session, settings: VoiceSettings, name: str, model: str = "") ->
     except Exception:  # noqa: BLE001 - a key that cannot be read must not stop the bot
         logger.warning("The %s key of user %s could not be decrypted; using the local model", name, settings.user_id)
         return None
+
+
+def speaker_of(session, settings: VoiceSettings) -> Service | None:
+    """The outside service that reads replies aloud, with the model and voices chosen."""
+    service = service_for(session, settings, settings.speaker, settings.speech_model)
+    if service is None:
+        return None
+    return replace(service, voices={"es": settings.speech_voice_es, "en": settings.speech_voice_en})
+
+
+def speech_models(service: Service) -> dict[str, SpeechModel]:
+    """The models that can read aloud here: they list their voices and give audio we can decode."""
+    global _catalog
+    if _catalog and time.monotonic() - _catalog[0] < CATALOG_SECONDS:
+        return _catalog[1]
+    response = httpx.get(f"{service.url}/audio/speech/models", headers=service.headers(), timeout=15)
+    response.raise_for_status()
+    models = {}
+    for item in response.json()["data"]:
+        parameters = next((output.get("supported_parameters") or {} for output in item.get("output_modalities") or []
+                           if isinstance(output, dict) and output.get("type") == "speech"), {})
+        voices = tuple((parameters.get("voice") or {}).get("values") or ())
+        formats = (parameters.get("response_format") or {}).get("values") or ()
+        chosen = next((name for name in SPEECH_FORMATS if name in formats), None)
+        if not voices or not chosen:
+            continue
+        speed = parameters.get("speed") or {}
+        limits = (float(speed["min"]), float(speed["max"])) if "min" in speed and "max" in speed else None
+        models[str(item["id"])] = SpeechModel(str(item["id"]), voices, chosen, limits)
+    _catalog = (time.monotonic(), models)
+    return models
+
+
+def default_voice(voices: tuple[str, ...], language: str) -> str:
+    """A voice made for the language when the names say so, else the first one."""
+    # "es-MX-Valeria" and "aura-2-agustina-es"; Kokoro starts them "ef_", "af_", "bm_".
+    named = rf"(^|[-_]){language}([-_:]|$)|^{ {'es': 'e', 'en': '[ab]'}[language] }[fm]_"
+    return next((voice for voice in voices if re.search(named, voice)), voices[0])
 
 
 def key_works(service: Service) -> bool:
@@ -109,11 +165,47 @@ def transcribe(service: Service, data: bytes, filename: str = "voice.ogg", mime:
 
 
 def speak(service: Service, text: str, voice: str, speed: float):
-    """(samples, sample rate) of the text read aloud."""
+    """(samples, sample rate) of the text read aloud at the speed asked."""
     from faster_whisper.audio import decode_audio
 
-    response = httpx.post(
-        f"{service.url}/audio/speech", headers=service.headers(), timeout=TIMEOUT,
-        json={"model": SPEECH_MODEL, "input": text, "voice": voice, "speed": speed, "response_format": "mp3"})
+    body = {"model": SPEECH_MODEL, "input": text, "voice": voice, "speed": speed, "response_format": "mp3"}
+    tempo = 1.0  # What is left to speed up here.
+    if service.model:
+        model = speech_models(service)[service.model]
+        body |= {"model": model.id, "response_format": model.format}
+        if model.speed:
+            body["speed"] = min(max(speed, model.speed[0]), model.speed[1])
+        else:
+            del body["speed"]
+            tempo = speed
+    response = httpx.post(f"{service.url}/audio/speech", headers=service.headers(), timeout=TIMEOUT, json=body)
     response.raise_for_status()
-    return decode_audio(io.BytesIO(response.content), sampling_rate=SPEECH_RATE), SPEECH_RATE
+    samples = decode_audio(io.BytesIO(response.content), sampling_rate=SPEECH_RATE)
+    return _at_tempo(samples, SPEECH_RATE, tempo), SPEECH_RATE
+
+
+def _at_tempo(samples, rate: int, tempo: float):
+    """The samples played faster or slower without changing the pitch."""
+    if tempo == 1.0:
+        return samples
+    import av
+    import numpy
+
+    graph = av.filter.Graph()
+    source = graph.add_abuffer(format="flt", sample_rate=rate, layout="mono")
+    change = graph.add("atempo", str(tempo))
+    sink = graph.add("abuffersink")
+    source.link_to(change)
+    change.link_to(sink)
+    graph.configure()
+    frame = av.AudioFrame.from_ndarray(samples.astype(numpy.float32).reshape(1, -1), format="flt", layout="mono")
+    frame.sample_rate = rate
+    source.push(frame)
+    source.push(None)
+    out = []
+    while True:
+        try:
+            out.append(sink.pull().to_ndarray().reshape(-1))
+        except (av.BlockingIOError, av.EOFError):
+            break
+    return numpy.concatenate(out) if out else samples

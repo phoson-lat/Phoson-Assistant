@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend import proactivity
+from backend import proactivity, safety
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.proactivity import Proactivity
@@ -63,6 +63,9 @@ def check_now(user: CurrentUser = Depends(current_user)):
     """A check right away, whatever the hours, to try the settings."""
     with SessionLocal.begin() as session:
         record = _record(session, user.id)
+        blocked = safety.blocked_reason(session, user.id)
+        if blocked:
+            raise HTTPException(status_code=409, detail=blocked)
         if not proactivity.start_check(session, record, datetime.now(UTC), forced=True):
             raise HTTPException(status_code=409, detail="A check is already running.")
         session.flush()

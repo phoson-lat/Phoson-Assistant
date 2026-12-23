@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
 import { Switch } from '@/components/ui/switch'
-import { ApiError, getVoiceSettings, saveVoiceSettings, transcriptionModels, type VoiceChange, type VoiceSettings } from '@/lib/api'
+import { ApiError, getVoiceSettings, saveVoiceSettings, speechModels, transcriptionModels, type SpeechModel, type VoiceChange, type VoiceSettings } from '@/lib/api'
 import { SettingsCard } from './controls'
 
 const SPANISH = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']
@@ -73,6 +73,21 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
     }
   }, [voice.transcriber, voice.groq_key])
 
+  const [speakers, setSpeakers] = useState<SpeechModel[]>([])
+
+  useEffect(() => {
+    let current = true
+    if (voice.speaker === 'openrouter') {
+      speechModels().then(
+        list => current && setSpeakers(list),
+        (cause: unknown) => current && setError(cause instanceof ApiError ? cause.message : 'Could not list the models.'),
+      )
+    }
+    return () => {
+      current = false
+    }
+  }, [voice.speaker])
+
   async function save(change: VoiceChange) {
     setBusy(true)
     setError('')
@@ -92,6 +107,15 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
 
   // A speed set by asking the agent may not be one of the listed ones.
   const speeds = SPEEDS.includes(voice.speed) ? SPEEDS : [...SPEEDS, voice.speed].sort((a, b) => a - b)
+
+  // A chosen speech model has its own voices; otherwise the ones of this server are used.
+  const own = voice.speaker === 'openrouter' && voice.speech_model !== ''
+  const ownVoices = speakers.find(model => model.id === voice.speech_model)?.voices ?? []
+  const ownVoice = (name: 'speech_voice_es' | 'speech_voice_en') => (
+    <select className={`${select} max-w-[16rem]`} value={voice[name]} onChange={event => void save({ [name]: event.target.value })}>
+      {[...new Set([...ownVoices, voice[name]].filter(Boolean))].map(id => <option key={id} value={id}>{id}</option>)}
+    </select>
+  )
 
   return (
     <fieldset disabled={busy} className="grid gap-4">
@@ -136,15 +160,23 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
             <option value="openrouter" disabled={!voice.openrouter}>OpenRouter</option>
           </select>
         </Row>
+        {voice.speaker === 'openrouter' && (
+          <Row label="Speech model">
+            <select className={`${select} max-w-[16rem]`} value={voice.speech_model} onChange={event => void save({ speech_model: event.target.value })}>
+              <option value="">Default (Kokoro 82M)</option>
+              {[...new Set([...speakers.map(model => model.id), voice.speech_model].filter(Boolean))].map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+          </Row>
+        )}
         <Row label="Spanish voice">
-          <select className={select} value={voice.voice_es} onChange={event => void save({ voice_es: event.target.value })}>
+          {own ? ownVoice('speech_voice_es') : <select className={select} value={voice.voice_es} onChange={event => void save({ voice_es: event.target.value })}>
             {SPANISH.map(id => <option key={id} value={id}>{`${id} (${id.startsWith('F') ? 'female' : 'male'})`}</option>)}
-          </select>
+          </select>}
         </Row>
         <Row label="English voice">
-          <select className={select} value={voice.voice_en} onChange={event => void save({ voice_en: event.target.value })}>
+          {own ? ownVoice('speech_voice_en') : <select className={select} value={voice.voice_en} onChange={event => void save({ voice_en: event.target.value })}>
             {ENGLISH.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
+          </select>}
         </Row>
         <Row label="Speaking speed">
           <select className={select} value={voice.speed} onChange={event => void save({ speed: Number(event.target.value) })}>
@@ -169,7 +201,8 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
         The web chat and Telegram use the same transcription and voices. OpenRouter and Groq are faster on small servers, but your audio
         or the reply text is sent to them, and they may charge you. If they fail, this server does the work.
         {!voice.openrouter && <> To use OpenRouter, <Link to="?settings=models" className="underline underline-offset-2">add its connection in Models</Link>.</>}
-        {voice.speaker === 'openrouter' && ' OpenRouter speaks Spanish with its own voices, male or female as chosen above.'}
+        {voice.speaker === 'openrouter' && !own && ' OpenRouter speaks Spanish with its own voices, male or female as chosen above.'}
+        {own && ' Some voices are made for one language. Prices differ a lot between models, and these charges are not counted in your monthly limit.'}
         {' '}You can also ask your agent to change how Telegram replies.
       </p>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}

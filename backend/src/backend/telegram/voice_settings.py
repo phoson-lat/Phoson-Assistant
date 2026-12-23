@@ -18,7 +18,7 @@ def settings_of(session, user_id: int):
     return session.get(VoiceSettings, user_id) or VoiceSettings(
         user_id=user_id, voice_input=True, voice_replies="when_spoken", voice_es=VOICES["es"][0],
         voice_en=VOICES["en"][0], voice_speed=DEFAULT_SPEED, transcriber="local", speaker="local",
-        transcription_model="")
+        transcription_model="", speech_model="", speech_voice_es="", speech_voice_en="")
 
 
 def settings_to_change(session, user_id: int):
