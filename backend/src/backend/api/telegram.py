@@ -12,7 +12,7 @@ from backend.github.app import encrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
 from backend.schemas.auth import CurrentUser
-from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus, TelegramVoice
+from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus, TelegramVoice, TelegramVoiceUpdate
 from backend.telegram.client import BotApi, TelegramError, valid_token
 from backend.telegram.linking import link_url, new_link_code
 
@@ -82,14 +82,16 @@ def connect_bot(payload: TelegramBotUpdate, user: CurrentUser = Depends(current_
         return _status(bot)
 
 
-@router.put("/voice", response_model=TelegramStatus)
-def set_voice(payload: TelegramVoice, user: CurrentUser = Depends(current_user)):
+@router.patch("/voice", response_model=TelegramStatus)
+def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_user)):
     with SessionLocal.begin() as session:
         bot = _owned(session, user.id, for_update=True)
         if bot is None:
             raise HTTPException(status_code=404, detail="Connect a Telegram bot first.")
-        bot.voice_input, bot.voice_replies, bot.voice_speed = payload.input, payload.replies, payload.speed
-        bot.voice_es, bot.voice_en = payload.voice_es, payload.voice_en
+        columns = {"input": "voice_input", "replies": "voice_replies", "speed": "voice_speed",
+                   "voice_es": "voice_es", "voice_en": "voice_en"}
+        for name, value in payload.model_dump(exclude_none=True).items():
+            setattr(bot, columns[name], value)
         session.flush()
         return _status(bot)
 

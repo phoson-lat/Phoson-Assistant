@@ -40,6 +40,8 @@ class SpokenReplyTests(unittest.TestCase):
         self.assertEqual(speech.speakable(reply), "Status\nBuild failed in api_server: log\nSee")
 
     def test_long_or_mostly_code_replies_are_only_written(self):
+        table = "Name | State\n--- | ---\nAPI | Ready"
+        self.assertEqual(speech.speakable(table), "")
         long = "One sentence. " * 100
         self.assertFalse(speech.worth_saying(long, speech.speakable(long)))
         code = "Here:\n```\n" + "x = 1\n" * 40 + "```"
@@ -49,6 +51,9 @@ class SpokenReplyTests(unittest.TestCase):
     def test_the_language_of_a_written_reply(self):
         self.assertEqual(speech.language_of("Ya está listo el reporte para la junta."), "es")
         self.assertEqual(speech.language_of("The build is green and you have no reviews."), "en")
+        self.assertEqual(speech.language_of("Hola"), "es")
+        self.assertEqual(speech.language_of("OK: 42", "what is the count?"), "en")
+        self.assertEqual(speech.language_of("42", ""), "es")
 
     def test_other_languages_and_the_off_switch_stay_silent(self):
         self.assertIsNone(speech.synthesize("Bonjour", "fr", "F1", 1.0))

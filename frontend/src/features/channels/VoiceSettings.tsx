@@ -39,7 +39,7 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
     setBusy(true)
     setError('')
     try {
-      onSaved(await setTelegramVoice({ ...voice, ...change }))
+      onSaved(await setTelegramVoice(change))
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not save the voice settings.')
     } finally {

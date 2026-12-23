@@ -229,7 +229,7 @@ export function TelegramPanel() {
               </span>
             </p>
           )}
-          {status.voice && <VoiceSettings voice={status.voice} onSaved={setStatus} />}
+          {status.voice && <VoiceSettings voice={status.voice} onSaved={saved => setStatus(current => (current?.bot ? { ...current, voice: saved.voice } : current))} />}
           {!status.chat && <LinkChat link={link} onStart={() => void act('link')} busy={busy === 'link'} />}
           {error && (
             <p role="alert" className="mt-3 text-xs text-danger">

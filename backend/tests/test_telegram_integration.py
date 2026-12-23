@@ -268,9 +268,12 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         self.assertEqual(self.client.get("/telegram").json()["voice"],
                          {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15})
         chosen = {"input": False, "replies": "always", "voice_es": "M2", "voice_en": "bm_george", "speed": 1.4}
-        self.assertEqual(self.client.put("/telegram/voice", json=chosen).json()["voice"], chosen)
-        self.assertEqual(self.client.put("/telegram/voice", json={**chosen, "voice_es": "zz"}).status_code, 422)
-        self.assertEqual(self.client.put("/telegram/voice", json={**chosen, "speed": 9}).status_code, 422)
+        self.assertEqual(self.client.patch("/telegram/voice", json=chosen).json()["voice"], chosen)
+        # One setting at a time: the others stay as they are now.
+        self.assertEqual(self.client.patch("/telegram/voice", json={"voice_es": "F3"}).json()["voice"], {**chosen, "voice_es": "F3"})
+        self.client.patch("/telegram/voice", json={"voice_es": "M2"})
+        self.assertEqual(self.client.patch("/telegram/voice", json={"voice_es": "zz"}).status_code, 422)
+        self.assertEqual(self.client.patch("/telegram/voice", json={"speed": 9}).status_code, 422)
         written = WorkerTask(status="done", payload={"channel": "telegram"})
         with self.sessions() as session:
             bot = session.get(TelegramBot, row_id)

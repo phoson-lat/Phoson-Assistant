@@ -30,7 +30,7 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.approval import Approval
 from backend.models.attachment import MessageAttachment
-from backend.models.conversation import Conversation
+from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
 from backend.models.worker_task import WorkerTask
@@ -102,17 +102,19 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
     out = []
     for task in tasks:
         text = reply_text(session, task)
-        out.append(Outgoing(f"reply:{task.id}", text, order=(task.id, 0, 0), speak=spoken_as(bot, task, text)))
+        message = session.get(Message, task.message_id)
+        out.append(Outgoing(f"reply:{task.id}", text, order=(task.id, 0, 0),
+                            speak=spoken_as(bot, task, text, message.content if message else "")))
     return out
 
 
-def spoken_as(bot: TelegramBot, task: WorkerTask, text: str) -> tuple:
+def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "") -> tuple:
     """(language, voice, speed) for a reply to be read aloud, by the settings as they are now."""
     asked = str(task.payload.get("voice") or "")
     if task.status != "done" or text == NO_TEXT or bot.voice_replies == "never" or (
             bot.voice_replies != "always" and not asked):
         return ()
-    language = asked or speech.language_of(text)
+    language = asked or speech.language_of(text, written)
     if not speech.speaks(language):
         return ()
     return language, bot.voice_es if language == "es" else bot.voice_en, bot.voice_speed

@@ -16,6 +16,8 @@ from pathlib import Path
 
 import httpx
 
+from backend.telegram.format import segments
+
 LANGUAGES = ("es", "en")
 # About a minute of speech. Longer replies are for reading: they are only written.
 MAX_CHARS = 900
@@ -37,6 +39,7 @@ def speaks(language: str) -> bool:
 def speakable(text: str) -> str:
     """The reply as it would be said: without code, tables, addresses or Markdown marks."""
     text = re.sub(r"```.*?(```|$)", " ", text, flags=re.DOTALL)
+    text = "\n".join(part for part in segments(text) if isinstance(part, str))
     text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("|"))
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"https?://\S+", " ", text)
@@ -50,16 +53,22 @@ def worth_saying(text: str, said: str) -> bool:
     return bool(said) and len(said) <= MAX_CHARS and len(said) >= 0.4 * len(text.strip())
 
 
-def language_of(text: str) -> str:
-    """Spanish or English, for a reply to a written message."""
-    words = re.findall(r"[a-záéíóúüñ]+", text.lower())
-    spanish = sum(word in _SPANISH for word in words) + len(re.findall(r"[áéíóúñ¿¡]", text.lower()))
-    english = sum(word in _ENGLISH for word in words)
-    return "es" if spanish > english else "en"
+def language_of(*texts: str) -> str:
+    """Spanish or English, for a reply to a written message: the first text that tells, else Spanish."""
+    for text in texts:
+        lower = text.lower()
+        words = re.findall(r"[a-záéíóúüñ]+", lower)
+        spanish = sum(word in _SPANISH for word in words) + len(re.findall(r"[áéíóúñ¿¡]", lower))
+        english = sum(word in _ENGLISH for word in words)
+        if spanish != english:
+            return "es" if spanish > english else "en"
+    return "es"
 
 
-_SPANISH = frozenset("el la los las de que y en un una es por para con no se su al lo como tu te ya está hay".split())
-_ENGLISH = frozenset("the of and to in is it you that for on with this are was be have your i there".split())
+_SPANISH = frozenset("el la los las de que y en un una es por para con no se su al lo como tu te ya está hay "
+                     "hola gracias listo vale claro sí buenos buenas dime quiero".split())
+_ENGLISH = frozenset("the of and to in is it you that for on with this are was be have your i there "
+                     "hello hi thanks thank done yes sure okay please good what".split())
 
 
 def _kokoro_folder() -> Path:
@@ -90,12 +99,12 @@ def _kokoro_file(name: str) -> str:
     return str(target)
 
 
-def _engine(language: str):
+def _engine(language: str, download: bool = True):
     """The loaded engine for a language, loading (and the first time downloading) it."""
     if language not in _engines:
         if language == "es":
             from supertonic import TTS
-            _engines["es"] = TTS(auto_download=True)
+            _engines["es"] = TTS(auto_download=download)
         else:
             from kokoro_onnx import Kokoro
             _engines["en"] = Kokoro(*(_kokoro_file(name) for name in KOKORO_FILES))
@@ -104,13 +113,16 @@ def _engine(language: str):
 
 def preload() -> None:
     """Load the engines already downloaded, so the first reply after a restart is not slower."""
-    spanish = os.getenv("SUPERTONIC_CACHE_DIR")
-    downloaded = {"es": bool(spanish) and Path(spanish).exists(),
-                  "en": all((_kokoro_folder() / name).exists() for name in KOKORO_FILES)}
-    for language, ready in downloaded.items():
-        if ready and speaks(language):
-            with _lock:
-                _engine(language)
+    kokoro = all((_kokoro_folder() / name).exists() for name in KOKORO_FILES)
+    for language in LANGUAGES:
+        if not speaks(language) or (language == "en" and not kokoro):
+            continue
+        with _lock:
+            try:
+                # A half-downloaded model fails here and is fetched on first use instead.
+                _engine(language, download=False)
+            except Exception:  # noqa: BLE001 - not downloaded, or not completely
+                continue
 
 
 def _spanish(text: str, voice: str, speed: float):

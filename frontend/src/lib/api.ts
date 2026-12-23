@@ -728,7 +728,7 @@ export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/t
 
 export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
 
-export const setTelegramVoice = (voice: TelegramVoice) => request<TelegramStatus>('/telegram/voice', { method: 'PUT', body: JSON.stringify(voice) })
+export const setTelegramVoice = (change: Partial<TelegramVoice>) => request<TelegramStatus>('/telegram/voice', { method: 'PATCH', body: JSON.stringify(change) })
 
 export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
 

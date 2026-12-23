@@ -28,16 +28,26 @@ class TelegramLinkView(BaseModel):
 
 
 class TelegramVoice(BaseModel):
-    model_config = ConfigDict(extra="forbid")
     input: bool
     replies: Literal["never", "when_spoken", "always"]
     voice_es: str
     voice_en: str
-    speed: float = Field(ge=MIN_SPEED, le=MAX_SPEED)
+    speed: float
+
+
+class TelegramVoiceUpdate(BaseModel):
+    """Only the settings being changed: the rest may have changed since the page loaded."""
+    model_config = ConfigDict(extra="forbid")
+    input: bool | None = None
+    replies: Literal["never", "when_spoken", "always"] | None = None
+    voice_es: str | None = None
+    voice_en: str | None = None
+    speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
 
     @model_validator(mode="after")
     def known_voices(self):
-        if self.voice_es not in VOICES["es"] or self.voice_en not in VOICES["en"]:
+        if (self.voice_es is not None and self.voice_es not in VOICES["es"]) or (
+                self.voice_en is not None and self.voice_en not in VOICES["en"]):
             raise ValueError("Unknown voice")
         return self
 
