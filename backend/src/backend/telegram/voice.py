@@ -16,6 +16,10 @@ _lock = threading.Lock()
 _model = None
 
 
+class TooLong(ValueError):
+    """The audio itself is over the limit, whatever its sender declared."""
+
+
 def _load():
     # Imported here: only the Telegram service needs it, and it is heavy.
     from faster_whisper import WhisperModel
@@ -30,5 +34,8 @@ def transcribe(data: bytes) -> str:
     with _lock:
         if _model is None:
             _model = _load()
-        segments, _ = _model.transcribe(io.BytesIO(data), vad_filter=True)
+        # The words are only worked out as the segments are read; the length is known at once.
+        segments, info = _model.transcribe(io.BytesIO(data), vad_filter=True)
+        if info.duration > MAX_SECONDS:
+            raise TooLong
         return " ".join(segment.text.strip() for segment in segments).strip()

@@ -29,6 +29,9 @@ class VoiceNoteTests(unittest.TestCase):
         with patch.object(voice, "transcribe", side_effect=RuntimeError("no model")), self.assertLogs(files.logger):
             self.assertIn("could not transcribe", files.hear(Api(), note()).reason)
         self.assertIn("longer than", files.hear(Api(), note(duration=voice.MAX_SECONDS + 1)).reason)
+        # A short declared length does not get a long recording through.
+        with patch.object(voice, "transcribe", side_effect=voice.TooLong):
+            self.assertIn("longer than", files.hear(Api(), note(duration=1)).reason)
 
 
 if __name__ == "__main__":

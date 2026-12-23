@@ -126,6 +126,12 @@ def _album_message(session, bot: TelegramBot, group: str) -> Message | None:
     ).order_by(WorkerTask.id.desc()).limit(1).with_for_update(of=WorkerTask))
 
 
+def _shown_back(chat_id: int, spoken: str) -> list[Reply]:
+    """The whole transcript, in as many messages as Telegram needs."""
+    text = f"🎤 {spoken}" if spoken else ""
+    return [Reply(chat_id, text[start:start + 4000]) for start in range(0, len(text), 4000)]
+
+
 def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = ()) -> list[Reply]:
     if bot.chat_id is None:
         return []
@@ -139,10 +145,9 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     refused = [item.reason for item in files if isinstance(item, Refused)]
     incoming = [item for item in files if isinstance(item, IncomingFile)]
     spoken = next((item.text for item in files if isinstance(item, Transcript)), "")
-    if spoken:
-        text = spoken
+    written, text = text, spoken or text
     # Shown back, so a word misheard is noticed.
-    heard = [Reply(chat_id, f"🎤 {spoken[:1000]}")] if spoken else []
+    heard = _shown_back(chat_id, spoken)
     if refused and not incoming:
         return [Reply(chat_id, " ".join(refused))]
     if not text and not incoming:
@@ -182,7 +187,7 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
         return [Reply(chat_id, BUSY)]
     payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
     # The microphone tells the agent, and the web app, that the words were transcribed.
-    user_message, _ = enqueue_message(session, conversation.id, f"🎤 {text}" if spoken else text, payload=payload)
+    user_message, _ = enqueue_message(session, conversation.id, "\n\n".join(filter(None, [f"🎤 {spoken}", written])) if spoken else text, payload=payload)
     for item in incoming:
         store(session, conversation_id=conversation.id, user_id=bot.user_id, message_id=user_message.id, file=item)
     return [Reply(chat_id, " ".join(refused))] if refused else heard

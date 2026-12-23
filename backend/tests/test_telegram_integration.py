@@ -244,6 +244,19 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(session.query(Message).one().content, "🎤 /new deploy it")
 
+    def test_a_written_caption_is_kept_and_a_long_transcript_is_shown_whole(self):
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v"}, "caption": "About the API"}}
+        spoken = "word " * 1500
+        replies = process_update(row_id, update, sessions=self.sessions, files=[Transcript(spoken)])
+        self.assertEqual("".join(reply.text for reply in replies), f"🎤 {spoken}")
+        self.assertTrue(all(len(reply.text) <= 4000 for reply in replies))
+        with self.sessions() as session:
+            self.assertEqual(session.query(Message).one().content, f"🎤 {spoken}\n\nAbout the API")
+
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
         from backend.telegram.delivery import Deliverer
         row_id = self.linked_bot()

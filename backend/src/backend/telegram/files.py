@@ -77,8 +77,9 @@ def hear(api: BotApi, message: dict) -> Transcript | Refused:
     """Download a voice note and transcribe it."""
     note = message["voice"]
     seconds, size = note.get("duration"), note.get("file_size")
+    too_long = Refused(f"That voice note is longer than {voice.MAX_SECONDS // 60} minutes, the most I can take.")
     if isinstance(seconds, int) and seconds > voice.MAX_SECONDS:
-        return Refused(f"That voice note is longer than {voice.MAX_SECONDS // 60} minutes, the most I can take.")
+        return too_long
     if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
         return Refused("That voice note is too large for me.")
     try:
@@ -88,6 +89,8 @@ def hear(api: BotApi, message: dict) -> Transcript | Refused:
         return Refused("I could not download that voice note from Telegram. Try sending it again.")
     try:
         text = voice.transcribe(data)
+    except voice.TooLong:
+        return too_long
     except Exception:  # noqa: BLE001 - a missing model or bad audio must not stop the bot
         logger.exception("Could not transcribe a voice note")
         return Refused("I could not transcribe that voice note. Try again, or write it.")
