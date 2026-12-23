@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 LANGUAGES = ("es", "en")
 # About a minute of speech. Longer replies are for reading: they are only written.
 MAX_CHARS = 900
+# Size of each piece read aloud in the web app.
+PART_CHARS = 350
 
 KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 KOKORO_FILES = {
@@ -167,12 +169,27 @@ def _remote_voice(language: str, voice: str) -> str:
     return "em_alex" if voice.startswith("M") else "ef_dora"
 
 
-def synthesize(text: str, language: str, voice: str, speed: float,
-               service: remote.Service | None = None) -> bytes | None:
-    """The reply as a voice note; None when it is not worth saying aloud."""
+def parts(text: str, limit: int = PART_CHARS) -> list[str]:
+    """A reply in pieces of whole sentences, so it starts playing before all of it is made."""
     said = speakable(text)
-    if not speaks(language) or not worth_saying(text, said):
-        return None
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[.!?:;])\s+|\n+", said):
+        while len(sentence) > limit:
+            cut = sentence.rfind(" ", 0, limit)
+            cut = cut if cut > 0 else limit
+            out.append(sentence[:cut])
+            sentence = sentence[cut:].strip()
+        if not sentence:
+            continue
+        if out and len(out[-1]) + len(sentence) < limit:
+            out[-1] = f"{out[-1]} {sentence}"
+        else:
+            out.append(sentence)
+    return out
+
+
+def render(said: str, language: str, voice: str, speed: float, service: remote.Service | None = None) -> bytes:
+    """Speakable text as OGG/Opus, by the chosen service or on this server."""
     if service is not None:
         try:
             return _ogg_opus(*remote.speak(service, said, _remote_voice(language, voice), speed))
@@ -181,3 +198,12 @@ def synthesize(text: str, language: str, voice: str, speed: float,
     with _lock:
         samples, rate = (_spanish if language == "es" else _english)(said, voice, speed)
     return _ogg_opus(samples, rate)
+
+
+def synthesize(text: str, language: str, voice: str, speed: float,
+               service: remote.Service | None = None) -> bytes | None:
+    """The reply as a voice note; None when it is not worth saying aloud."""
+    said = speakable(text)
+    if not speaks(language) or not worth_saying(text, said):
+        return None
+    return render(said, language, voice, speed, service)

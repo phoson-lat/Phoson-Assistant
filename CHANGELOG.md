@@ -2,6 +2,17 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.13] - 2026-12-23
+
+### Added
+- Web chat: a microphone to dictate messages (needs HTTPS or localhost) and a button to read a reply aloud. They use the voices and services chosen on the Telegram card.
+- The transcription model of OpenRouter or Groq can be chosen.
+- Proactivity (Settings → Proactivity): your agent checks on its own what you ask it to watch, new events and recent requests, and tells you on Telegram only when something deserves it. It can also suggest new things. Checks only read, respect active and quiet hours, and have a daily spending limit. Off by default.
+
+### Fixed
+- A voice note longer than it declares is refused before it is sent to an outside service, and a reply without a transcript falls back to this server.
+- Changing another voice setting no longer discards a Groq key being typed.
+
 ## [0.1.12] - 2026-12-23
 
 ### Added

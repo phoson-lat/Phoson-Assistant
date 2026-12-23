@@ -724,6 +724,7 @@ export type TelegramVoice = {
   speaker: 'local' | 'openrouter'
   openrouter: boolean
   groq_key: boolean
+  transcription_model: string
 }
 
 // What can be changed; a Groq key is only ever sent, never read back.
@@ -844,3 +845,35 @@ export const startOAuth = (provider: OAuthProviderId, body: OAuthStart) =>
 export const completeOAuth = (body: { state: string; code: string }) =>
   request<OAuthConnection>('/integrations/oauth/complete', { method: 'POST', body: JSON.stringify(body) })
 export const disconnectOAuth = (provider: OAuthProviderId) => request<null>(`/integrations/oauth/${provider}`, { method: 'DELETE' })
+
+export type ProactivitySettings = {
+  enabled: boolean
+  watch: string
+  suggestions: boolean
+  interval_minutes: number
+  start_hour: number
+  end_hour: number
+  daily_budget_usd: number
+}
+
+export type Proactivity = ProactivitySettings & { last_check_at: string | null; conversation_id: number | null; telegram: boolean }
+
+export const getProactivity = () => request<Proactivity>('/proactivity')
+export const saveProactivity = (settings: ProactivitySettings) => request<Proactivity>('/proactivity', { method: 'PUT', body: JSON.stringify(settings) })
+export const checkNow = () => request<Proactivity>('/proactivity/check', { method: 'POST' })
+
+export const transcriptionModels = (provider: 'openrouter' | 'groq') => request<string[]>(`/telegram/voice/models?provider=${provider}`)
+
+/* Voice in the web chat */
+
+export const transcribeAudio = (recording: Blob) => {
+  const form = new FormData()
+  form.append('file', recording, recording.type.includes('mp4') ? 'voice.mp4' : 'voice.webm')
+  return request<{ text: string; language: string }>('/voice/transcribe', { method: 'POST', body: form })
+}
+
+/** One part of a reply as audio; `audio` is null when there is nothing to say. */
+export const speakText = async (text: string, part: number) => {
+  const response = await send('/voice/speak', { method: 'POST', body: JSON.stringify({ text: text.slice(0, 20_000), part }) })
+  return { parts: Number(response.headers.get('X-Voice-Parts') ?? 0), audio: response.status === 204 ? null : await response.blob() }
+}

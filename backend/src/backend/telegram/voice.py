@@ -39,6 +39,14 @@ def preload() -> None:
                 _model = _load()
 
 
+def check_length(data: bytes) -> None:
+    """Raise TooLong from the audio itself, without transcribing it."""
+    from faster_whisper.audio import decode_audio
+
+    if len(decode_audio(io.BytesIO(data), sampling_rate=16000)) > MAX_SECONDS * 16000:
+        raise TooLong
+
+
 def transcribe(data: bytes) -> tuple[str, str]:
     """(what was said, its language code); the text is empty when there is no speech."""
     global _model

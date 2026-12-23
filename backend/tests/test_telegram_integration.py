@@ -17,6 +17,7 @@ from backend.models.attachment import MessageAttachment
 from backend.models.approval import Approval
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
+from backend.models.proactivity import Proactivity
 from backend.models.telegram import TelegramBot, TelegramDelivery
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
@@ -120,7 +121,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
 
     def setUp(self):
         with self.sessions.begin() as session:
-            for model in (TelegramDelivery, TelegramBot, Approval, MessageAttachment, WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
+            for model in (TelegramDelivery, TelegramBot, Proactivity, Approval, MessageAttachment, WorkerTaskEvent, WorkerTask, DelegatedTask, Message, Conversation, Agent, User):
                 session.execute(delete(model))
             users = [User(display_name=name, email=f"{secrets.token_hex(6)}@example.org", password_hash="x") for name in ("Owner", "Other")]
             session.add_all(users)
@@ -267,8 +268,8 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         row_id = self.linked_bot()
         self.assertEqual(self.client.get("/telegram").json()["voice"],
                          {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15,
-                          "transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False})
-        unchosen = {"transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False}
+                          "transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": ""})
+        unchosen = {"transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False, "transcription_model": ""}
         chosen = {"input": False, "replies": "always", "voice_es": "M2", "voice_en": "bm_george", "speed": 1.4}
         self.assertEqual(self.client.patch("/telegram/voice", json=chosen).json()["voice"], {**chosen, **unchosen})
         # One setting at a time: the others stay as they are now.
@@ -320,6 +321,82 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         with self.sessions() as session:
             bot = session.get(TelegramBot, row_id)
             self.assertEqual(remote.service_for(session, bot, bot.speaker).key, "sk-or-test")
+        with patch.object(remote, "transcription_models", return_value=["openai/gpt-transcribe"]):
+            listed = self.client.get("/telegram/voice/models", params={"provider": "openrouter"})
+        self.assertEqual(listed.json(), ["openai/gpt-transcribe"])
+        self.assertEqual(patch_voice({"transcription_model": "openai/gpt-transcribe"}).json()["voice"]["transcription_model"],
+                         "openai/gpt-transcribe")
+        self.assertEqual(patch_voice({"transcription_model": "bad model"}).status_code, 422)
+        self.assertEqual(patch_voice({"transcriber": "local"}).json()["voice"]["transcription_model"], "")
+
+    def test_dictating_and_reading_aloud_in_the_web_app(self):
+        from backend.api import voice as voice_api
+        from backend.telegram import files, speech
+        with patch.object(voice_api, "SessionLocal", self.sessions), \
+                patch.object(files.voice, "transcribe", return_value=("status?", "en")):
+            heard = self.client.post("/voice/transcribe", files={"file": ("voice.webm", b"audio", "audio/webm")})
+            self.assertEqual(heard.json(), {"text": "status?", "language": "en"})
+            self.assertEqual(self.client.post("/voice/transcribe", files={"file": ("voice.webm", b"", "audio/webm")}).status_code, 400)
+            long = "The build is green. " * 60
+            with patch.object(speech, "render", return_value=b"ogg") as render:
+                spoken = self.client.post("/voice/speak", json={"text": long, "part": 1})
+            self.assertEqual((spoken.content, spoken.headers["content-type"]), (b"ogg", "audio/ogg"))
+            self.assertGreater(int(spoken.headers["x-voice-parts"]), 2)
+            self.assertEqual(render.call_args.args[1:], ("en", "af_heart", 1.15, None))
+            self.assertEqual(self.client.post("/voice/speak", json={"text": "```\nx\n```"}).status_code, 204)
+
+    def test_a_background_check_speaks_only_when_it_has_something(self):
+        from backend import proactivity, worker
+        from backend.api import proactivity as proactivity_api
+        from backend.tasks.service import enqueue_message
+        from backend.telegram.delivery import proactive_notes
+        row_id = self.linked_bot()
+        noon = datetime(2030, 5, 6, 12, 0, tzinfo=UTC)
+        with patch.object(proactivity_api, "SessionLocal", self.sessions):
+            self.assertFalse(self.client.get("/proactivity").json()["enabled"])
+            self.assertEqual(self.client.put("/proactivity", json={"start_hour": 9, "end_hour": 9}).status_code, 422)
+            saved = self.client.put("/proactivity", json={"enabled": True, "watch": "Broken builds"}).json()
+        self.assertEqual((saved["enabled"], saved["telegram"], saved["interval_minutes"]), (True, True, 30))
+        # Outside the active hours nothing runs, and it is asked again later.
+        self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon.replace(hour=3)), 0)
+        self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon.replace(hour=3, minute=10)), 0)
+        self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon), 1)
+        with self.sessions.begin() as session:
+            record = session.get(Proactivity, self.user_id)
+            check_conversation = record.conversation_id
+            run = session.query(WorkerTask).one()
+            run.claim_token, run.status = "t", "running"
+            run_id = run.id
+        with patch.object(worker, "SessionLocal", self.sessions):
+            _, history = worker._history(run_id, "t")
+            self.assertEqual(len(history), 1)
+            self.assertIn("Broken builds", history[0]["content"])
+            self.assertTrue(worker._complete(run_id, "t", check_conversation, "NOTHING."))
+        with self.sessions() as session:
+            self.assertEqual(proactive_notes(session, session.get(TelegramBot, row_id)), [])
+        # Many quiet checks must not crowd out a later one.
+        with self.sessions.begin() as session:
+            for _ in range(25):
+                _, quiet = enqueue_message(session, check_conversation, "check", {"trigger": "proactive"})
+                quiet.status = "done"
+                proactivity.publish(session, quiet, "NOTHING")
+        # One that finds something reaches Telegram and the chat the user answers in.
+        with self.sessions.begin() as session:
+            session.get(Proactivity, self.user_id).next_check_at = None
+        self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon + timedelta(hours=1)), 1)
+        with self.sessions.begin() as session:
+            run = session.query(WorkerTask).filter_by(status="queued").one()
+            run.claim_token, run.status, run_id = "u", "running", run.id
+        with patch.object(worker, "SessionLocal", self.sessions):
+            worker._complete(run_id, "u", check_conversation, "The build on main is failing.")
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            self.assertEqual([note.text for note in proactive_notes(session, bot)], ["The build on main is failing."])
+            chat = session.query(Message).filter_by(conversation_id=bot.conversation_id).one()
+            self.assertEqual((chat.role, chat.content), ("assistant", "The build on main is failing."))
+        with patch.object(proactivity_api, "SessionLocal", self.sessions):
+            self.assertEqual(self.client.post("/proactivity/check").status_code, 200)
+            self.assertEqual(self.client.post("/proactivity/check").status_code, 409)
 
     def test_a_reply_to_a_voice_note_is_also_said(self):
         from backend.telegram import speech

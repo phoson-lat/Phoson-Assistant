@@ -107,7 +107,7 @@ class BotListener(threading.Thread):
 
     def _transcriber(self, bot: TelegramBot) -> remote.Service | None:
         with self._sessions() as session:
-            return remote.service_for(session, bot, bot.transcriber)
+            return remote.service_for(session, bot, bot.transcriber, bot.transcription_model)
 
     def _stamp(self) -> None:
         with self._sessions.begin() as session:

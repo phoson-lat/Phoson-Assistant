@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from sqlalchemy import exists, select, true
 from sqlalchemy.orm import aliased
 
+from backend import proactivity
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
@@ -174,6 +175,22 @@ def task_results(session, bot: TelegramBot) -> list[Outgoing]:
                      order=(task.id, 0, 0)) for task, title, agent_name in rows]
 
 
+def proactive_notes(session, bot: TelegramBot) -> list[Outgoing]:
+    """What the background checks found worth saying; the quiet ones send nothing."""
+    key = "proactive:" + WorkerTask.id.cast(TelegramDelivery.key.type)
+    tasks = session.scalars(select(WorkerTask).join(Conversation, Conversation.id == WorkerTask.conversation_id)
+                            .where(Conversation.user_id == bot.user_id, WorkerTask.payload["trigger"].astext == proactivity.TRIGGER,
+                                   WorkerTask.status == "done", WorkerTask.payload["quiet"].astext.is_distinct_from("true"),
+                                   _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
+                            .order_by(WorkerTask.id).limit(BATCH)).all()
+    out = []
+    for task in tasks:
+        text = reply_text(session, task)
+        if text != NO_TEXT and not proactivity.is_quiet(text):
+            out.append(Outgoing(f"proactive:{task.id}", text, order=(task.id, 0, 0)))
+    return out
+
+
 def run_files(session, bot: TelegramBot) -> list[Outgoing]:
     """Files the agent shared in finished Telegram runs and delegated task runs."""
     key = "file:" + MessageAttachment.id.cast(TelegramDelivery.key.type)
@@ -280,7 +297,8 @@ class Deliverer(threading.Thread):
             work = []
             for bot in bots:
                 # A run's text, then its files, run by run; then approvals.
-                runs = sorted([*pending_replies(session, bot), *task_results(session, bot), *run_files(session, bot)],
+                runs = sorted([*pending_replies(session, bot), *task_results(session, bot), *proactive_notes(session, bot),
+                               *run_files(session, bot)],
                               key=lambda item: item.order)
                 work.append((bot, [*runs, *pending_approvals(session, bot), *closed_approvals(session, bot)],
                              is_working(session, bot)))

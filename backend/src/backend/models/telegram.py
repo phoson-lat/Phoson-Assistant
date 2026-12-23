@@ -41,6 +41,7 @@ class TelegramBot(Base):
     transcriber: Mapped[str] = mapped_column(String(12), nullable=False, default="local", server_default="local")
     speaker: Mapped[str] = mapped_column(String(12), nullable=False, default="local", server_default="local")
     groq_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    transcription_model: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
     # When the listener last heard from Telegram for this bot.
     polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

@@ -12,6 +12,7 @@ import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
 import { AttachmentPreview, PendingFiles, addFiles } from './attachments'
 import { UsageChip } from './usage-chip'
+import { MicButton, ReadAloud } from './voice'
 
 /* Chat building blocks shared by the live chat and the sample-data preview. */
 
@@ -218,6 +219,7 @@ export function Message({
         )}
         <div className={ACTIONS_ROW}>
           <CopyAction text={message.text} label="Copy response" />
+          {message.text && <ReadAloud text={message.text} />}
         </div>
       </div>
     </div>
@@ -236,6 +238,7 @@ export function Composer({
   onStop,
   stopping = false,
   allowFiles = false,
+  allowVoice = false,
 }: {
   /** Return false to keep the text and files in the box (for example when sending failed). */
   onSend: (text: string, files: File[]) => boolean | void | Promise<boolean | void>
@@ -250,6 +253,8 @@ export function Composer({
   stopping?: boolean
   /** Enables attaching files with the paperclip, drag and drop, or paste. */
   allowFiles?: boolean
+  /** Shows the microphone to dictate a message. */
+  allowVoice?: boolean
 }) {
   const [value, setValue] = useState('')
   const [files, setFiles] = useState<File[]>([])
@@ -352,6 +357,13 @@ export function Composer({
               <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="Attach file (coming soon)" title="Attach file (coming soon)" disabled>
                 <Paperclip className="size-4" />
               </Button>
+            )}
+            {allowVoice && (
+              <MicButton
+                disabled={sending}
+                onProblem={setFileProblem}
+                onText={text => setValue(current => (current.trim() ? `${current.trimEnd()} ${text}` : text))}
+              />
             )}
             {badge}
           </div>

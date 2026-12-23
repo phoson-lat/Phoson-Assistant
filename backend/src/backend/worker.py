@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
+from backend import proactivity
 from backend.events import pipeline
 from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
@@ -160,12 +161,13 @@ def _claim(lease_seconds: int = DEFAULT_LEASE_SECONDS) -> tuple[int, str] | None
 def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
     """Load credentials; serialize ChatGPT rotating-token refresh by connection row."""
     with SessionLocal.begin() as session:
-        row = session.execute(select(Conversation.id, Conversation.user_id).join(
+        row = session.execute(select(Conversation.id, Conversation.user_id, WorkerTask.payload).join(
             WorkerTask, WorkerTask.conversation_id == Conversation.id
         ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token)).one_or_none()
         if row is None:
             raise RuntimeError("Task is no longer claimed by this worker")
-        conversation_id, user_id = row
+        conversation_id, user_id, payload = row
+        read_only = (payload or {}).get("trigger") == proactivity.TRIGGER
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
@@ -193,7 +195,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
-                            allow_task_creation=delegated is None, tool_policies=tool_policies,
+                            allow_task_creation=delegated is None, read_only=read_only, tool_policies=tool_policies,
                             reasoning_effort=reasoning_effort)
     api_key = ""
     if encrypted:
@@ -210,7 +212,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         base_url=_safe_url(base_url, provider), context=context,
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
-                        allow_task_creation=delegated is None, tool_policies=tool_policies,
+                        allow_task_creation=delegated is None, read_only=read_only, tool_policies=tool_policies,
                         reasoning_effort=reasoning_effort)
 
 
@@ -282,6 +284,9 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
+        if task.payload.get("trigger") == proactivity.TRIGGER:
+            # A background check stands alone: its prompt says what was already told.
+            messages = [boundary]
         attachments = session.scalars(select(MessageAttachment).where(
             MessageAttachment.message_id.in_([message.id for message in messages])
         ).order_by(MessageAttachment.id)).all() if messages else []
@@ -536,6 +541,7 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
         session.add(message)
         session.flush()
         link_run_files(session, task_id, message.id)
+        proactivity.publish(session, task, response)
         _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
         task.status = "done"
         task.resume = None
@@ -1013,6 +1019,12 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 logger.info("Enqueued scheduled task runs count=%s", scheduled)
         except Exception:
             logger.exception("Scheduler tick failed")
+        try:
+            checks = await asyncio.to_thread(proactivity.enqueue_due_checks, SessionLocal)
+            if checks:
+                logger.info("Enqueued background checks count=%s", checks)
+        except Exception:
+            logger.exception("Background check tick failed")
         try:
             worked = await process_one(timeout=timeout)
             wait = poll_interval

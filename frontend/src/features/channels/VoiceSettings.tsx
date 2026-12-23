@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { Switch } from '@/components/ui/switch'
-import { ApiError, setTelegramVoice, type TelegramStatus, type TelegramVoice, type TelegramVoiceChange } from '@/lib/api'
+import { ApiError, setTelegramVoice, transcriptionModels, type TelegramStatus, type TelegramVoice, type TelegramVoiceChange } from '@/lib/api'
 
 const SPANISH = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']
 const ENGLISH: [string, string][] = [
@@ -37,14 +37,32 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
   // Groq was picked but has no key yet: ask for it before switching.
   const [askingKey, setAskingKey] = useState(false)
   const [key, setKey] = useState('')
+  const [models, setModels] = useState<string[]>([])
+
+  useEffect(() => {
+    let current = true
+    setModels([])
+    if (voice.transcriber !== 'local') {
+      transcriptionModels(voice.transcriber).then(
+        names => current && setModels(names),
+        (cause: unknown) => current && setError(cause instanceof ApiError ? cause.message : 'Could not list the models.'),
+      )
+    }
+    return () => {
+      current = false
+    }
+  }, [voice.transcriber, voice.groq_key])
 
   async function save(change: TelegramVoiceChange) {
     setBusy(true)
     setError('')
     try {
       onSaved(await setTelegramVoice(change))
-      setAskingKey(false)
-      setKey('')
+      // Other settings must not throw away a key still being typed.
+      if (change.groq_key !== undefined || change.transcriber !== undefined) {
+        setAskingKey(false)
+        setKey('')
+      }
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not save the voice settings.')
     } finally {
@@ -74,6 +92,14 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
           <option value="groq">Groq</option>
         </select>
       </Row>
+      {voice.transcriber !== 'local' && (
+        <Row label="Transcription model">
+          <select className={`${select} max-w-[16rem]`} value={voice.transcription_model} onChange={event => void save({ transcription_model: event.target.value })}>
+            <option value="">Default (Whisper large v3 turbo)</option>
+            {[...new Set([...models, voice.transcription_model].filter(Boolean))].map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </Row>
+      )}
       {askingKey && (
         <div className="flex flex-wrap items-center justify-end gap-2 py-1">
           <input type="password" aria-label="Groq API key" autoComplete="off" placeholder="gsk_…" value={key}
@@ -117,7 +143,7 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
         If they fail, this server does the work.{!voice.openrouter && ' To use OpenRouter, add its connection in Models.'}
         {voice.speaker === 'openrouter' && ' OpenRouter speaks Spanish with its own voices, male or female as chosen above.'}
       </p>
-      <p className="text-[0.7rem] text-muted-foreground">Long replies, and ones that are mostly code or tables, are only written. You can also ask your agent to change this.</p>
+      <p className="text-[0.7rem] text-muted-foreground">The microphone and Read aloud in the web chat use these voices and services too. Long replies, and ones that are mostly code or tables, are only written. You can also ask your agent to change this.</p>
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
     </fieldset>
   )

@@ -62,7 +62,13 @@ services:
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
       PHOSON_UPDATE_DIR: /app/update
+      # Dictation and reading aloud in the web app, with the same models as Telegram.
+      PHOSON_MODELS_DIR: /app/data/models
+      PHOSON_WHISPER_MODEL: ${PHOSON_WHISPER_MODEL:-small}
+      SUPERTONIC_CACHE_DIR: /app/data/models/supertonic
+      PHOSON_TTS: ${PHOSON_TTS:-on}
     volumes:
+      - models_data:/app/data/models
       # Update requests for the updater service.
       - update_data:/app/update
       - avatar_data:/app/data/avatars

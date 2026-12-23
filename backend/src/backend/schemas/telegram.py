@@ -38,6 +38,7 @@ class TelegramVoice(BaseModel):
     # Whether each service can be chosen; keys are never sent back.
     openrouter: bool
     groq_key: bool
+    transcription_model: str
 
 
 class TelegramVoiceUpdate(BaseModel):
@@ -52,6 +53,8 @@ class TelegramVoiceUpdate(BaseModel):
     speaker: Literal["local", "openrouter"] | None = None
     # A new key; an empty one removes the saved key.
     groq_key: str | None = Field(default=None, max_length=200)
+    # Empty for the default model of the service.
+    transcription_model: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
 
     @model_validator(mode="after")
     def known_voices(self):
