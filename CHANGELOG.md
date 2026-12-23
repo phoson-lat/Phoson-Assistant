@@ -2,12 +2,10 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.8] - 2026-12-22
 
 ### Added
-- Connect Notion, Linear, Slack and Google Workspace by signing in (OAuth). Each adds its hosted MCP tools, which ask for approval until allowed in Tools.
-
-## [0.1.8] - 2026-12-22
+- Connect Notion, Linear, Jira and Confluence, ClickUp, Slack and Google Workspace by signing in (OAuth). Each adds its hosted MCP tools, which ask for approval until allowed in Tools.
 
 ### Changed
 - Events from GitHub and task webhooks share one shape, one table (`events`) and one path to the tasks they wake. The migration moves the GitHub delivery history into it.

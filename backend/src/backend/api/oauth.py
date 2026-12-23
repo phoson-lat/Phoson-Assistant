@@ -54,6 +54,8 @@ class ConnectionView(BaseModel):
     connected: bool
     client_id: str
     servers: list[ConnectedServer]
+    # Chosen on the last sign-in but did not answer with their tools.
+    failed: list[str] = Field(default_factory=list)
 
 
 def _provider(provider_id: str) -> Provider:
@@ -142,7 +144,10 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
         ).with_for_update())
         if record is None or record.provider not in PROVIDERS:
             raise expired
-        pending = flow.unseal(record.pending_encrypted)
+        try:
+            pending = flow.unseal(record.pending_encrypted)
+        except (RuntimeError, ValueError):  # the credential key changed, or the row is damaged
+            raise expired from None
         # One use only, whatever happens next.
         record.state_digest, record.pending_encrypted = None, None
         connection_id, provider = record.id, PROVIDERS[record.provider]
@@ -151,13 +156,23 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
     try:
         tokens, expires_at = flow.exchange(
             pending["token_url"], client_id=pending["client_id"], client_secret=pending["client_secret"],
-            code=payload.code, verifier=pending["verifier"], redirect_uri=pending["redirect_uri"])
+            code=payload.code, verifier=pending["verifier"], redirect_uri=pending["redirect_uri"],
+            resource=provider.resource)
     except flow.OAuthError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    # Saved only once every server has answered with its tools.
-    found = {server: _discover(client.Connection("http", server.url,
-                                                 secrets={"Authorization": f"Bearer {tokens['access_token']}"}))
-             for server in provider.servers if server.name in pending["servers"]}
+    # The code is spent: keep every server that answers, and fail only if none does.
+    found, failed, error = {}, [], None
+    for server in provider.servers:
+        if server.name not in pending["servers"]:
+            continue
+        try:
+            found[server] = _discover(client.Connection(
+                "http", server.url, secrets={"Authorization": f"Bearer {tokens['access_token']}"}))
+        except HTTPException as exc:
+            failed.append(server.name)
+            error = exc
+    if error and not found:
+        raise error
     with SessionLocal.begin() as session:
         record = session.get(OAuthConnection, connection_id, with_for_update=True)
         if record is None:
@@ -175,11 +190,12 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
                                  oauth_connection_id=record.id)
                 session.add(item)
             item.tools = tools
-        # Products left out this time go away.
-        for item in existing.values():
-            remove_server(session, user.id, item)
+        # Products left out this time go away; one that did not answer keeps what it had.
+        for name, item in existing.items():
+            if name not in failed:
+                remove_server(session, user.id, item)
         session.flush()
-        return _view(session, record)
+        return _view(session, record).model_copy(update={"failed": failed})
 
 
 @router.delete("/{provider_id}", status_code=204)

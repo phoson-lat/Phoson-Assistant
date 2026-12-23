@@ -31,6 +31,8 @@ export function readReturn(address: string): { code: string; state: string } | {
 export const SERVICES: { id: OAuthProviderId; name: string; description: string; setup?: { url: string; steps: string[]; secretOptional?: boolean }; products?: { id: string; label: string }[] }[] = [
   { id: 'notion', name: 'Notion', description: 'Read and update pages and databases.' },
   { id: 'linear', name: 'Linear', description: 'Create and track issues.' },
+  { id: 'atlassian', name: 'Jira and Confluence', description: 'Track issues in Jira and read or write Confluence pages.' },
+  { id: 'clickup', name: 'ClickUp', description: 'Track tasks, lists and docs.' },
   {
     id: 'slack', name: 'Slack', description: 'Search and read conversations, and post messages.',
     setup: {

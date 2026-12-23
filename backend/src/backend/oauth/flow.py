@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from backend.github import app as secrets_box
 from backend.models.oauth import OAuthConnection
-from backend.oauth.providers import Provider
+from backend.oauth.providers import PROVIDERS, Provider
 
 TIMEOUT = 20.0
 # Renewed this long before it expires, so a call does not start with a dying token.
@@ -93,6 +93,8 @@ def authorize(provider: Provider, url: str, *, client_id: str, redirect_uri: str
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     query = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri, "state": state,
              "code_challenge": challenge, "code_challenge_method": "S256", **provider.extra}
+    if provider.resource:
+        query["resource"] = provider.resource
     if scopes:
         query["scope"] = " ".join(scopes)
     return f"{url}?{urlencode(query)}", state, verifier
@@ -113,11 +115,13 @@ def _tokens(body: dict, previous: str = "") -> tuple[dict, datetime | None]:
 
 
 def exchange(token_url: str, *, client_id: str, client_secret: str, code: str, verifier: str,
-             redirect_uri: str) -> tuple[dict, datetime | None]:
+             redirect_uri: str, resource: str = "") -> tuple[dict, datetime | None]:
     data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
             "client_id": client_id, "code_verifier": verifier}
     if client_secret:
         data["client_secret"] = client_secret
+    if resource:
+        data["resource"] = resource
     return _tokens(_json("POST", token_url, data=data))
 
 
@@ -142,6 +146,9 @@ def access_token(connection_id: int, *, session_factory: Callable[[], Session] |
         data = {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": record.client_id}
         if record.client_secret_encrypted:
             data["client_secret"] = secrets_box.decrypt(record.client_secret_encrypted)
+        provider = PROVIDERS.get(record.provider)
+        if provider and provider.resource:
+            data["resource"] = provider.resource
         renewed, record.expires_at = _tokens(_json("POST", record.token_url, data=data), tokens["refresh_token"])
         record.tokens_encrypted = seal(renewed)
         return renewed["access_token"]

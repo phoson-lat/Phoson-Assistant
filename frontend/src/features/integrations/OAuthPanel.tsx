@@ -11,6 +11,8 @@ import { IntegrationCard } from './IntegrationCard'
 import { CALLBACK_PATH, readReturn, returnAddress, SERVICES } from './oauth'
 
 const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback)
+const connectedMessage = (name: string, { failed }: OAuthConnection) =>
+  failed?.length ? `Connected ${name}, but ${failed.join(', ')} did not answer. Reconnect to try again.` : `Connected ${name}.`
 const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`
 
 type Service = (typeof SERVICES)[number]
@@ -66,12 +68,13 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
       return
     }
     return run(async () => {
-      onChange(await completeOAuth(result))
+      const next = await completeOAuth(result)
+      onChange(next)
       setOpen(false)
       setPasting('')
       setAddress('')
       setSecret('')
-      onNotice(`Connected ${service.name}.`)
+      onNotice(connectedMessage(service.name, next))
     }, `Could not connect ${service.name}.`)
   }
 
@@ -202,8 +205,8 @@ export function OAuthPanel({ onNotice }: { onNotice: (message: string) => void }
         try {
           if ('error' in result) onNotice(result.error)
           else {
-            await completeOAuth(result)
-            onNotice('Connected.')
+            const next = await completeOAuth(result)
+            onNotice(connectedMessage(SERVICES.find(item => item.id === next.provider)?.name ?? next.provider, next))
           }
         } catch (caught) {
           onNotice(message(caught, 'Could not finish the sign-in.'))
