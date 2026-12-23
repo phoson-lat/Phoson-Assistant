@@ -111,6 +111,9 @@ class BotListener(threading.Thread):
         """Whether voice notes are understood, and the outside service that transcribes them."""
         with self._sessions() as session:
             settings = settings_of(session, bot.user_id)
+            current = session.get(TelegramBot, bot.id)
+            if current is None or current.chat_id != bot.chat_id:
+                return True, None  # Unlinked meanwhile: the audio must not leave this server.
             if not settings.voice_input:
                 return False, None
             return True, remote.service_for(session, settings, settings.transcriber, settings.transcription_model)

@@ -292,6 +292,11 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertEqual(spoken_as(settings, written, "Ya está."), ())
         with self.assertRaises(ValueError):
             tool.handler({"speed": 5})
+        # A run that still holds the tool cannot use it once the bot is gone.
+        with self.sessions.begin() as session:
+            session.execute(delete(TelegramBot))
+        with self.assertRaises(ValueError):
+            tool.handler({"speed": 1.4})
 
     def test_outside_services_are_chosen_only_with_a_key(self):
         from cryptography.fernet import Fernet

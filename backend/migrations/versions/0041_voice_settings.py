@@ -39,6 +39,12 @@ def upgrade():
 
 
 def downgrade():
+    # The old schema can only keep settings on a bot: rather than lose the rest, stop.
+    orphans = op.get_bind().scalar(sa.text(
+        "SELECT count(*) FROM voice_settings v WHERE NOT EXISTS (SELECT 1 FROM telegram_bots b WHERE b.user_id = v.user_id)"))
+    if orphans:
+        raise RuntimeError(f"{orphans} user(s) have voice settings but no Telegram bot, which the previous version "
+                           "cannot store. Delete those rows of voice_settings to downgrade anyway.")
     for column in _columns():
         op.add_column("telegram_bots", column)
     assignments = ", ".join(f"{column.name} = v.{column.name}" for column in _columns())

@@ -27,6 +27,9 @@ def voice_replies_tool(user_id: int | None, session_factory=None) -> AgentTool |
         if speed is not None and not (isinstance(speed, (int, float)) and MIN_SPEED <= speed <= MAX_SPEED):
             raise ValueError(f"speed must be between {MIN_SPEED} and {MAX_SPEED}")
         with sessions.begin() as session:
+            # The bot may have been disconnected while the run was going.
+            if session.scalar(select(TelegramBot.id).where(TelegramBot.user_id == user_id).with_for_update()) is None:
+                raise ValueError("No Telegram bot is connected")
             settings = settings_to_change(session, user_id)
             if mode is not None:
                 settings.voice_replies = mode
@@ -37,7 +40,7 @@ def voice_replies_tool(user_id: int | None, session_factory=None) -> AgentTool |
     return AgentTool(
         name=VOICE_REPLIES,
         description="Change the user's Telegram voice replies, only when they ask: stop or start sending audio, or speak "
-                    "faster or slower. Applies from this reply on.",
+                    "faster or slower. The speed also applies to reading aloud in the web app. Applies from this reply on.",
         parameters={"type": "object", "additionalProperties": False, "properties": {
             "replies": {"type": "string", "enum": list(REPLY_MODES),
                         "description": "never: text only. when_spoken: audio only after their voice notes. always."},
