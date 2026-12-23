@@ -180,7 +180,8 @@ def proactive_notes(session, bot: TelegramBot) -> list[Outgoing]:
     key = "proactive:" + WorkerTask.id.cast(TelegramDelivery.key.type)
     tasks = session.scalars(select(WorkerTask).join(Conversation, Conversation.id == WorkerTask.conversation_id)
                             .where(Conversation.user_id == bot.user_id, WorkerTask.payload["trigger"].astext == proactivity.TRIGGER,
-                                   WorkerTask.status == "done", _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
+                                   WorkerTask.status == "done", WorkerTask.payload["quiet"].astext.is_distinct_from("true"),
+                                   _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
                             .order_by(WorkerTask.id).limit(BATCH)).all()
     out = []
     for task in tasks:

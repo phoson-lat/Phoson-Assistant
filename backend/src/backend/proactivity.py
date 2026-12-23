@@ -74,8 +74,10 @@ def _already_told(session: Session, conversation_id: int | None) -> list[str]:
     if conversation_id is None:
         return []
     replies = session.scalars(select(Message.content).where(
-        Message.conversation_id == conversation_id, Message.role == "assistant").order_by(Message.id.desc()).limit(40))
-    return [reply for reply in replies if not is_quiet(reply)][:8]
+        Message.conversation_id == conversation_id, Message.role == "assistant",
+        # Left out before the limit: most checks find nothing.
+        ~Message.content.op("~*")(r"^\W*nothing\W*$")).order_by(Message.id.desc()).limit(8))
+    return [reply for reply in replies if not is_quiet(reply)]
 
 
 def _prompt(session: Session, record: Proactivity, now: datetime, forced: bool) -> str | None:
@@ -181,7 +183,11 @@ def enqueue_due_checks(sessions, now: datetime | None = None) -> int:
 
 def publish(session: Session, task: WorkerTask, reply: str) -> None:
     """Copy a check's message into the user's Telegram chat, so their answer has its context."""
-    if task.payload.get("trigger") != TRIGGER or is_quiet(reply):
+    if task.payload.get("trigger") != TRIGGER:
+        return
+    if is_quiet(reply):
+        # Marked so that delivery never has to read past the quiet ones.
+        task.payload = {**task.payload, "quiet": True}
         return
     owner = session.get(Conversation, task.conversation_id)
     bot = session.scalar(select(TelegramBot).where(TelegramBot.user_id == owner.user_id).with_for_update())

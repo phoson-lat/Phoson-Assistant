@@ -348,6 +348,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
     def test_a_background_check_speaks_only_when_it_has_something(self):
         from backend import proactivity, worker
         from backend.api import proactivity as proactivity_api
+        from backend.tasks.service import enqueue_message
         from backend.telegram.delivery import proactive_notes
         row_id = self.linked_bot()
         noon = datetime(2030, 5, 6, 12, 0, tzinfo=UTC)
@@ -373,6 +374,12 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertTrue(worker._complete(run_id, "t", check_conversation, "NOTHING."))
         with self.sessions() as session:
             self.assertEqual(proactive_notes(session, session.get(TelegramBot, row_id)), [])
+        # Many quiet checks must not crowd out a later one.
+        with self.sessions.begin() as session:
+            for _ in range(25):
+                _, quiet = enqueue_message(session, check_conversation, "check", {"trigger": "proactive"})
+                quiet.status = "done"
+                proactivity.publish(session, quiet, "NOTHING")
         # One that finds something reaches Telegram and the chat the user answers in.
         with self.sessions.begin() as session:
             session.get(Proactivity, self.user_id).next_check_at = None
