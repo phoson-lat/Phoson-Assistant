@@ -17,6 +17,7 @@ import {
   type TelegramStatus,
 } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
+import { VoiceSettings } from './VoiceSettings'
 
 /*
  * Telegram: the user's own bot from BotFather, linked to their private chat with a
@@ -228,6 +229,7 @@ export function TelegramPanel() {
               </span>
             </p>
           )}
+          {status.voice && <VoiceSettings voice={status.voice} onSaved={setStatus} />}
           {!status.chat && <LinkChat link={link} onStart={() => void act('link')} busy={busy === 'link'} />}
           {error && (
             <p role="alert" className="mt-3 text-xs text-danger">

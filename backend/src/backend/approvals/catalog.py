@@ -33,6 +33,7 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("send_file", "Send you files", "Give you a file from the sandbox as a download in the chat.", "Sandbox"),
     ToolInfo("web_search", "Search the web", "Search the internet and read the top results.", "Web"),
     ToolInfo("web_fetch", "Open web pages", "Read public web pages. Private and internal addresses are refused.", "Web"),
+    ToolInfo("voice_replies", "Change voice replies", "Turn spoken replies on Telegram on or off and set their speed, when you ask.", "Agents"),
     ToolInfo("current_time", "Check the time", "Read the current date and time in your timezone.", "Agents"),
     ToolInfo("ask_user", "Ask you questions", "Pause and ask you multiple-choice questions when a decision blocks the work.", "Agents"),
     ToolInfo("github_repositories", "List repositories", "List the repositories the GitHub App is installed on.", "GitHub"),

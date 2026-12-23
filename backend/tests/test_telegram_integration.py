@@ -145,7 +145,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             id=user_id, display_name="User", email="telegram@example.org", is_admin=True)
 
     def test_connecting_checks_the_token_and_keeps_it_encrypted(self):
-        self.assertEqual(self.client.get("/telegram").json(), {"bot": None, "chat": None, "listening": False})
+        self.assertEqual(self.client.get("/telegram").json(), {"bot": None, "chat": None, "listening": False, "voice": None})
         self.assertEqual(self.client.put("/telegram/bot", json={"token": "nope"}).status_code, 422)
         self.assertEqual(self.client.put("/telegram/bot", json={"token": "555555555:CCH" + "z" * 32}).status_code, 400)
         connected = self.client.put("/telegram/bot", json={"token": TOKEN})
@@ -261,6 +261,29 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(session.query(Message).one().content, f"🎤 {spoken}\n\nAbout the API")
 
+    def test_voice_settings_from_the_web_the_agent_and_the_chat(self):
+        from backend.telegram.delivery import spoken_as
+        from backend.telegram.tool import voice_replies_tool
+        row_id = self.linked_bot()
+        self.assertEqual(self.client.get("/telegram").json()["voice"],
+                         {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15})
+        chosen = {"input": False, "replies": "always", "voice_es": "M2", "voice_en": "bm_george", "speed": 1.4}
+        self.assertEqual(self.client.put("/telegram/voice", json=chosen).json()["voice"], chosen)
+        self.assertEqual(self.client.put("/telegram/voice", json={**chosen, "voice_es": "zz"}).status_code, 422)
+        self.assertEqual(self.client.put("/telegram/voice", json={**chosen, "speed": 9}).status_code, 422)
+        written = WorkerTask(status="done", payload={"channel": "telegram"})
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            self.assertEqual(spoken_as(bot, written, "Ya está el reporte."), ("es", "M2", 1.4))
+        tool = voice_replies_tool(self.user_id, self.sessions)
+        self.assertIn("never", tool.handler({"replies": "never", "speed": 1.2}))
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            self.assertEqual((bot.voice_replies, bot.voice_speed), ("never", 1.2))
+            self.assertEqual(spoken_as(bot, written, "Ya está."), ())
+        with self.assertRaises(ValueError):
+            tool.handler({"speed": 5})
+
     def test_a_reply_to_a_voice_note_is_also_said(self):
         from backend.telegram import speech
         from backend.telegram.delivery import Deliverer
@@ -272,7 +295,15 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         process_update(row_id, update, sessions=self.sessions, files=[Transcript("status?", "en")])
         with self.sessions.begin() as session:
             task = session.query(WorkerTask).one()
-            self.assertEqual(task.payload, {"channel": "telegram", "voice": "en"})
+            self.assertEqual(task.payload, {"channel": "telegram", "voice": "en", "aloud": True})
+            task.claim_token = "t"
+        from backend import worker
+        with patch.object(worker, "SessionLocal", self.sessions):
+            _, history = worker._history(task.id, "t")
+        # Only the model is asked to be brief; the stored message stays as it was said.
+        self.assertEqual(history[-1]["content"], f"🎤 status?\n\n{worker.ALOUD_NOTE}")
+        with self.sessions.begin() as session:
+            task = session.query(WorkerTask).one()
             task.status, task.attempts = "done", 1
             session.add(WorkerTaskEvent(worker_task_id=task.id, sequence=1, attempt=1, type="assistant.completed",
                                         data={"content": "All green."}))
@@ -280,7 +311,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
         release = threading.Event()
 
-        def slow(text, language):
+        def slow(text, language, voice, speed):
             release.wait(10)
             return b"ogg"
 
@@ -291,7 +322,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertNotIn((42, "<voice>"), FakeApi.sent)
             release.set()
             deliverer.voices.shutdown(wait=True)
-        synthesize.assert_called_once_with("All green.", "en")
+        synthesize.assert_called_once_with("All green.", "en", "af_heart", 1.15)
         self.assertEqual(FakeApi.sent, [(42, "All green."), (42, "<record_voice>"), (42, "<voice>")])
 
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):

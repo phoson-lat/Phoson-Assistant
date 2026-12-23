@@ -1,8 +1,8 @@
 """Replies read aloud, synthesized on this server.
 
 Spanish uses Supertonic 3 and English uses Kokoro. Their models are downloaded on first
-use into PHOSON_MODELS_DIR (Supertonic reads SUPERTONIC_CACHE_DIR). Set PHOSON_TTS=off
-to answer in text only, and PHOSON_TTS_VOICE_ES or PHOSON_TTS_VOICE_EN to change voices.
+use into PHOSON_MODELS_DIR (Supertonic reads SUPERTONIC_CACHE_DIR). Each user picks voices
+and speed in the web app; PHOSON_TTS=off turns speech off for the whole installation.
 """
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from pathlib import Path
 import httpx
 
 LANGUAGES = ("es", "en")
-# About a minute and a half of speech; the text message has the rest.
-MAX_CHARS = 1500
+# About a minute of speech. Longer replies are for reading: they are only written.
+MAX_CHARS = 900
 
 KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 KOKORO_FILES = {
@@ -42,17 +42,33 @@ def speakable(text: str) -> str:
     text = re.sub(r"https?://\S+", " ", text)
     text = re.sub(r"(?m)^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+", "", text)
     text = re.sub(r"[*`~]+|(?<!\w)_+|_+(?!\w)", "", text)
-    text = re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", text)).strip()
-    if len(text) <= MAX_CHARS:
-        return text
-    cut = text[:MAX_CHARS]
-    end = max(cut.rfind(mark) for mark in (". ", "? ", "! ", ".\n", "?\n", "!\n"))
-    return cut[:end + 1] if end > 0 else cut.rsplit(" ", 1)[0]
+    return re.sub(r"[ \t]+", " ", re.sub(r"\s*\n\s*", "\n", text)).strip()
+
+
+def worth_saying(text: str, said: str) -> bool:
+    """Not when it is long, or mostly code, tables and addresses."""
+    return bool(said) and len(said) <= MAX_CHARS and len(said) >= 0.4 * len(text.strip())
+
+
+def language_of(text: str) -> str:
+    """Spanish or English, for a reply to a written message."""
+    words = re.findall(r"[a-záéíóúüñ]+", text.lower())
+    spanish = sum(word in _SPANISH for word in words) + len(re.findall(r"[áéíóúñ¿¡]", text.lower()))
+    english = sum(word in _ENGLISH for word in words)
+    return "es" if spanish > english else "en"
+
+
+_SPANISH = frozenset("el la los las de que y en un una es por para con no se su al lo como tu te ya está hay".split())
+_ENGLISH = frozenset("the of and to in is it you that for on with this are was be have your i there".split())
+
+
+def _kokoro_folder() -> Path:
+    return Path(os.getenv("PHOSON_MODELS_DIR") or Path.home() / ".cache" / "phoson") / "kokoro"
 
 
 def _kokoro_file(name: str) -> str:
     """A Kokoro model file, downloaded once and checked against its known digest."""
-    folder = Path(os.getenv("PHOSON_MODELS_DIR") or Path.home() / ".cache" / "phoson") / "kokoro"
+    folder = _kokoro_folder()
     target = folder / name
     if target.exists():
         return str(target)
@@ -74,24 +90,40 @@ def _kokoro_file(name: str) -> str:
     return str(target)
 
 
-def _spanish(text: str):
+def _engine(language: str):
+    """The loaded engine for a language, loading (and the first time downloading) it."""
+    if language not in _engines:
+        if language == "es":
+            from supertonic import TTS
+            _engines["es"] = TTS(auto_download=True)
+        else:
+            from kokoro_onnx import Kokoro
+            _engines["en"] = Kokoro(*(_kokoro_file(name) for name in KOKORO_FILES))
+    return _engines[language]
+
+
+def preload() -> None:
+    """Load the engines already downloaded, so the first reply after a restart is not slower."""
+    spanish = os.getenv("SUPERTONIC_CACHE_DIR")
+    downloaded = {"es": bool(spanish) and Path(spanish).exists(),
+                  "en": all((_kokoro_folder() / name).exists() for name in KOKORO_FILES)}
+    for language, ready in downloaded.items():
+        if ready and speaks(language):
+            with _lock:
+                _engine(language)
+
+
+def _spanish(text: str, voice: str, speed: float):
     """(samples, sample rate) from Supertonic."""
-    if "es" not in _engines:
-        from supertonic import TTS
-        _engines["es"] = TTS(auto_download=True)
-    engine = _engines["es"]
-    style = engine.get_voice_style(voice_name=os.getenv("PHOSON_TTS_VOICE_ES") or "F1")
-    samples, _ = engine.synthesize(text, voice_style=style, lang="es")
+    engine = _engine("es")
+    style = engine.get_voice_style(voice_name=voice)
+    samples, _ = engine.synthesize(text, voice_style=style, lang="es", speed=speed)
     return samples.reshape(-1), engine.sample_rate
 
 
-def _english(text: str):
+def _english(text: str, voice: str, speed: float):
     """(samples, sample rate) from Kokoro."""
-    if "en" not in _engines:
-        from kokoro_onnx import Kokoro
-        _engines["en"] = Kokoro(*(_kokoro_file(name) for name in KOKORO_FILES))
-    voice = os.getenv("PHOSON_TTS_VOICE_EN") or "af_heart"
-    return _engines["en"].create(text, voice=voice, lang="en-gb" if voice.startswith("b") else "en-us")
+    return _engine("en").create(text, voice=voice, speed=speed, lang="en-gb" if voice.startswith("b") else "en-us")
 
 
 def _ogg_opus(samples, rate: int) -> bytes:
@@ -112,11 +144,11 @@ def _ogg_opus(samples, rate: int) -> bytes:
     return output.getvalue()
 
 
-def synthesize(text: str, language: str) -> bytes | None:
-    """The reply as a voice note; None when there is nothing to say aloud."""
+def synthesize(text: str, language: str, voice: str, speed: float) -> bytes | None:
+    """The reply as a voice note; None when it is not worth saying aloud."""
     said = speakable(text)
-    if not said or not speaks(language):
+    if not speaks(language) or not worth_saying(text, said):
         return None
     with _lock:
-        samples, rate = (_spanish if language == "es" else _english)(said)
+        samples, rate = (_spanish if language == "es" else _english)(said, voice, speed)
     return _ogg_opus(samples, rate)

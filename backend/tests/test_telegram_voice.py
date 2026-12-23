@@ -38,12 +38,20 @@ class SpokenReplyTests(unittest.TestCase):
     def test_only_what_can_be_said_is_read(self):
         reply = "## Status\n- **Build** failed in `api_server`: [log](https://x.test/1)\n```sh\nmake\n```\n| a | b |\nSee https://x.test"
         self.assertEqual(speech.speakable(reply), "Status\nBuild failed in api_server: log\nSee")
-        long = speech.speakable("One sentence. " * 300)
-        self.assertLessEqual(len(long), speech.MAX_CHARS)
-        self.assertTrue(long.endswith("."))
+
+    def test_long_or_mostly_code_replies_are_only_written(self):
+        long = "One sentence. " * 100
+        self.assertFalse(speech.worth_saying(long, speech.speakable(long)))
+        code = "Here:\n```\n" + "x = 1\n" * 40 + "```"
+        self.assertFalse(speech.worth_saying(code, speech.speakable(code)))
+        self.assertTrue(speech.worth_saying("All green.", "All green."))
+
+    def test_the_language_of_a_written_reply(self):
+        self.assertEqual(speech.language_of("Ya está listo el reporte para la junta."), "es")
+        self.assertEqual(speech.language_of("The build is green and you have no reviews."), "en")
 
     def test_other_languages_and_the_off_switch_stay_silent(self):
-        self.assertIsNone(speech.synthesize("Bonjour", "fr"))
+        self.assertIsNone(speech.synthesize("Bonjour", "fr", "F1", 1.0))
         with patch.dict("os.environ", {"PHOSON_TTS": "off"}):
             self.assertFalse(speech.speaks("es"))
 

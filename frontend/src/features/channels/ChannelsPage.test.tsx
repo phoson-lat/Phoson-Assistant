@@ -58,6 +58,20 @@ describe('ChannelsPage', () => {
     expect(JSON.parse(put[1]!.body as string)).toEqual({ token: '123:bad' })
   })
 
+  it('saves each voice setting as it is changed', async () => {
+    const voice = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15 }
+    const status = { bot: BOT, chat: null, listening: true }
+    const fetchMock = mockServer({
+      'GET /api/telegram': ok({ ...status, voice }),
+      'PUT /api/telegram/voice': ok({ ...status, voice: { ...voice, speed: 1.3 } }),
+    })
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('Speaking speed'), { target: { value: '1.3' } })
+    await waitFor(() => expect(screen.getByLabelText('Speaking speed')).toHaveValue('1.3'))
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ ...voice, speed: 1.3 })
+  })
+
   it('links the chat with a one-time link and shows it once Start is pressed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     mockServer({

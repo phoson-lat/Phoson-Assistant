@@ -188,7 +188,9 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
         return [Reply(chat_id, BUSY)]
     payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
     if note and speech.speaks(note.language):
-        payload["voice"] = note.language  # Asked aloud, answered aloud too.
+        payload["voice"] = note.language  # The language it was asked in.
+    if bot.voice_replies == "always" or (bot.voice_replies == "when_spoken" and "voice" in payload):
+        payload["aloud"] = True  # The agent is told to answer briefly.
     # The microphone tells the agent, and the web app, that the words were transcribed.
     user_message, _ = enqueue_message(session, conversation.id, "\n\n".join(filter(None, [f"🎤 {spoken}", written])) if spoken else text, payload=payload)
     for item in incoming:
