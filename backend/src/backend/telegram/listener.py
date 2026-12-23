@@ -19,10 +19,11 @@ from sqlalchemy import select
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
+from backend.telegram import speech, voice
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
-from backend.telegram.files import fetch, has_file, has_voice, hear
+from backend.telegram.files import Refused, fetch, has_file, has_voice, hear
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
 
 logger = logging.getLogger(__name__)
@@ -96,11 +97,13 @@ class BotListener(threading.Thread):
             self._api, self._token_encrypted = self._api_factory(decrypt(encrypted)), encrypted
         return self._api, offset, chat_id
 
-    def _from_linked_chat(self, message: dict) -> bool:
-        # Read per update: the one before may have linked the chat.
+    def _linked_bot(self, message: dict) -> TelegramBot | None:
+        """The bot, when the message is from its linked chat. Read per update: the one before may have linked it."""
         with self._sessions() as session:
             bot = session.get(TelegramBot, self.bot_row_id)
-            return bot is not None and bot.chat_id is not None and (message.get("chat") or {}).get("id") == bot.chat_id
+            if bot is None or bot.chat_id is None or (message.get("chat") or {}).get("id") != bot.chat_id:
+                return None
+            return bot
 
     def _stamp(self) -> None:
         with self._sessions.begin() as session:
@@ -140,7 +143,10 @@ class BotListener(threading.Thread):
             # and only from the linked chat.
             message = update.get("message") or {}
             files = []
-            if (has_voice(message) or has_file(message)) and self._from_linked_chat(message):
+            linked = self._linked_bot(message) if has_voice(message) or has_file(message) else None
+            if linked is not None and has_voice(message) and not linked.voice_input:
+                files = [Refused("Voice notes are turned off. Turn them on in Channels, or write it.")]
+            elif linked is not None:
                 with self._alive():
                     if has_voice(message):
                         try:  # Transcribing takes a while; the first time, the model is downloaded too.
@@ -187,10 +193,24 @@ class BotListener(threading.Thread):
             self._api.close()
 
 
+def preload_voice(sessions=None) -> None:
+    """Models already downloaded are loaded at start, when some bot still uses voice."""
+    with (sessions or SessionLocal)() as session:
+        bots = session.execute(select(TelegramBot.voice_input, TelegramBot.voice_replies)).all()
+    try:
+        if any(understands for understands, _ in bots):
+            voice.preload()
+        if any(replies != "never" for _, replies in bots):
+            speech.preload()
+    except Exception:  # noqa: BLE001 - they load again on first use
+        logger.warning("Could not load the voice models ahead of time", exc_info=True)
+
+
 def run_listener(on_chat: ChatHandler = handle_chat) -> None:
     listeners: dict[int, BotListener] = {}
     Deliverer().start()
     logger.info("Telegram listener started")
+    threading.Thread(target=preload_voice, name="telegram-preload", daemon=True).start()
     while True:
         try:
             with SessionLocal() as session:

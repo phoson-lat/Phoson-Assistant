@@ -2,6 +2,16 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.11] - 2026-12-23
+
+### Added
+- Voice settings on the Telegram card: whether voice notes are understood, when replies are spoken, the Spanish and English voices and the speaking speed (1.15× by default). Agents can change the replies and speed when asked.
+
+### Changed
+- Long replies, and ones that are mostly code or tables, are only written. Replies that will be spoken are asked to be short.
+- Voice is faster: models load at start, transcription searches fewer alternatives, and both are timed in the `telegram` logs.
+- `PHOSON_TTS_VOICE_ES` and `PHOSON_TTS_VOICE_EN` are replaced by the settings in the web app.
+
 ## [0.1.10] - 2026-12-22
 
 ### Added

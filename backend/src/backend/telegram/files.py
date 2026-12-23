@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -89,7 +90,9 @@ def hear(api: BotApi, message: dict) -> Transcript | Refused:
         logger.warning("Could not download a Telegram voice note: %s", exc)
         return Refused("I could not download that voice note from Telegram. Try sending it again.")
     try:
+        started = time.monotonic()
         text, language = voice.transcribe(data)
+        logger.info("Voice note transcribed in %.1f s (%s, %s s of audio)", time.monotonic() - started, language, seconds)
     except voice.TooLong:
         return too_long
     except Exception:  # noqa: BLE001 - a missing model or bad audio must not stop the bot

@@ -711,6 +711,15 @@ export type TelegramStatus = {
   chat: { name: string; linked_at: string } | null
   /** Whether the listener heard from Telegram recently: without it nothing arrives. */
   listening: boolean
+  voice?: TelegramVoice | null
+}
+
+export type TelegramVoice = {
+  input: boolean
+  replies: 'never' | 'when_spoken' | 'always'
+  voice_es: string
+  voice_en: string
+  speed: number
 }
 
 export type TelegramLink = { url: string; expires_at: string }
@@ -718,6 +727,8 @@ export type TelegramLink = { url: string; expires_at: string }
 export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/telegram', { signal })
 
 export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
+
+export const setTelegramVoice = (change: Partial<TelegramVoice>) => request<TelegramStatus>('/telegram/voice', { method: 'PATCH', body: JSON.stringify(change) })
 
 export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
 

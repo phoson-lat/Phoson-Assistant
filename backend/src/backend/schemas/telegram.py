@@ -1,6 +1,9 @@
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from backend.telegram.voice_settings import MAX_SPEED, MIN_SPEED, VOICES
 
 
 class TelegramBotUpdate(BaseModel):
@@ -24,8 +27,34 @@ class TelegramLinkView(BaseModel):
     expires_at: datetime
 
 
+class TelegramVoice(BaseModel):
+    input: bool
+    replies: Literal["never", "when_spoken", "always"]
+    voice_es: str
+    voice_en: str
+    speed: float
+
+
+class TelegramVoiceUpdate(BaseModel):
+    """Only the settings being changed: the rest may have changed since the page loaded."""
+    model_config = ConfigDict(extra="forbid")
+    input: bool | None = None
+    replies: Literal["never", "when_spoken", "always"] | None = None
+    voice_es: str | None = None
+    voice_en: str | None = None
+    speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+
+    @model_validator(mode="after")
+    def known_voices(self):
+        if (self.voice_es is not None and self.voice_es not in VOICES["es"]) or (
+                self.voice_en is not None and self.voice_en not in VOICES["en"]):
+            raise ValueError("Unknown voice")
+        return self
+
+
 class TelegramStatus(BaseModel):
     bot: TelegramBotView | None
     chat: TelegramChatView | None
     # Whether the listener heard from Telegram recently: without it nothing arrives.
     listening: bool
+    voice: TelegramVoice | None = None

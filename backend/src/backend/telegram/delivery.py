@@ -4,8 +4,8 @@ Everything is found from the database, not pushed by the worker, and recorded in
 telegram_deliveries once sent, so each goes out once even across restarts (a crash
 between sending and recording can repeat one):
 
-- replies to runs queued from Telegram (payload channel "telegram"); one asked by voice
-  note is also read aloud after its text;
+- replies to runs queued from Telegram (payload channel "telegram"), also read aloud
+  after the text when the bot's voice settings ask for it;
 - approvals from any of the user's agents, with buttons; once decided anywhere, the
   message is rewritten with the outcome and its buttons removed;
 - results and failures of delegated task runs, labeled by agent and task.
@@ -30,7 +30,7 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.approval import Approval
 from backend.models.attachment import MessageAttachment
-from backend.models.conversation import Conversation
+from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
 from backend.models.worker_task import WorkerTask
@@ -65,8 +65,8 @@ class Outgoing:
     attachment: MessageAttachment | None = None
     # Sends a run's text before its files: (run id, 0 for text, 1 for files, file id).
     order: tuple = ()
-    # The language to also say the text in, once it is sent.
-    speak: str = ""
+    # How to also say the text, once it is sent: (language, voice, speed).
+    speak: tuple = ()
 
 
 def _last_event(session, task: WorkerTask, kind: str) -> dict:
@@ -99,8 +99,25 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
     if bot.linked_at is not None:
         query = query.where(WorkerTask.created_at >= bot.linked_at)
     tasks = session.scalars(query.order_by(WorkerTask.id).limit(BATCH)).all()
-    return [Outgoing(f"reply:{task.id}", reply_text(session, task), order=(task.id, 0, 0),
-                     speak=str(task.payload.get("voice") or "") if task.status == "done" else "") for task in tasks]
+    out = []
+    for task in tasks:
+        text = reply_text(session, task)
+        message = session.get(Message, task.message_id)
+        out.append(Outgoing(f"reply:{task.id}", text, order=(task.id, 0, 0),
+                            speak=spoken_as(bot, task, text, message.content if message else "")))
+    return out
+
+
+def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "") -> tuple:
+    """(language, voice, speed) for a reply to be read aloud, by the settings as they are now."""
+    asked = str(task.payload.get("voice") or "")
+    if task.status != "done" or text == NO_TEXT or bot.voice_replies == "never" or (
+            bot.voice_replies != "always" and not asked):
+        return ()
+    language = asked or speech.language_of(text, written)
+    if not speech.speaks(language):
+        return ()
+    return language, bot.voice_es if language == "es" else bot.voice_en, bot.voice_speed
 
 
 def _not_sent(bot: TelegramBot, key):
@@ -227,8 +244,10 @@ def say(api: BotApi, chat_id: int, item: Outgoing) -> None:
     """The voice note that follows a text. The text is already there, so a failure only logs."""
     try:
         api.send_chat_action(chat_id, "record_voice")
-        audio = speech.synthesize(item.text, item.speak)
+        started = time.monotonic()
+        audio = speech.synthesize(item.text, *item.speak)
         if audio:
+            logger.info("Voice reply made in %.1f s (%s, %s characters)", time.monotonic() - started, item.speak[0], len(item.text))
             api.send_voice(chat_id, audio)
     except Exception:  # noqa: BLE001 - a missing model must not stop delivery
         logger.exception("Could not send a voice reply")
@@ -277,7 +296,7 @@ class Deliverer(threading.Thread):
                     logger.warning("Telegram refused a reply; dropping it: %s", exc)
                 with self._sessions.begin() as session:
                     session.merge(TelegramDelivery(bot_id=bot.id, key=item.key, message_id=message_id))
-                if item.speak and item.text != NO_TEXT:
+                if item.speak:
                     self.voices.submit(say, api, bot.chat_id, item)
             if working and time.monotonic() - self._typed.get(bot.id, 0) >= TYPING_EVERY:
                 self._typed[bot.id] = time.monotonic()

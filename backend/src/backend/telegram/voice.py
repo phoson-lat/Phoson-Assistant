@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import os
 import threading
+from pathlib import Path
 
 DEFAULT_MODEL = "small"
 MAX_SECONDS = 5 * 60
@@ -27,6 +28,17 @@ def _load():
                         download_root=os.getenv("PHOSON_MODELS_DIR") or None)
 
 
+def preload() -> None:
+    """Load the model ahead of the first note, if it was downloaded before; never downloads."""
+    global _model
+    name = os.getenv("PHOSON_WHISPER_MODEL") or DEFAULT_MODEL
+    folder = os.getenv("PHOSON_MODELS_DIR")
+    if folder and (Path(folder) / f"models--Systran--faster-whisper-{name}").exists():
+        with _lock:
+            if _model is None:
+                _model = _load()
+
+
 def transcribe(data: bytes) -> tuple[str, str]:
     """(what was said, its language code); the text is empty when there is no speech."""
     global _model
@@ -35,7 +47,8 @@ def transcribe(data: bytes) -> tuple[str, str]:
         if _model is None:
             _model = _load()
         # The words are only worked out as the segments are read; the length is known at once.
-        segments, info = _model.transcribe(io.BytesIO(data), vad_filter=True)
+        # One candidate instead of five: noticeably faster on small servers, for the same words.
+        segments, info = _model.transcribe(io.BytesIO(data), vad_filter=True, beam_size=1)
         if info.duration > MAX_SECONDS:
             raise TooLong
         return " ".join(segment.text.strip() for segment in segments).strip(), info.language

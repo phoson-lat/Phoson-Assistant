@@ -181,6 +181,18 @@ def _mcp_tools(user_id: int | None) -> list[AgentTool]:
         return []
 
 
+def _voice_tools(user_id: int | None) -> list[AgentTool]:
+    """Voice reply settings when the user has a Telegram bot; a failure leaves the tool out."""
+    from backend.telegram.tool import voice_replies_tool
+
+    try:
+        tool = voice_replies_tool(user_id)
+    except Exception:  # noqa: BLE001 - the agent still runs without it
+        logger.warning("Could not set up the voice settings tool", exc_info=True)
+        return []
+    return [] if tool is None else [tool]
+
+
 def _off_loop(tool: AgentTool) -> AgentTool:
     """Run a synchronous tool handler in a thread.
 
@@ -265,6 +277,7 @@ class EngineRuntime:
         tools.extend(_github_tools(config.user_id))
         tools.extend(_mcp_tools(config.user_id))
         tools.append(current_time_tool(config.context))
+        tools.extend(_voice_tools(config.user_id))
         memory_tool = update_memory_tool(user_id=config.user_id, agent_id=config.agent_id)
         if memory_tool is not None:
             tools.append(memory_tool)

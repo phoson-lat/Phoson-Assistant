@@ -12,7 +12,7 @@ from backend.github.app import encrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
 from backend.schemas.auth import CurrentUser
-from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus
+from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus, TelegramVoice, TelegramVoiceUpdate
 from backend.telegram.client import BotApi, TelegramError, valid_token
 from backend.telegram.linking import link_url, new_link_code
 
@@ -37,6 +37,8 @@ def _status(bot: TelegramBot | None) -> TelegramStatus:
         chat=TelegramChatView(name=bot.chat_name or "", linked_at=bot.linked_at)
         if bot.chat_id is not None and bot.linked_at is not None else None,
         listening=bot.polled_at is not None and datetime.now(UTC) - bot.polled_at < LISTENING_WINDOW,
+        voice=TelegramVoice(input=bot.voice_input, replies=bot.voice_replies, voice_es=bot.voice_es,
+                            voice_en=bot.voice_en, speed=bot.voice_speed),
     )
 
 
@@ -76,6 +78,20 @@ def connect_bot(payload: TelegramBotUpdate, user: CurrentUser = Depends(current_
         bot.username = str(me["username"])[:64]
         bot.name = str(me.get("first_name") or me["username"])[:200]
         bot.token_encrypted = encrypt(payload.token)
+        session.flush()
+        return _status(bot)
+
+
+@router.patch("/voice", response_model=TelegramStatus)
+def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_user)):
+    with SessionLocal.begin() as session:
+        bot = _owned(session, user.id, for_update=True)
+        if bot is None:
+            raise HTTPException(status_code=404, detail="Connect a Telegram bot first.")
+        columns = {"input": "voice_input", "replies": "voice_replies", "speed": "voice_speed",
+                   "voice_es": "voice_es", "voice_en": "voice_en"}
+        for name, value in payload.model_dump(exclude_none=True).items():
+            setattr(bot, columns[name], value)
         session.flush()
         return _status(bot)
 

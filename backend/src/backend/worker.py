@@ -266,6 +266,10 @@ def _attachment_note(item: MessageAttachment, available: bool) -> str:
     return note + "]"
 
 
+ALOUD_NOTE = ("[Your reply to this is also read aloud: answer briefly, in a few plain sentences, unless the "
+              "answer really needs more.]")
+
+
 def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
     with SessionLocal() as session:
         task = session.scalar(select(WorkerTask).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
@@ -281,6 +285,10 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
         attachments = session.scalars(select(MessageAttachment).where(
             MessageAttachment.message_id.in_([message.id for message in messages])
         ).order_by(MessageAttachment.id)).all() if messages else []
+        # Messages whose reply is read aloud keep saying so, so earlier turns stay as the
+        # provider cached them.
+        aloud = set(session.scalars(select(WorkerTask.message_id).where(
+            WorkerTask.conversation_id == task.conversation_id, WorkerTask.payload["aloud"].astext == "true")))
         session.expunge_all()
     # Files of messages not answered yet go into the sandbox (outside the session: it is a
     # network call); earlier ones were copied when those messages were answered.
@@ -292,6 +300,8 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
     for item in attachments:
         available = item.id in copied if item.message_id > answered else sandbox_on
         notes.setdefault(item.message_id, []).append(_attachment_note(item, available))
+    for message_id in aloud:
+        notes.setdefault(message_id, []).append(ALOUD_NOTE)
     return task.conversation_id, [
         {"role": message.role, "content": "\n\n".join([message.content, *notes.get(message.id, [])]).strip(),
          "turn": message.turn, "stopped": message.stopped, "failure": message.failure,
