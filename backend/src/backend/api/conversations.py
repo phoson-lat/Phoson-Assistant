@@ -8,6 +8,7 @@ from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.worker_task import WorkerTask
+from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
 from backend.integrations.engine.turns import display_parts
 from backend.worker_status import PENDING
@@ -101,7 +102,13 @@ def get_message_task(conversation_id: int, message_id: int, user: CurrentUser = 
         ))
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
-        return {"id": task.id, "status": task.status, "attempts": task.attempts}
+        result = {"id": task.id, "status": task.status, "attempts": task.attempts}
+        if task.status == "failed":
+            failed = session.scalar(select(WorkerTaskEvent.data).where(
+                WorkerTaskEvent.worker_task_id == task.id, WorkerTaskEvent.type == "task.failed",
+            ).order_by(WorkerTaskEvent.sequence.desc()).limit(1)) or {}
+            result |= {key: failed[key] for key in ("reason", "detail") if failed.get(key)}
+        return result
 
 
 @router.get("/{conversation_id}/messages", response_model=list[MessageResult])

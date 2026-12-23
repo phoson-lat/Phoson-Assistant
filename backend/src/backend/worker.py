@@ -802,8 +802,11 @@ async def process_one(runtime: Any = None, *, timeout: int = DEFAULT_RUN_TIMEOUT
                 chunks.append(resume["text"])
         blocked = await asyncio.to_thread(_blocked, task_id, token)
         if blocked:
-            partial = ("".join(chunks), []) if chunks else None
-            await asyncio.to_thread(_fail, task_id, token, RuntimeError(blocked), reason="blocked", retryable=False, partial=partial)
+            text = "".join(chunks)
+            await asyncio.to_thread(_fail, task_id, token, RuntimeError(blocked), reason="blocked", retryable=False,
+                                    partial=(text, settled))
+            # A pause that landed after the claim left the run stopping, which _fail leaves alone.
+            await asyncio.to_thread(_finish_stopped, task_id, token, text, settled or None)
             return True
         requested: list[dict] = []
         # Text after a tool call is a new paragraph of the stored reply, not a continuation

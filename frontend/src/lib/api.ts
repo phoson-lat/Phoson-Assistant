@@ -294,7 +294,8 @@ export const MAX_ATTACHMENTS = 10
  */
 export type TaskStatus = 'queued' | 'running' | 'cancelling' | 'waiting' | 'done' | 'failed' | 'cancelled'
 
-export type TaskInfo = { id: number; status: TaskStatus; attempts: number }
+// A failed run also says why.
+export type TaskInfo = { id: number; status: TaskStatus; attempts: number; reason?: string; detail?: string }
 
 export const createConversation = (title: string | null) =>
   request<Conversation>('/conversations', { method: 'POST', body: JSON.stringify({ title }) })

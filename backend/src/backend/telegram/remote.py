@@ -175,6 +175,7 @@ def speak(service: Service, text: str, voice: str, speed: float):
         body |= {"model": model.id, "response_format": model.format}
         if model.speed:
             body["speed"] = min(max(speed, model.speed[0]), model.speed[1])
+            tempo = speed / body["speed"]
         else:
             del body["speed"]
             tempo = speed

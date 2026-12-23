@@ -34,10 +34,14 @@ export function SafetySection() {
   }
 
   const amount = limit.trim() === '' ? null : Number(limit)
-  const invalid = amount !== null && !(amount > 0)
+  // The bounds the server accepts; an endless number would be sent as "no limit".
+  const invalid = amount !== null && !(amount >= 0.01 && amount <= 1_000_000)
+  // One change at a time: each reply replaces everything shown.
+  const busy = pause.status === 'saving' || save.status === 'saving'
 
   return (
-    <div className="space-y-5">
+    <fieldset disabled={busy} className="space-y-5">
+      <legend className="sr-only">Autonomy and safety</legend>
       <SettingsCard title="Autonomy & safety">
         <ToggleRow
           id="safety-pause"
@@ -51,7 +55,7 @@ export function SafetySection() {
       <SettingsCard
         title="Monthly spending limit"
         onSubmit={() => {
-          if (invalid) return save.setError('Enter an amount above zero, or leave it empty for no limit.')
+          if (invalid) return save.setError('Enter an amount from 0.01 to 1,000,000, or leave it empty for no limit.')
           save.run(async () => setSaved(await saveSafety({ monthly_limit_usd: amount }))).catch(() => {})
         }}
         dirty={amount !== saved.monthly_limit_usd}
@@ -71,6 +75,6 @@ export function SafetySection() {
         To decide what agents may do without asking, set each tool to Allow, Ask or Deny in{' '}
         <Link to="/tools" className="underline underline-offset-2">Tools</Link>.
       </p>
-    </div>
+    </fieldset>
   )
 }

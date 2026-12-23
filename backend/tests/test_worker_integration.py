@@ -205,6 +205,10 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
                 task = session.scalar(select(WorkerTask).where(WorkerTask.conversation_id == conversation_id))
                 last = session.scalar(select(WorkerTaskEvent).where(WorkerTaskEvent.worker_task_id == task.id)
                                       .order_by(WorkerTaskEvent.sequence.desc()).limit(1))
+                if task.status == "failed":
+                    # A reloaded chat is told why too.
+                    reloaded = self.client.get(f"/conversations/{conversation_id}/messages/{task.message_id}/task").json()
+                    self.assertEqual((reloaded["reason"], reloaded["detail"]), ("blocked", last.data["detail"]))
                 return task.status, last.data
 
         with patch.object(safety_api, "SessionLocal", self.sessions):
@@ -221,6 +225,22 @@ class PostgreSQLWorkerIntegrationTests(unittest.TestCase):
             self.assertEqual(run("four")[0], "done")
             self.assertEqual(self.client.patch("/safety", json={"monthly_limit_usd": 0}).status_code, 422)
         self.assertEqual(Runtime.ran, 2)
+
+    def test_a_pause_that_lands_after_the_claim_ends_the_run(self):
+        from backend import safety, worker
+
+        conversation_id = self.create_conversation()
+        self.post_message(conversation_id)
+
+        def paused_meanwhile(task_id, token):
+            with self.sessions.begin() as session:
+                session.execute(update(WorkerTask).values(status="cancelling"))
+            return safety.PAUSED
+
+        with patch.object(worker, "SessionLocal", self.sessions), patch.object(worker, "_blocked", paused_meanwhile):
+            asyncio.run(worker.process_one(object()))
+        with self.sessions() as session:
+            self.assertEqual(session.scalar(select(WorkerTask.status)), "cancelled")
 
     def test_pausing_stops_what_is_running(self):
         from backend.api import safety as safety_api

@@ -144,6 +144,7 @@ class OutsideServiceTests(unittest.TestCase):
             self.assertAlmostEqual(len(encoded.call_args.args[0]), 16000, delta=2000)  # Sped up here.
             speech.render("Listo.", "es", "F1", 1.5, remote.Service("openrouter", "k", "c/d", voices))
             self.assertEqual(post.call_args.kwargs["json"]["speed"], 1.2)
+            self.assertAlmostEqual(len(encoded.call_args.args[0]), 19200, delta=2000)  # The rest of 1.5x.
 
 
 if __name__ == "__main__":

@@ -13,4 +13,4 @@ class SafetyUpdate(BaseModel):
     """Only what is being changed; a null limit removes it."""
     model_config = ConfigDict(extra="forbid")
     paused: bool | None = None
-    monthly_limit_usd: float | None = Field(default=None, gt=0, le=1_000_000)
+    monthly_limit_usd: float | None = Field(default=None, ge=0.01, le=1_000_000)
