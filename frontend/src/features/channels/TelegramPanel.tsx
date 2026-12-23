@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { AlertTriangle, ExternalLink, Loader2 } from 'lucide-react'
+import { Link } from 'react-router'
 
 import { ChannelIcon } from '@/components/channel-icon'
 import { IconTile, Panel, StatusBadge } from '@/components/page'
@@ -17,7 +18,6 @@ import {
   type TelegramStatus,
 } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
-import { VoiceSettings } from './VoiceSettings'
 
 /*
  * Telegram: the user's own bot from BotFather, linked to their private chat with a
@@ -229,7 +229,9 @@ export function TelegramPanel() {
               </span>
             </p>
           )}
-          {status.voice && <VoiceSettings voice={status.voice} onSaved={saved => setStatus(current => (current?.bot ? { ...current, voice: saved.voice } : current))} />}
+          <p className="mt-3 text-xs text-muted-foreground">
+            Voice notes and spoken replies are set up in <Link to="?settings=voice" className="text-foreground underline underline-offset-2">Settings → Voice</Link>.
+          </p>
           {!status.chat && <LinkChat link={link} onStart={() => void act('link')} busy={busy === 'link'} />}
           {error && (
             <p role="alert" className="mt-3 text-xs text-danger">

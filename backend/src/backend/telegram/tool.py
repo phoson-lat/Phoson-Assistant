@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
-from backend.telegram.voice_settings import MAX_SPEED, MIN_SPEED, REPLY_MODES
+from backend.telegram.voice_settings import MAX_SPEED, MIN_SPEED, REPLY_MODES, settings_to_change
 
 VOICE_REPLIES = "voice_replies"
 
@@ -27,14 +27,12 @@ def voice_replies_tool(user_id: int | None, session_factory=None) -> AgentTool |
         if speed is not None and not (isinstance(speed, (int, float)) and MIN_SPEED <= speed <= MAX_SPEED):
             raise ValueError(f"speed must be between {MIN_SPEED} and {MAX_SPEED}")
         with sessions.begin() as session:
-            bot = session.scalar(select(TelegramBot).where(TelegramBot.user_id == user_id).with_for_update())
-            if bot is None:
-                raise ValueError("No Telegram bot is connected")
+            settings = settings_to_change(session, user_id)
             if mode is not None:
-                bot.voice_replies = mode
+                settings.voice_replies = mode
             if speed is not None:
-                bot.voice_speed = float(speed)
-            return f"Voice replies: {bot.voice_replies}, speed {bot.voice_speed:g}."
+                settings.voice_speed = float(speed)
+            return f"Voice replies: {settings.voice_replies}, speed {settings.voice_speed:g}."
 
     return AgentTool(
         name=VOICE_REPLIES,

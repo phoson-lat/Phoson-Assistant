@@ -19,12 +19,14 @@ from sqlalchemy import select
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
+from backend.models.voice import VoiceSettings
 from backend.telegram import remote, speech, voice
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
 from backend.telegram.files import Refused, fetch, has_file, has_voice, hear
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
+from backend.telegram.voice_settings import settings_of
 
 logger = logging.getLogger(__name__)
 
@@ -105,9 +107,13 @@ class BotListener(threading.Thread):
                 return None
             return bot
 
-    def _transcriber(self, bot: TelegramBot) -> remote.Service | None:
+    def _voice_input(self, bot: TelegramBot) -> tuple[bool, remote.Service | None]:
+        """Whether voice notes are understood, and the outside service that transcribes them."""
         with self._sessions() as session:
-            return remote.service_for(session, bot, bot.transcriber, bot.transcription_model)
+            settings = settings_of(session, bot.user_id)
+            if not settings.voice_input:
+                return False, None
+            return True, remote.service_for(session, settings, settings.transcriber, settings.transcription_model)
 
     def _stamp(self) -> None:
         with self._sessions.begin() as session:
@@ -148,8 +154,9 @@ class BotListener(threading.Thread):
             message = update.get("message") or {}
             files = []
             linked = self._linked_bot(message) if has_voice(message) or has_file(message) else None
-            if linked is not None and has_voice(message) and not linked.voice_input:
-                files = [Refused("Voice notes are turned off. Turn them on in Channels, or write it.")]
+            understands, transcriber = self._voice_input(linked) if linked is not None and has_voice(message) else (True, None)
+            if not understands:
+                files = [Refused("Voice notes are turned off. Turn them on in Settings, or write it.")]
             elif linked is not None:
                 with self._alive():
                     if has_voice(message):
@@ -157,7 +164,7 @@ class BotListener(threading.Thread):
                             api.send_chat_action((message.get("chat") or {}).get("id"))
                         except TelegramError:
                             pass
-                        files = [hear(api, message, self._transcriber(linked) if linked else None)]
+                        files = [hear(api, message, transcriber)]
                     else:
                         fetched = fetch(api, message)
                         files = [fetched] if fetched is not None else []
@@ -200,7 +207,8 @@ class BotListener(threading.Thread):
 def preload_voice(sessions=None) -> None:
     """Models already downloaded are loaded at start, when some bot still uses voice."""
     with (sessions or SessionLocal)() as session:
-        bots = session.execute(select(TelegramBot.voice_input, TelegramBot.voice_replies, TelegramBot.transcriber, TelegramBot.speaker)).all()
+        chosen = [settings_of(session, user_id) for user_id in session.scalars(select(TelegramBot.user_id))]
+    bots = [(s.voice_input, s.voice_replies, s.transcriber, s.speaker) for s in chosen]
     try:
         if any(understands and transcriber == "local" for understands, _, transcriber, _ in bots):
             voice.preload()

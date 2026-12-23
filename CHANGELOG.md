@@ -2,6 +2,14 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.14] - 2026-12-23
+
+### Changed
+- Voice settings moved from the Telegram card to Settings → Voice. They apply to the web chat and Telegram, can be changed without a Telegram bot and are kept when the bot is disconnected. Current choices are carried over.
+
+### Fixed
+- Dictation in the web chat used the default transcription model instead of the one chosen.
+
 ## [0.1.13] - 2026-12-23
 
 ### Added

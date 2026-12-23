@@ -17,6 +17,7 @@ from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramDelivery
 from backend.telegram import notices, speech
 from backend.telegram.files import IncomingFile, Refused, Transcript, store
+from backend.telegram.voice_settings import settings_of
 
 from backend.models.conversation import Conversation, Message
 from backend.models.telegram import TelegramBot
@@ -189,7 +190,8 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
     if note and speech.speaks(note.language):
         payload["voice"] = note.language  # The language it was asked in.
-    if bot.voice_replies == "always" or (bot.voice_replies == "when_spoken" and "voice" in payload):
+    replies = settings_of(session, bot.user_id).voice_replies
+    if replies == "always" or (replies == "when_spoken" and "voice" in payload):
         payload["aloud"] = True  # The agent is told to answer briefly.
     # The microphone tells the agent, and the web app, that the words were transcribed.
     user_message, _ = enqueue_message(session, conversation.id, "\n\n".join(filter(None, [f"🎤 {spoken}", written])) if spoken else text, payload=payload)
