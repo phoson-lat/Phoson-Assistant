@@ -720,7 +720,14 @@ export type TelegramVoice = {
   voice_es: string
   voice_en: string
   speed: number
+  transcriber: 'local' | 'openrouter' | 'groq'
+  speaker: 'local' | 'openrouter'
+  openrouter: boolean
+  groq_key: boolean
 }
+
+// What can be changed; a Groq key is only ever sent, never read back.
+export type TelegramVoiceChange = Partial<Omit<TelegramVoice, 'openrouter' | 'groq_key'>> & { groq_key?: string }
 
 export type TelegramLink = { url: string; expires_at: string }
 
@@ -728,7 +735,7 @@ export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/t
 
 export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
 
-export const setTelegramVoice = (change: Partial<TelegramVoice>) => request<TelegramStatus>('/telegram/voice', { method: 'PATCH', body: JSON.stringify(change) })
+export const setTelegramVoice = (change: TelegramVoiceChange) => request<TelegramStatus>('/telegram/voice', { method: 'PATCH', body: JSON.stringify(change) })
 
 export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
 

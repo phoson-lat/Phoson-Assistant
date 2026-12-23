@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 
 from backend.api.attachments import MAX_ATTACHMENT_BYTES, attachments_dir, safe_filename
 from backend.models.attachment import MessageAttachment
-from backend.telegram import voice
+from backend.telegram import remote, speech, voice
 from backend.telegram.client import BotApi, TelegramError
 
 logger = logging.getLogger(__name__)
@@ -75,8 +75,8 @@ def has_voice(message: dict) -> bool:
     return isinstance(note, dict) and bool(note.get("file_id"))
 
 
-def hear(api: BotApi, message: dict) -> Transcript | Refused:
-    """Download a voice note and transcribe it."""
+def hear(api: BotApi, message: dict, service: remote.Service | None = None) -> Transcript | Refused:
+    """Download a voice note and transcribe it, with the chosen service or on this server."""
     note = message["voice"]
     seconds, size = note.get("duration"), note.get("file_size")
     too_long = Refused(f"That voice note is longer than {voice.MAX_SECONDS // 60} minutes, the most I can take.")
@@ -91,14 +91,25 @@ def hear(api: BotApi, message: dict) -> Transcript | Refused:
         return Refused("I could not download that voice note from Telegram. Try sending it again.")
     try:
         started = time.monotonic()
-        text, language = voice.transcribe(data)
-        logger.info("Voice note transcribed in %.1f s (%s, %s s of audio)", time.monotonic() - started, language, seconds)
+        text, language, by = _transcribe(data, service)
+        logger.info("Voice note transcribed in %.1f s by %s (%s, %s s of audio)", time.monotonic() - started, by, language, seconds)
     except voice.TooLong:
         return too_long
     except Exception:  # noqa: BLE001 - a missing model or bad audio must not stop the bot
         logger.exception("Could not transcribe a voice note")
         return Refused("I could not transcribe that voice note. Try again, or write it.")
     return Transcript(text, language) if text else Refused("I could not hear any words in that voice note.")
+
+
+def _transcribe(data: bytes, service: remote.Service | None) -> tuple[str, str, str]:
+    """(text, language, who did it); this server takes over when the service fails."""
+    if service is not None:
+        try:
+            text, language = remote.transcribe(service, data)
+            return text, language or speech.language_of(text), service.name
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("%s could not transcribe a voice note (%s); using the local model", service.name, exc)
+    return (*voice.transcribe(data), "this server")
 
 
 def fetch(api: BotApi, message: dict) -> IncomingFile | Refused | None:

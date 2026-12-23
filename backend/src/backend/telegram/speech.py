@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import os
 import re
 import tempfile
@@ -16,7 +17,10 @@ from pathlib import Path
 
 import httpx
 
+from backend.telegram import remote
 from backend.telegram.format import segments
+
+logger = logging.getLogger(__name__)
 
 LANGUAGES = ("es", "en")
 # About a minute of speech. Longer replies are for reading: they are only written.
@@ -156,11 +160,24 @@ def _ogg_opus(samples, rate: int) -> bytes:
     return output.getvalue()
 
 
-def synthesize(text: str, language: str, voice: str, speed: float) -> bytes | None:
+def _remote_voice(language: str, voice: str) -> str:
+    """The services speak with Kokoro: English voices are the same, Spanish ones follow the gender chosen."""
+    if language == "en":
+        return voice
+    return "em_alex" if voice.startswith("M") else "ef_dora"
+
+
+def synthesize(text: str, language: str, voice: str, speed: float,
+               service: remote.Service | None = None) -> bytes | None:
     """The reply as a voice note; None when it is not worth saying aloud."""
     said = speakable(text)
     if not speaks(language) or not worth_saying(text, said):
         return None
+    if service is not None:
+        try:
+            return _ogg_opus(*remote.speak(service, said, _remote_voice(language, voice), speed))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("%s could not make a voice reply (%s); using the local model", service.name, exc)
     with _lock:
         samples, rate = (_spanish if language == "es" else _english)(said, voice, speed)
     return _ogg_opus(samples, rate)

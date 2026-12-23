@@ -33,6 +33,11 @@ class TelegramVoice(BaseModel):
     voice_es: str
     voice_en: str
     speed: float
+    transcriber: Literal["local", "openrouter", "groq"]
+    speaker: Literal["local", "openrouter"]
+    # Whether each service can be chosen; keys are never sent back.
+    openrouter: bool
+    groq_key: bool
 
 
 class TelegramVoiceUpdate(BaseModel):
@@ -43,6 +48,10 @@ class TelegramVoiceUpdate(BaseModel):
     voice_es: str | None = None
     voice_en: str | None = None
     speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+    transcriber: Literal["local", "openrouter", "groq"] | None = None
+    speaker: Literal["local", "openrouter"] | None = None
+    # A new key; an empty one removes the saved key.
+    groq_key: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def known_voices(self):

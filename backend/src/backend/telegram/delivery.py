@@ -37,7 +37,7 @@ from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.tasks.cancel import streamed_text
 from backend.telegram import format as tg_format
-from backend.telegram import notices, speech
+from backend.telegram import notices, remote, speech
 from backend.telegram.chat import CHANNEL, approval_context
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.files import send_file
@@ -65,7 +65,7 @@ class Outgoing:
     attachment: MessageAttachment | None = None
     # Sends a run's text before its files: (run id, 0 for text, 1 for files, file id).
     order: tuple = ()
-    # How to also say the text, once it is sent: (language, voice, speed).
+    # How to also say the text, once it is sent: (language, voice, speed, service or None).
     speak: tuple = ()
 
 
@@ -100,16 +100,18 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
         query = query.where(WorkerTask.created_at >= bot.linked_at)
     tasks = session.scalars(query.order_by(WorkerTask.id).limit(BATCH)).all()
     out = []
+    service = remote.service_for(session, bot, bot.speaker) if tasks else None
     for task in tasks:
         text = reply_text(session, task)
         message = session.get(Message, task.message_id)
         out.append(Outgoing(f"reply:{task.id}", text, order=(task.id, 0, 0),
-                            speak=spoken_as(bot, task, text, message.content if message else "")))
+                            speak=spoken_as(bot, task, text, message.content if message else "", service)))
     return out
 
 
-def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "") -> tuple:
-    """(language, voice, speed) for a reply to be read aloud, by the settings as they are now."""
+def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "",
+              service: remote.Service | None = None) -> tuple:
+    """(language, voice, speed, service) for a reply to be read aloud, by the settings as they are now."""
     asked = str(task.payload.get("voice") or "")
     if task.status != "done" or text == NO_TEXT or bot.voice_replies == "never" or (
             bot.voice_replies != "always" and not asked):
@@ -117,7 +119,7 @@ def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "") 
     language = asked or speech.language_of(text, written)
     if not speech.speaks(language):
         return ()
-    return language, bot.voice_es if language == "es" else bot.voice_en, bot.voice_speed
+    return language, bot.voice_es if language == "es" else bot.voice_en, bot.voice_speed, service
 
 
 def _not_sent(bot: TelegramBot, key):

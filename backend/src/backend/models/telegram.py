@@ -37,6 +37,10 @@ class TelegramBot(Base):
     voice_es: Mapped[str] = mapped_column(String(24), nullable=False, default="F1", server_default="F1")
     voice_en: Mapped[str] = mapped_column(String(24), nullable=False, default="af_heart", server_default="af_heart")
     voice_speed: Mapped[float] = mapped_column(Float, nullable=False, default=1.15, server_default="1.15")
+    # Who transcribes and speaks: "local" or an outside service (telegram/remote.py).
+    transcriber: Mapped[str] = mapped_column(String(12), nullable=False, default="local", server_default="local")
+    speaker: Mapped[str] = mapped_column(String(12), nullable=False, default="local", server_default="local")
+    groq_key_encrypted: Mapped[str | None] = mapped_column(Text)
     # When the listener last heard from Telegram for this bot.
     polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

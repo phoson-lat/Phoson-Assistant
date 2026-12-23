@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { Switch } from '@/components/ui/switch'
-import { ApiError, setTelegramVoice, type TelegramStatus, type TelegramVoice } from '@/lib/api'
+import { ApiError, setTelegramVoice, type TelegramStatus, type TelegramVoice, type TelegramVoiceChange } from '@/lib/api'
 
 const SPANISH = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']
 const ENGLISH: [string, string][] = [
@@ -34,12 +34,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSaved: (status: TelegramStatus) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Groq was picked but has no key yet: ask for it before switching.
+  const [askingKey, setAskingKey] = useState(false)
+  const [key, setKey] = useState('')
 
-  async function save(change: Partial<TelegramVoice>) {
+  async function save(change: TelegramVoiceChange) {
     setBusy(true)
     setError('')
     try {
       onSaved(await setTelegramVoice(change))
+      setAskingKey(false)
+      setKey('')
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not save the voice settings.')
     } finally {
@@ -58,9 +63,38 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
       <Row label="Understand voice notes">
         <Switch checked={voice.input} onCheckedChange={input => void save({ input })} aria-label="Understand voice notes" />
       </Row>
+      <Row label="Transcribe with">
+        <select className={select} value={askingKey ? 'groq' : voice.transcriber} onChange={event => {
+          const transcriber = event.target.value as TelegramVoice['transcriber']
+          if (transcriber === 'groq' && !voice.groq_key) setAskingKey(true)
+          else { setAskingKey(false); void save({ transcriber }) }
+        }}>
+          <option value="local">This server</option>
+          <option value="openrouter" disabled={!voice.openrouter}>OpenRouter</option>
+          <option value="groq">Groq</option>
+        </select>
+      </Row>
+      {askingKey && (
+        <div className="flex flex-wrap items-center justify-end gap-2 py-1">
+          <input type="password" aria-label="Groq API key" autoComplete="off" placeholder="gsk_…" value={key}
+            onChange={event => setKey(event.target.value)} className={`${select} min-w-0 flex-1`} />
+          <button type="button" className={select} disabled={!key.trim()} onClick={() => void save({ groq_key: key.trim(), transcriber: 'groq' })}>Save key</button>
+        </div>
+      )}
+      {voice.groq_key && (
+        <div className="flex justify-end">
+          <button type="button" className="text-[0.7rem] text-muted-foreground underline" onClick={() => void save({ groq_key: '' })}>Remove Groq key</button>
+        </div>
+      )}
       <Row label="Reply with audio">
         <select className={select} value={voice.replies} onChange={event => void save({ replies: event.target.value as TelegramVoice['replies'] })}>
           {REPLIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </Row>
+      <Row label="Speak with">
+        <select className={select} disabled={silent} value={voice.speaker} onChange={event => void save({ speaker: event.target.value as TelegramVoice['speaker'] })}>
+          <option value="local">This server</option>
+          <option value="openrouter" disabled={!voice.openrouter}>OpenRouter</option>
         </select>
       </Row>
       <Row label="Spanish voice">
@@ -78,6 +112,11 @@ export function VoiceSettings({ voice, onSaved }: { voice: TelegramVoice; onSave
           {speeds.map(speed => <option key={speed} value={speed}>{speed === 1 ? '1× (natural)' : `${speed}×`}</option>)}
         </select>
       </Row>
+      <p className="mb-1 text-[0.7rem] text-muted-foreground">
+        OpenRouter and Groq are faster on small servers, but your audio or the reply text is sent to them, and they may charge you.
+        If they fail, this server does the work.{!voice.openrouter && ' To use OpenRouter, add its connection in Models.'}
+        {voice.speaker === 'openrouter' && ' OpenRouter speaks Spanish with its own voices, male or female as chosen above.'}
+      </p>
       <p className="text-[0.7rem] text-muted-foreground">Long replies, and ones that are mostly code or tables, are only written. You can also ask your agent to change this.</p>
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
     </fieldset>

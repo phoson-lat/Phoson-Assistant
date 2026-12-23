@@ -59,7 +59,7 @@ describe('ChannelsPage', () => {
   })
 
   it('saves each voice setting as it is changed', async () => {
-    const voice = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15 }
+    const voice = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15, transcriber: 'local', speaker: 'local', openrouter: false, groq_key: false }
     const status = { bot: BOT, chat: null, listening: true }
     const fetchMock = mockServer({
       'GET /api/telegram': ok({ ...status, voice }),
@@ -70,6 +70,23 @@ describe('ChannelsPage', () => {
     await waitFor(() => expect(screen.getByLabelText('Speaking speed')).toHaveValue('1.3'))
     const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ speed: 1.3 })
+  })
+
+  it('asks for a Groq key before transcribing with Groq', async () => {
+    const voice = { input: true, replies: 'when_spoken', voice_es: 'F1', voice_en: 'af_heart', speed: 1.15, transcriber: 'local', speaker: 'local', openrouter: false, groq_key: false }
+    const status = { bot: BOT, chat: null, listening: true }
+    const fetchMock = mockServer({
+      'GET /api/telegram': ok({ ...status, voice }),
+      'PATCH /api/telegram/voice': ok({ ...status, voice: { ...voice, transcriber: 'groq', groq_key: true } }),
+    })
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('Transcribe with'), { target: { value: 'groq' } })
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+    fireEvent.change(screen.getByLabelText('Groq API key'), { target: { value: ' gsk_test ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
+    expect(await screen.findByRole('button', { name: 'Remove Groq key' })).toBeInTheDocument()
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ groq_key: 'gsk_test', transcriber: 'groq' })
   })
 
   it('links the chat with a one-time link and shows it once Start is pressed', async () => {
