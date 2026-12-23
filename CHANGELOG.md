@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.9] - 2026-12-22
 
 ### Added
 - Tool calls of known services show their logo, and ClickUp, Jira and Confluence have theirs.
