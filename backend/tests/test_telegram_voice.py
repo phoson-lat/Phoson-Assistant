@@ -2,11 +2,12 @@
 import sys
 import unittest
 from pathlib import Path
+import httpx
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from backend.telegram import files, speech, voice
+from backend.telegram import files, remote, speech, voice
 
 
 class Api:
@@ -59,6 +60,33 @@ class SpokenReplyTests(unittest.TestCase):
         self.assertIsNone(speech.synthesize("Bonjour", "fr", "F1", 1.0))
         with patch.dict("os.environ", {"PHOSON_TTS": "off"}):
             self.assertFalse(speech.speaks("es"))
+
+
+class OutsideServiceTests(unittest.TestCase):
+    def test_transcription_asks_the_service_and_reads_the_language(self):
+        reply = httpx.Response(200, json={"text": " Hola ", "language": "Spanish"}, request=httpx.Request("POST", "https://x"))
+        with patch.object(remote.httpx, "post", return_value=reply) as post:
+            self.assertEqual(remote.transcribe(remote.Service("groq", "k"), b"ogg"), ("Hola", "es"))
+        self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/audio/transcriptions")
+        self.assertEqual(post.call_args.kwargs["data"]["model"], "whisper-large-v3-turbo")
+
+    def test_this_server_takes_over_when_the_service_fails(self):
+        service = remote.Service("openrouter", "secret")
+        self.assertNotIn("secret", repr(service))
+        with patch.object(remote, "transcribe", side_effect=RuntimeError("down")), \
+                patch.object(files.voice, "transcribe", return_value=("hi", "en")):
+            self.assertEqual(files._transcribe(b"x", service), ("hi", "en", "this server"))
+        with patch.object(remote, "speak", side_effect=RuntimeError("down")), \
+                patch.object(speech, "_spanish", return_value=([0.0], 24000)) as local, \
+                patch.object(speech, "_ogg_opus", return_value=b"ogg"):
+            self.assertEqual(speech.synthesize("Listo.", "es", "M1", 1.2, service), b"ogg")
+        local.assert_called_once_with("Listo.", "M1", 1.2)
+
+    def test_the_service_speaks_spanish_with_the_gender_chosen(self):
+        with patch.object(remote, "speak", return_value=([0.0], 24000)) as speak, \
+                patch.object(speech, "_ogg_opus", return_value=b"ogg"):
+            speech.synthesize("Listo.", "es", "M3", 1.2, remote.Service("openrouter", "k"))
+        self.assertEqual(speak.call_args.args[2], "em_alex")
 
 
 if __name__ == "__main__":

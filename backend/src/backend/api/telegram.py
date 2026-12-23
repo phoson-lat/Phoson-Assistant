@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from backend.github.app import encrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
 from backend.schemas.auth import CurrentUser
+from backend.telegram import remote
 from backend.schemas.telegram import TelegramBotUpdate, TelegramBotView, TelegramChatView, TelegramLinkView, TelegramStatus, TelegramVoice, TelegramVoiceUpdate
 from backend.telegram.client import BotApi, TelegramError, valid_token
 from backend.telegram.linking import link_url, new_link_code
@@ -29,7 +31,7 @@ def _owned(session: Session, user_id: int, *, for_update: bool = False) -> Teleg
     return session.scalar(query.with_for_update() if for_update else query)
 
 
-def _status(bot: TelegramBot | None) -> TelegramStatus:
+def _status(session: Session, bot: TelegramBot | None) -> TelegramStatus:
     if bot is None:
         return TelegramStatus(bot=None, chat=None, listening=False)
     return TelegramStatus(
@@ -38,14 +40,16 @@ def _status(bot: TelegramBot | None) -> TelegramStatus:
         if bot.chat_id is not None and bot.linked_at is not None else None,
         listening=bot.polled_at is not None and datetime.now(UTC) - bot.polled_at < LISTENING_WINDOW,
         voice=TelegramVoice(input=bot.voice_input, replies=bot.voice_replies, voice_es=bot.voice_es,
-                            voice_en=bot.voice_en, speed=bot.voice_speed),
+                            voice_en=bot.voice_en, speed=bot.voice_speed, transcriber=bot.transcriber, speaker=bot.speaker,
+                            openrouter=remote.openrouter_connection(session, bot.user_id) is not None,
+                            groq_key=bool(bot.groq_key_encrypted)),
     )
 
 
 @router.get("", response_model=TelegramStatus)
 def get_status(user: CurrentUser = Depends(current_user)):
     with SessionLocal() as session:
-        return _status(_owned(session, user.id))
+        return _status(session, _owned(session, user.id))
 
 
 @router.put("/bot", response_model=TelegramStatus)
@@ -79,21 +83,42 @@ def connect_bot(payload: TelegramBotUpdate, user: CurrentUser = Depends(current_
         bot.name = str(me.get("first_name") or me["username"])[:200]
         bot.token_encrypted = encrypt(payload.token)
         session.flush()
-        return _status(bot)
+        return _status(session, bot)
+
+
+def _check_groq_key(key: str) -> None:
+    try:
+        works = remote.key_works(remote.Service("groq", key))
+    except (httpx.HTTPError, UnicodeError, ValueError):
+        raise HTTPException(status_code=502, detail="Could not reach Groq to check the key. Try again.") from None
+    if not works:
+        raise HTTPException(status_code=400, detail="Groq rejected this key.")
 
 
 @router.patch("/voice", response_model=TelegramStatus)
 def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_user)):
+    key = (payload.groq_key or "").strip()
+    if key:
+        _check_groq_key(key)
     with SessionLocal.begin() as session:
         bot = _owned(session, user.id, for_update=True)
         if bot is None:
             raise HTTPException(status_code=404, detail="Connect a Telegram bot first.")
         columns = {"input": "voice_input", "replies": "voice_replies", "speed": "voice_speed",
-                   "voice_es": "voice_es", "voice_en": "voice_en"}
-        for name, value in payload.model_dump(exclude_none=True).items():
+                   "voice_es": "voice_es", "voice_en": "voice_en",
+                   "transcriber": "transcriber", "speaker": "speaker"}
+        if payload.groq_key is not None:
+            bot.groq_key_encrypted = encrypt(key) if key else None
+            if not key and bot.transcriber == "groq":
+                bot.transcriber = "local"
+        if payload.transcriber == "groq" and not bot.groq_key_encrypted:
+            raise HTTPException(status_code=400, detail="Add a Groq API key first.")
+        if "openrouter" in (payload.transcriber, payload.speaker) and remote.openrouter_connection(session, user.id) is None:
+            raise HTTPException(status_code=400, detail="Add an OpenRouter connection in Models first.")
+        for name, value in payload.model_dump(exclude_none=True, exclude={"groq_key"}).items():
             setattr(bot, columns[name], value)
         session.flush()
-        return _status(bot)
+        return _status(session, bot)
 
 
 @router.post("/link", response_model=TelegramLinkView)
@@ -115,7 +140,7 @@ def unlink_chat(user: CurrentUser = Depends(current_user)):
         bot.chat_id = bot.chat_name = bot.linked_at = None
         bot.link_code_digest = bot.link_code_expires_at = None
         session.flush()
-        return _status(bot)
+        return _status(session, bot)
 
 
 @router.delete("", status_code=204)

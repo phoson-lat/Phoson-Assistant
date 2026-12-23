@@ -1,6 +1,6 @@
 """Voice notes, transcribed on this server with Whisper (faster-whisper).
 
-The audio is never sent anywhere. The model is downloaded once, on the first voice note,
+The audio stays here unless the user picks an outside service (remote.py). The model is downloaded once, on the first voice note,
 into PHOSON_MODELS_DIR; PHOSON_WHISPER_MODEL picks its size (tiny, base, small, medium).
 """
 from __future__ import annotations

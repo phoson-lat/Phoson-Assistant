@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.12] - 2026-12-23
+
+### Added
+- Voice notes can be transcribed with OpenRouter or Groq, and replies spoken with OpenRouter, chosen on the Telegram card. This server stays the default and takes over if the service fails. Audio and reply text are sent to the service chosen.
+
 ## [0.1.11] - 2026-12-23
 
 ### Added

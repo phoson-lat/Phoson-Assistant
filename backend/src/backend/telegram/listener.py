@@ -19,7 +19,7 @@ from sqlalchemy import select
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.telegram import TelegramBot
-from backend.telegram import speech, voice
+from backend.telegram import remote, speech, voice
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
@@ -105,6 +105,10 @@ class BotListener(threading.Thread):
                 return None
             return bot
 
+    def _transcriber(self, bot: TelegramBot) -> remote.Service | None:
+        with self._sessions() as session:
+            return remote.service_for(session, bot, bot.transcriber)
+
     def _stamp(self) -> None:
         with self._sessions.begin() as session:
             bot = session.get(TelegramBot, self.bot_row_id)
@@ -153,7 +157,7 @@ class BotListener(threading.Thread):
                             api.send_chat_action((message.get("chat") or {}).get("id"))
                         except TelegramError:
                             pass
-                        files = [hear(api, message)]
+                        files = [hear(api, message, self._transcriber(linked) if linked else None)]
                     else:
                         fetched = fetch(api, message)
                         files = [fetched] if fetched is not None else []
@@ -196,11 +200,11 @@ class BotListener(threading.Thread):
 def preload_voice(sessions=None) -> None:
     """Models already downloaded are loaded at start, when some bot still uses voice."""
     with (sessions or SessionLocal)() as session:
-        bots = session.execute(select(TelegramBot.voice_input, TelegramBot.voice_replies)).all()
+        bots = session.execute(select(TelegramBot.voice_input, TelegramBot.voice_replies, TelegramBot.transcriber, TelegramBot.speaker)).all()
     try:
-        if any(understands for understands, _ in bots):
+        if any(understands and transcriber == "local" for understands, _, transcriber, _ in bots):
             voice.preload()
-        if any(replies != "never" for _, replies in bots):
+        if any(replies != "never" and speaker == "local" for _, replies, _, speaker in bots):
             speech.preload()
     except Exception:  # noqa: BLE001 - they load again on first use
         logger.warning("Could not load the voice models ahead of time", exc_info=True)

@@ -266,18 +266,20 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         from backend.telegram.tool import voice_replies_tool
         row_id = self.linked_bot()
         self.assertEqual(self.client.get("/telegram").json()["voice"],
-                         {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15})
+                         {"input": True, "replies": "when_spoken", "voice_es": "F1", "voice_en": "af_heart", "speed": 1.15,
+                          "transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False})
+        unchosen = {"transcriber": "local", "speaker": "local", "openrouter": False, "groq_key": False}
         chosen = {"input": False, "replies": "always", "voice_es": "M2", "voice_en": "bm_george", "speed": 1.4}
-        self.assertEqual(self.client.patch("/telegram/voice", json=chosen).json()["voice"], chosen)
+        self.assertEqual(self.client.patch("/telegram/voice", json=chosen).json()["voice"], {**chosen, **unchosen})
         # One setting at a time: the others stay as they are now.
-        self.assertEqual(self.client.patch("/telegram/voice", json={"voice_es": "F3"}).json()["voice"], {**chosen, "voice_es": "F3"})
+        self.assertEqual(self.client.patch("/telegram/voice", json={"voice_es": "F3"}).json()["voice"], {**chosen, **unchosen, "voice_es": "F3"})
         self.client.patch("/telegram/voice", json={"voice_es": "M2"})
         self.assertEqual(self.client.patch("/telegram/voice", json={"voice_es": "zz"}).status_code, 422)
         self.assertEqual(self.client.patch("/telegram/voice", json={"speed": 9}).status_code, 422)
         written = WorkerTask(status="done", payload={"channel": "telegram"})
         with self.sessions() as session:
             bot = session.get(TelegramBot, row_id)
-            self.assertEqual(spoken_as(bot, written, "Ya está el reporte."), ("es", "M2", 1.4))
+            self.assertEqual(spoken_as(bot, written, "Ya está el reporte."), ("es", "M2", 1.4, None))
         tool = voice_replies_tool(self.user_id, self.sessions)
         self.assertIn("never", tool.handler({"replies": "never", "speed": 1.2}))
         with self.sessions() as session:
@@ -286,6 +288,38 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertEqual(spoken_as(bot, written, "Ya está."), ())
         with self.assertRaises(ValueError):
             tool.handler({"speed": 5})
+
+    def test_outside_services_are_chosen_only_with_a_key(self):
+        from cryptography.fernet import Fernet
+        from backend.models.provider_connection import ProviderConnection
+        from backend.telegram import remote
+        row_id = self.linked_bot()
+        patch_voice = lambda body: self.client.patch("/telegram/voice", json=body)
+        self.assertEqual(patch_voice({"transcriber": "groq"}).status_code, 400)
+        self.assertEqual(patch_voice({"speaker": "openrouter"}).status_code, 400)
+        self.assertEqual(patch_voice({"speaker": "groq"}).status_code, 422)
+        with patch.object(remote, "key_works", return_value=False):
+            self.assertEqual(patch_voice({"groq_key": "gsk_bad", "transcriber": "groq"}).status_code, 400)
+        with patch.object(remote, "key_works", return_value=True):
+            saved = patch_voice({"groq_key": "gsk_good", "transcriber": "groq"})
+        self.assertNotIn("gsk_good", saved.text)
+        self.assertEqual((saved.json()["voice"]["transcriber"], saved.json()["voice"]["groq_key"]), ("groq", True))
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            self.assertNotIn("gsk_good", bot.groq_key_encrypted)
+            self.assertEqual(remote.service_for(session, bot, "groq"), remote.Service("groq", "gsk_good"))
+        removed = patch_voice({"groq_key": ""}).json()["voice"]
+        self.assertEqual((removed["transcriber"], removed["groq_key"]), ("local", False))
+        key = Fernet(os.environ["PHOSON_CREDENTIAL_KEY"].encode())
+        with self.sessions.begin() as session:
+            session.add(ProviderConnection(user_id=self.user_id, name="OpenRouter", provider="openrouter",
+                                           base_url="https://openrouter.ai/api/v1",
+                                           encrypted_api_key=key.encrypt(b"sk-or-test").decode()))
+        chosen = patch_voice({"transcriber": "openrouter", "speaker": "openrouter"}).json()["voice"]
+        self.assertEqual((chosen["openrouter"], chosen["speaker"]), (True, "openrouter"))
+        with self.sessions() as session:
+            bot = session.get(TelegramBot, row_id)
+            self.assertEqual(remote.service_for(session, bot, bot.speaker).key, "sk-or-test")
 
     def test_a_reply_to_a_voice_note_is_also_said(self):
         from backend.telegram import speech
@@ -314,7 +348,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
         release = threading.Event()
 
-        def slow(text, language, voice, speed):
+        def slow(text, language, voice, speed, service):
             release.wait(10)
             return b"ogg"
 
@@ -325,7 +359,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.assertNotIn((42, "<voice>"), FakeApi.sent)
             release.set()
             deliverer.voices.shutdown(wait=True)
-        synthesize.assert_called_once_with("All green.", "en", "af_heart", 1.15)
+        synthesize.assert_called_once_with("All green.", "en", "af_heart", 1.15, None)
         self.assertEqual(FakeApi.sent, [(42, "All green."), (42, "<record_voice>"), (42, "<voice>")])
 
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
