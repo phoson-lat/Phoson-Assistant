@@ -15,7 +15,7 @@ from backend.models.agent import Agent
 from backend.models.approval import Approval
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramDelivery
-from backend.telegram import notices
+from backend.telegram import notices, speech
 from backend.telegram.files import IncomingFile, Refused, Transcript, store
 
 from backend.models.conversation import Conversation, Message
@@ -144,7 +144,8 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     text = (message.get("text") or message.get("caption") or "").strip()
     refused = [item.reason for item in files if isinstance(item, Refused)]
     incoming = [item for item in files if isinstance(item, IncomingFile)]
-    spoken = next((item.text for item in files if isinstance(item, Transcript)), "")
+    note = next((item for item in files if isinstance(item, Transcript)), None)
+    spoken = note.text if note else ""
     written, text = text, spoken or text
     # Shown back, so a word misheard is noticed.
     heard = _shown_back(chat_id, spoken)
@@ -186,6 +187,8 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     if waiting >= MAX_WAITING:
         return [Reply(chat_id, BUSY)]
     payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
+    if note and speech.speaks(note.language):
+        payload["voice"] = note.language  # Asked aloud, answered aloud too.
     # The microphone tells the agent, and the web app, that the words were transcribed.
     user_message, _ = enqueue_message(session, conversation.id, "\n\n".join(filter(None, [f"🎤 {spoken}", written])) if spoken else text, payload=payload)
     for item in incoming:

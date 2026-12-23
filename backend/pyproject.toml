@@ -23,6 +23,9 @@ dependencies = [
     "httpx>=0.28.0",
     "croniter>=7.0.0",
     "faster-whisper>=1.2.1",
+    # Voice replies: Kokoro (English) and Supertonic (Spanish).
+    "kokoro-onnx>=0.6.1",
+    "supertonic>=1.0",
     # faster-whisper 1.2 passes an argument that newer PyAV releases no longer accept.
     "av>=11,<17",
 ]

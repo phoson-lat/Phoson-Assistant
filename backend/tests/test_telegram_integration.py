@@ -83,6 +83,9 @@ class FakeApi:
     def send_chat_action(self, chat_id, action="typing"):
         self.sent.append((chat_id, f"<{action}>"))
 
+    def send_voice(self, chat_id, data):
+        self.sent.append((chat_id, "<voice>"))
+
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
 @patch.dict("os.environ", KEY)
@@ -256,6 +259,29 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         self.assertTrue(all(len(reply.text) <= 4000 for reply in replies))
         with self.sessions() as session:
             self.assertEqual(session.query(Message).one().content, f"🎤 {spoken}\n\nAbout the API")
+
+    def test_a_reply_to_a_voice_note_is_also_said(self):
+        from backend.telegram import speech
+        from backend.telegram.delivery import Deliverer
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v"}}}
+        process_update(row_id, update, sessions=self.sessions, files=[Transcript("status?", "en")])
+        with self.sessions.begin() as session:
+            task = session.query(WorkerTask).one()
+            self.assertEqual(task.payload, {"channel": "telegram", "voice": "en"})
+            task.status, task.attempts = "done", 1
+            session.add(WorkerTaskEvent(worker_task_id=task.id, sequence=1, attempt=1, type="assistant.completed",
+                                        data={"content": "All green."}))
+        FakeApi.sent = []
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        with patch.object(speech, "synthesize", return_value=b"ogg") as synthesize:
+            deliverer.deliver_once()
+            deliverer.deliver_once()
+        synthesize.assert_called_once_with("All green.", "en")
+        self.assertEqual(FakeApi.sent, [(42, "All green."), (42, "<record_voice>"), (42, "<voice>")])
 
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
         from backend.telegram.delivery import Deliverer

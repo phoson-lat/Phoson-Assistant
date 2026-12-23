@@ -40,6 +40,7 @@ class IncomingFile:
 class Transcript:
     """What the user said in a voice note."""
     text: str
+    language: str = ""
 
 
 @dataclass
@@ -88,13 +89,13 @@ def hear(api: BotApi, message: dict) -> Transcript | Refused:
         logger.warning("Could not download a Telegram voice note: %s", exc)
         return Refused("I could not download that voice note from Telegram. Try sending it again.")
     try:
-        text = voice.transcribe(data)
+        text, language = voice.transcribe(data)
     except voice.TooLong:
         return too_long
     except Exception:  # noqa: BLE001 - a missing model or bad audio must not stop the bot
         logger.exception("Could not transcribe a voice note")
         return Refused("I could not transcribe that voice note. Try again, or write it.")
-    return Transcript(text) if text else Refused("I could not hear any words in that voice note.")
+    return Transcript(text, language) if text else Refused("I could not hear any words in that voice note.")
 
 
 def fetch(api: BotApi, message: dict) -> IncomingFile | Refused | None:

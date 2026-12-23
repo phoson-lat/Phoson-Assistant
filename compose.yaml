@@ -119,6 +119,11 @@ services:
       PHOSON_MODELS_DIR: /app/data/models
       # tiny, base, small or medium: larger hears better and needs more memory.
       PHOSON_WHISPER_MODEL: ${PHOSON_WHISPER_MODEL:-small}
+      SUPERTONIC_CACHE_DIR: /app/data/models/supertonic
+      # Voice replies to voice notes; "off" answers in text only.
+      PHOSON_TTS: ${PHOSON_TTS:-on}
+      PHOSON_TTS_VOICE_ES: ${PHOSON_TTS_VOICE_ES:-F1}
+      PHOSON_TTS_VOICE_EN: ${PHOSON_TTS_VOICE_EN:-af_heart}
     volumes:
       # Files sent from Telegram are stored like web uploads; the agent's shared files are read from here.
       - attachments_data:/app/data/attachments

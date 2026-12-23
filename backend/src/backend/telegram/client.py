@@ -132,6 +132,10 @@ class BotApi:
         return self.call("sendDocument", http_timeout=120, files={"document": (filename, data, mime_type)},
                          chat_id=str(chat_id), caption=caption)
 
+    def send_voice(self, chat_id: int, data: bytes) -> dict:
+        return self.call("sendVoice", http_timeout=120, files={"voice": ("reply.ogg", data, "audio/ogg")},
+                         chat_id=str(chat_id))
+
     def download(self, file_id: str, max_bytes: int) -> bytes:
         """A file the user sent; TelegramError(413) when it is larger than max_bytes."""
         info = self.call("getFile", file_id=file_id)

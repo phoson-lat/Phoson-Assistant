@@ -27,8 +27,8 @@ def _load():
                         download_root=os.getenv("PHOSON_MODELS_DIR") or None)
 
 
-def transcribe(data: bytes) -> str:
-    """What was said, in the language it was said; empty when there is no speech."""
+def transcribe(data: bytes) -> tuple[str, str]:
+    """(what was said, its language code); the text is empty when there is no speech."""
     global _model
     # One at a time: the model already uses every core it can.
     with _lock:
@@ -38,4 +38,4 @@ def transcribe(data: bytes) -> str:
         segments, info = _model.transcribe(io.BytesIO(data), vad_filter=True)
         if info.duration > MAX_SECONDS:
             raise TooLong
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        return " ".join(segment.text.strip() for segment in segments).strip(), info.language
