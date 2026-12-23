@@ -83,7 +83,9 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
 
   return (
     <IntegrationCard
-      icon={<BrandLogo id={service.id === 'google' ? 'google-drive' : service.id} size={18} fallback={Plug} />}
+      icon={service.id === 'atlassian'
+        ? <span className="flex gap-0.5"><BrandLogo id="jira" size={14} /><BrandLogo id="confluence" size={14} /></span>
+        : <BrandLogo id={service.id === 'google' ? 'google-drive' : service.id} size={18} fallback={Plug} />}
       title={service.name}
       status={connected && <StatusBadge tone="success">Connected</StatusBadge>}
       description={service.description}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Loader2, Settings2, ShieldAlert, X } from 'lucide-react'
 
+import { BrandLogo } from '@/components/brand-logo'
 import { FileDiff } from '@/components/beui/file-diff'
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Button } from '@/components/ui/button'
@@ -11,7 +12,7 @@ import { AttachmentPreview } from './attachments'
 import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { approvalDetails, errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { approvalDetails, errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -22,6 +23,13 @@ const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bas
  */
 
 const PANEL = 'mt-1 max-h-72 overflow-auto rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-[0.72rem] text-muted-foreground'
+
+/** The service's logo when the tool belongs to one, else the icon for what it does. */
+function ToolGlyph({ name, icon: Icon, size = 12 }: { name: string; icon: ReturnType<typeof toolPresentation>['icon']; size?: number }) {
+  const brand = toolBrand(name)
+  if (brand) return <BrandLogo id={brand} size={size} />
+  return <Icon className="shrink-0 text-muted-foreground" style={{ width: size, height: size }} />
+}
 
 /** Command output like the CLI: first lines, then "+N more lines". */
 function OutputLines({ text, tone }: { text: string; tone?: 'error' }) {
@@ -128,7 +136,7 @@ function PlainToolRow({ tool }: { tool: ToolCall }) {
         className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs', canOpen ? 'dashboard-hover' : 'cursor-default')}
       >
         <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90', !canOpen && 'opacity-0')} />
-        <ToolIcon className="size-3 shrink-0 text-muted-foreground" />
+        <ToolGlyph name={tool.tool} icon={ToolIcon} />
         <span className="min-w-0 shrink-0 truncate" style={running ? shimmerTextStyle : undefined}>
           {verb}
         </span>
@@ -166,11 +174,11 @@ function PlainToolRow({ tool }: { tool: ToolCall }) {
 
 /** The model is still writing a tool call: shown until the call starts. */
 export function ComposingRow({ tool }: { tool: ToolCall }) {
-  const { verb, icon: Icon } = toolPresentation(tool.tool)
+  const { verb, icon } = toolPresentation(tool.tool)
   return (
     <div className="my-1 flex items-center gap-2 px-2 py-1 text-xs" aria-live="polite" aria-busy title={tool.tool || undefined}>
       <Loader2 className="size-3 shrink-0 animate-spin text-violet" />
-      <Icon className="size-3 shrink-0 text-muted-foreground" />
+      <ToolGlyph name={tool.tool} icon={icon} />
       <span style={shimmerTextStyle}>{verb}</span>
       <span className="phoson-dots flex text-violet" aria-hidden>
         <span>.</span>
@@ -196,6 +204,8 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
   const summary = useMemo(() => toolGroupSummary(tools), [tools])
   const active = [...tools].reverse().find(tool => tool.status === 'running' || tool.status === 'composing')
   const settled = active === undefined
+  // Folded is how a group is usually read, so the services it used show on its line.
+  const brands = [...new Set(tools.map(tool => toolBrand(tool.tool)).filter(brand => brand !== undefined))].slice(0, 4)
   const current = active ? toolPresentation(active.tool) : null
   const currentDetail = active && active.status === 'running' ? toolDetail(active.tool, active.args, active.argsTruncated) : ''
   return (
@@ -209,6 +219,7 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
       >
         <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
         {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Loader2 className="size-3 shrink-0 animate-spin text-violet" />}
+        {brands.map(brand => <BrandLogo key={brand} id={brand} size={12} />)}
         <span className="shrink-0">{settled ? `${summary.count} ${summary.count === 1 ? 'tool' : 'tools'} used` : 'Using tools'}</span>
         <span className="min-w-0 shrink truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
         {current && (
@@ -246,7 +257,7 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
   // Shown at once; the stream's decision event confirms it.
   const [decided, setDecided] = useState<'approved' | 'rejected' | null>(null)
   const status = approval.status === 'pending' ? (decided ?? 'pending') : approval.status
-  const { verb, icon: Icon } = toolPresentation(approval.tool)
+  const { verb, icon } = toolPresentation(approval.tool)
   const detail = toolDetail(approval.tool, approval.args, approval.argsTruncated)
   const details = approvalDetails(approval.tool, approval.args, approval.argsTruncated)
   // A sandbox command as root: always asked, whatever the tool's policy.
@@ -283,7 +294,7 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{status === 'pending' ? 'The agent wants your approval' : 'Approval'}</p>
           <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[0.8125rem]">
-            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+            <ToolGlyph name={approval.tool} icon={icon} size={14} />
             <span className="first-letter:uppercase">{verb}</span>
             {asRoot && (
               <span data-slot="badge" className="border-danger/40 py-0.5 text-[0.65rem] text-danger">

@@ -35,6 +35,35 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
 }
 
 const MCP_NAME = /^mcp[_-]/i
+// Connected servers' tools are named mcp_<server>_<tool>; server names have no underscores.
+const SERVER_TOOL = /^mcp_([a-z0-9-]+)_(.+)$/
+
+/** Server names with a logo in `brand-logos.ts`. */
+const SERVER_BRANDS: Record<string, string> = {
+  notion: 'notion',
+  linear: 'linear',
+  atlassian: 'atlassian',
+  clickup: 'clickup',
+  slack: 'slack',
+  gmail: 'gmail',
+  calendar: 'google-calendar',
+  drive: 'google-drive',
+  github: 'github',
+  discord: 'discord',
+  postgres: 'postgres',
+}
+
+/** The brand whose logo stands for a tool, if it belongs to a known service. */
+export function toolBrand(name: string): string | undefined {
+  if (name.startsWith('github_')) return 'github'
+  const [, server, tool] = name.match(SERVER_TOOL) ?? []
+  // One Atlassian server holds both products; its tool names say which.
+  if (server === 'atlassian') {
+    if (/jira/i.test(tool)) return 'jira'
+    if (/confluence/i.test(tool)) return 'confluence'
+  }
+  return SERVER_BRANDS[server]
+}
 
 /** snake_case, kebab-case or camelCase → readable words (Desktop's humanize). */
 const humanize = (name: string) =>
@@ -52,8 +81,7 @@ export function toolPresentation(name: string, label?: string): { verb: string; 
   if (label) return { verb: label, icon }
   if (known) return known
   if (!name) return { verb: 'preparing a tool call', icon }
-  // Connected servers' tools are named mcp_<server>_<tool>; server names have no underscores.
-  const [, server, tool] = name.match(/^mcp_([a-z0-9-]+)_(.+)$/) ?? []
+  const [, server, tool] = name.match(SERVER_TOOL) ?? []
   if (server) return { verb: `using ${server}: ${humanize(tool)}`, icon }
   return { verb: mcp ? 'using MCP' : `using ${humanize(name)}`, icon }
 }
