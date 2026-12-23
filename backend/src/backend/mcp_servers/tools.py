@@ -86,7 +86,8 @@ def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int 
         return await client.call_tool(current, remote, args if isinstance(args, dict) else {})
 
     return AgentTool(name=name, description=tool["description"],
-                     parameters=parameters(tool.get("input_schema")), handler=handler, metadata={})
+                     parameters=parameters(tool.get("input_schema")), handler=handler,
+                     metadata={"read_only": bool(tool.get("read_only"))})
 
 
 def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -> list[AgentTool]:

@@ -28,6 +28,7 @@ from backend.integrations.engine.sandbox_tools import (
     ROOT_PROMPT, SANDBOX_OFFLINE_PROMPT, SANDBOX_ONLINE_PROMPT, SANDBOX_PROMPT, SANDBOX_TOOL_NAMES, SandboxClient, build_sandbox_tools, new_client, sandbox_settings, web_tools,
 )
 from backend.integrations.engine.clock import CLOCK_PROMPT, CURRENT_TIME, current_time_tool, local_time
+from backend.approvals.catalog import default_policy
 from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
 from backend.integrations.engine.questions import ASK_USER, ASK_USER_PROMPT, ask_user_tool
 from backend.github.tools import GITHUB_PROMPT, GITHUB_TOOL_NAMES
@@ -147,6 +148,8 @@ class EngineConfig:
     user_id: int | None = field(default=None, repr=False)
     conversation_id: int | None = field(default=None, repr=False)
     allow_task_creation: bool = field(default=True, repr=False)
+    # A background check: only tools that read, and only those the user allows without asking.
+    read_only: bool = field(default=False, repr=False)
     # The user's tool policies by tool name ("allow", "ask" or "deny"); unlisted tools are allowed.
     tool_policies: Mapping[str, str] = field(default_factory=dict, repr=False)
     # low…max, or None for the model's own default. Adapters without the setting ignore it.
@@ -191,6 +194,15 @@ def _voice_tools(user_id: int | None) -> list[AgentTool]:
         logger.warning("Could not set up the voice settings tool", exc_info=True)
         return []
     return [] if tool is None else [tool]
+
+
+def _read_only(tools: list[AgentTool], policies: Mapping[str, str]) -> list[AgentTool]:
+    """Nobody is there to approve, so a tool that would ask is left out too."""
+    from backend.proactivity import READ_ONLY_TOOLS
+
+    return [tool for tool in tools
+            if (tool.name in READ_ONLY_TOOLS or tool.metadata.get("read_only"))
+            and policies.get(tool.name, default_policy(tool.name)) == "allow"]
 
 
 def _off_loop(tool: AgentTool) -> AgentTool:
@@ -285,6 +297,8 @@ class EngineRuntime:
         # middleware still refuses it should the model call it anyway.
         policies = dict(config.tool_policies)
         tools = [_off_loop(tool) for tool in tools if policies.get(tool.name) != "deny"]
+        if config.read_only:
+            tools = _read_only(tools, policies)
         names = {tool.name for tool in tools}
         return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)],
                                max_iterations=max_iterations()), chat, config.model, tools,

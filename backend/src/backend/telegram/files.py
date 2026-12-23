@@ -91,7 +91,7 @@ def hear(api: BotApi, message: dict, service: remote.Service | None = None) -> T
         return Refused("I could not download that voice note from Telegram. Try sending it again.")
     try:
         started = time.monotonic()
-        text, language, by = _transcribe(data, service)
+        text, language, by = transcribe_audio(data, service)
         logger.info("Voice note transcribed in %.1f s by %s (%s, %s s of audio)", time.monotonic() - started, by, language, seconds)
     except voice.TooLong:
         return too_long
@@ -101,11 +101,14 @@ def hear(api: BotApi, message: dict, service: remote.Service | None = None) -> T
     return Transcript(text, language) if text else Refused("I could not hear any words in that voice note.")
 
 
-def _transcribe(data: bytes, service: remote.Service | None) -> tuple[str, str, str]:
+def transcribe_audio(data: bytes, service: remote.Service | None, filename: str = "voice.ogg",
+                     mime: str = "audio/ogg") -> tuple[str, str, str]:
     """(text, language, who did it); this server takes over when the service fails."""
     if service is not None:
+        # The sender says how long a note is; the audio itself decides before it is sent out.
+        voice.check_length(data)
         try:
-            text, language = remote.transcribe(service, data)
+            text, language = remote.transcribe(service, data, filename, mime)
             return text, language or speech.language_of(text), service.name
         except Exception as exc:  # noqa: BLE001
             logger.warning("%s could not transcribe a voice note (%s); using the local model", service.name, exc)

@@ -70,12 +70,29 @@ class OutsideServiceTests(unittest.TestCase):
         self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/audio/transcriptions")
         self.assertEqual(post.call_args.kwargs["data"]["model"], "whisper-large-v3-turbo")
 
+    def test_a_reply_without_a_transcript_is_a_failure(self):
+        reply = httpx.Response(200, json={"text": None}, request=httpx.Request("POST", "https://x"))
+        with patch.object(remote.httpx, "post", return_value=reply), self.assertRaises(ValueError):
+            remote.transcribe(remote.Service("groq", "k"), b"ogg")
+
+    def test_audio_longer_than_allowed_never_leaves_the_server(self):
+        with patch.object(files.voice, "check_length", side_effect=files.voice.TooLong), \
+                patch.object(remote, "transcribe") as sent, self.assertRaises(files.voice.TooLong):
+            files.transcribe_audio(b"x", remote.Service("groq", "k"))
+        sent.assert_not_called()
+
+    def test_parts_keep_whole_sentences(self):
+        pieces = speech.parts("One sentence here. " * 40, limit=100)
+        self.assertTrue(all(len(piece) <= 100 and piece.endswith(".") for piece in pieces))
+        self.assertEqual(" ".join(pieces), ("One sentence here. " * 40).strip())
+
     def test_this_server_takes_over_when_the_service_fails(self):
         service = remote.Service("openrouter", "secret")
         self.assertNotIn("secret", repr(service))
         with patch.object(remote, "transcribe", side_effect=RuntimeError("down")), \
+                patch.object(files.voice, "check_length"), \
                 patch.object(files.voice, "transcribe", return_value=("hi", "en")):
-            self.assertEqual(files._transcribe(b"x", service), ("hi", "en", "this server"))
+            self.assertEqual(files.transcribe_audio(b"x", service), ("hi", "en", "this server"))
         with patch.object(remote, "speak", side_effect=RuntimeError("down")), \
                 patch.object(speech, "_spanish", return_value=([0.0], 24000)) as local, \
                 patch.object(speech, "_ogg_opus", return_value=b"ogg"):

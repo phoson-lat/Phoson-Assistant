@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -42,7 +43,7 @@ def _status(session: Session, bot: TelegramBot | None) -> TelegramStatus:
         voice=TelegramVoice(input=bot.voice_input, replies=bot.voice_replies, voice_es=bot.voice_es,
                             voice_en=bot.voice_en, speed=bot.voice_speed, transcriber=bot.transcriber, speaker=bot.speaker,
                             openrouter=remote.openrouter_connection(session, bot.user_id) is not None,
-                            groq_key=bool(bot.groq_key_encrypted)),
+                            groq_key=bool(bot.groq_key_encrypted), transcription_model=bot.transcription_model),
     )
 
 
@@ -95,6 +96,19 @@ def _check_groq_key(key: str) -> None:
         raise HTTPException(status_code=400, detail="Groq rejected this key.")
 
 
+@router.get("/voice/models", response_model=list[str])
+def transcription_models(provider: Literal["openrouter", "groq"], user: CurrentUser = Depends(current_user)):
+    with SessionLocal() as session:
+        bot = _owned(session, user.id)
+        service = remote.service_for(session, bot, provider) if bot else None
+    if service is None:
+        raise HTTPException(status_code=404, detail="Set up that service first.")
+    try:
+        return remote.transcription_models(service)
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=502, detail="Could not list the models. Try again.") from None
+
+
 @router.patch("/voice", response_model=TelegramStatus)
 def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_user)):
     key = (payload.groq_key or "").strip()
@@ -106,7 +120,8 @@ def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_
             raise HTTPException(status_code=404, detail="Connect a Telegram bot first.")
         columns = {"input": "voice_input", "replies": "voice_replies", "speed": "voice_speed",
                    "voice_es": "voice_es", "voice_en": "voice_en",
-                   "transcriber": "transcriber", "speaker": "speaker"}
+                   "transcriber": "transcriber", "speaker": "speaker",
+                   "transcription_model": "transcription_model"}
         if payload.groq_key is not None:
             bot.groq_key_encrypted = encrypt(key) if key else None
             if not key and bot.transcriber == "groq":
@@ -115,6 +130,8 @@ def set_voice(payload: TelegramVoiceUpdate, user: CurrentUser = Depends(current_
             raise HTTPException(status_code=400, detail="Add a Groq API key first.")
         if "openrouter" in (payload.transcriber, payload.speaker) and remote.openrouter_connection(session, user.id) is None:
             raise HTTPException(status_code=400, detail="Add an OpenRouter connection in Models first.")
+        if payload.transcriber is not None and payload.transcriber != bot.transcriber:
+            bot.transcription_model = ""  # Each service has its own models.
         for name, value in payload.model_dump(exclude_none=True, exclude={"groq_key"}).items():
             setattr(bot, columns[name], value)
         session.flush()

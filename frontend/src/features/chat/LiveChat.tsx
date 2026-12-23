@@ -323,6 +323,7 @@ function Conversation({ id }: { id: number }) {
       <Composer
         onSend={send}
         allowFiles
+        allowVoice
         badge={<ModelBadges />}
         placeholder="Message your agent…"
         hint={HINT}
@@ -381,7 +382,7 @@ function NewConversation() {
         </p>
       )}
       {noModel && <NoModelNotice />}
-      <Composer onSend={start} allowFiles badge={<ModelBadges />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
+      <Composer onSend={start} allowFiles allowVoice badge={<ModelBadges />} placeholder="Ask your agent anything…" hint={HINT} busy={busy || noModel} busyHint={busy ? 'Starting the conversation…' : noModel ? NO_MODEL_HINT : undefined} />
     </div>
   )
 }

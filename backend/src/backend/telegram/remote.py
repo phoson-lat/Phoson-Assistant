@@ -32,6 +32,8 @@ SPEECH_RATE = 24000
 class Service:
     name: str
     key: str = field(repr=False)
+    # The transcription model chosen; empty for the default.
+    model: str = ""
 
     @property
     def url(self) -> str:
@@ -50,7 +52,7 @@ def openrouter_connection(session, user_id: int) -> ProviderConnection | None:
         ProviderConnection.encrypted_api_key.is_not(None)).order_by(ProviderConnection.updated_at.desc()).limit(1))
 
 
-def service_for(session, bot: TelegramBot, name: str) -> Service | None:
+def service_for(session, bot: TelegramBot, name: str, model: str = "") -> Service | None:
     """The chosen service with its key; None means this server does the work."""
     if name == "local":
         return None
@@ -63,7 +65,7 @@ def service_for(session, bot: TelegramBot, name: str) -> Service | None:
         logger.warning("No %s key for bot %s; using the local model", name, bot.id)
         return None
     try:
-        return Service(name, decrypt(encrypted))
+        return Service(name, decrypt(encrypted), model)
     except Exception:  # noqa: BLE001 - a key that cannot be read must not stop the bot
         logger.warning("The %s key of bot %s could not be decrypted; using the local model", name, bot.id)
         return None
@@ -78,16 +80,32 @@ def key_works(service: Service) -> bool:
     return True
 
 
-def transcribe(service: Service, data: bytes) -> tuple[str, str]:
+def transcription_models(service: Service) -> list[str]:
+    """The models the service offers for turning audio into text."""
+    path = "/audio/transcriptions/models" if service.name == "openrouter" else "/models"
+    response = httpx.get(f"{service.url}{path}", headers=service.headers(), timeout=15)
+    response.raise_for_status()
+    names = [str(item["id"]) for item in response.json()["data"]]
+    return sorted(name for name in names if service.name == "openrouter" or "whisper" in name)
+
+
+def transcribe(service: Service, data: bytes, filename: str = "voice.ogg", mime: str = "audio/ogg") -> tuple[str, str]:
     """(what was said, its language code, empty if the service did not say)."""
-    response = httpx.post(
-        f"{service.url}/audio/transcriptions", headers=service.headers(), timeout=TIMEOUT,
-        data={"model": TRANSCRIPTION_MODELS[service.name], "response_format": "verbose_json"},
-        files={"file": ("voice.ogg", data, "audio/ogg")})
+    def ask(response_format: str) -> httpx.Response:
+        return httpx.post(
+            f"{service.url}/audio/transcriptions", headers=service.headers(), timeout=TIMEOUT,
+            data={"model": service.model or TRANSCRIPTION_MODELS[service.name], "response_format": response_format},
+            files={"file": (filename, data, mime)})
+
+    response = ask("verbose_json")
+    if response.status_code == 400:
+        response = ask("json")  # Some models cannot say which language they heard.
     response.raise_for_status()
     body = response.json()
+    if not isinstance(body.get("text"), str):
+        raise ValueError("The reply carries no transcript")
     language = str(body.get("language") or "").lower()
-    return str(body["text"]).strip(), LANGUAGE_NAMES.get(language, language)
+    return body["text"].strip(), LANGUAGE_NAMES.get(language, language)
 
 
 def speak(service: Service, text: str, voice: str, speed: float):

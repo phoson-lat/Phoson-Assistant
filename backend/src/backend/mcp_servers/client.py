@@ -126,7 +126,10 @@ def _tool(remote) -> dict:
     schema = remote.inputSchema if isinstance(remote.inputSchema, dict) else {}
     if len(str(schema)) > MAX_SCHEMA_CHARS:  # Too large to send with every model call.
         schema = {}
-    return {"name": remote.name, "description": (remote.description or remote.name)[:MAX_DESCRIPTION], "input_schema": schema}
+    # The server's own word that the tool changes nothing; background checks use only those.
+    read_only = bool(getattr(getattr(remote, "annotations", None), "readOnlyHint", False))
+    return {"name": remote.name, "description": (remote.description or remote.name)[:MAX_DESCRIPTION], "input_schema": schema,
+            "read_only": read_only}
 
 
 async def session_tools(session: ClientSession) -> list[dict]:
