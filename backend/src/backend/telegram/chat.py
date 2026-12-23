@@ -16,7 +16,7 @@ from backend.models.approval import Approval
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramDelivery
 from backend.telegram import notices
-from backend.telegram.files import IncomingFile, Refused, store
+from backend.telegram.files import IncomingFile, Refused, Transcript, store
 
 from backend.models.conversation import Conversation, Message
 from backend.models.telegram import TelegramBot
@@ -30,9 +30,9 @@ CHANNEL = "telegram"
 MAX_WAITING = 5
 MAX_TEXT = 20_000
 
-GREETING = "Hi! Write to me here as you would in the web app, and send files or photos too. /new starts a new conversation."
+GREETING = "Hi! Write to me here as you would in the web app, and send voice notes, files or photos too. /new starts a new conversation."
 NEW_CONVERSATION = "Started a new conversation. What should we work on?"
-TEXT_ONLY = "I can read text, photos and files here. Voice notes and stickers are not supported yet."
+TEXT_ONLY = "I can read text, voice notes, photos and files here. Stickers are not supported yet."
 BUSY = "I'm still working on your earlier messages. Send this again once I answer."
 TOO_LONG = f"That message is too long for me (the limit is {MAX_TEXT:,} characters)."
 
@@ -138,11 +138,16 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     text = (message.get("text") or message.get("caption") or "").strip()
     refused = [item.reason for item in files if isinstance(item, Refused)]
     incoming = [item for item in files if isinstance(item, IncomingFile)]
+    spoken = next((item.text for item in files if isinstance(item, Transcript)), "")
+    if spoken:
+        text = spoken
+    # Shown back, so a word misheard is noticed.
+    heard = [Reply(chat_id, f"🎤 {spoken[:1000]}")] if spoken else []
     if refused and not incoming:
         return [Reply(chat_id, " ".join(refused))]
     if not text and not incoming:
         return [Reply(chat_id, TEXT_ONLY)]
-    command = text.split(maxsplit=1)[0].split("@")[0].lower() if text.startswith("/") else ""
+    command = text.split(maxsplit=1)[0].split("@")[0].lower() if text.startswith("/") and not spoken else ""
     if command == "/start":
         return [Reply(chat_id, GREETING)]
     if command == "/new":
@@ -159,7 +164,7 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
         except DecisionError:
             pass  # Decided meanwhile: treat it as a new message.
         else:
-            return [Reply(chat_id, "Thanks, passing that on.")]
+            return [*heard, Reply(chat_id, "Thanks, passing that on.")]
     group = message.get("media_group_id")
     if incoming and isinstance(group, str):
         # The rest of an album: its photos join the first one's message, while it waits.
@@ -176,7 +181,8 @@ def handle_chat(session, bot: TelegramBot, update: dict, files: list | tuple = (
     if waiting >= MAX_WAITING:
         return [Reply(chat_id, BUSY)]
     payload = {"channel": CHANNEL, **({"media_group": group} if incoming and isinstance(group, str) else {})}
-    user_message, _ = enqueue_message(session, conversation.id, text, payload=payload)
+    # The microphone tells the agent, and the web app, that the words were transcribed.
+    user_message, _ = enqueue_message(session, conversation.id, f"🎤 {text}" if spoken else text, payload=payload)
     for item in incoming:
         store(session, conversation_id=conversation.id, user_id=bot.user_id, message_id=user_message.id, file=item)
-    return [Reply(chat_id, " ".join(refused))] if refused else []
+    return [Reply(chat_id, " ".join(refused))] if refused else heard

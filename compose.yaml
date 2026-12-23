@@ -116,9 +116,14 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
       PHOSON_CREDENTIAL_KEY: ${PHOSON_CREDENTIAL_KEY:?PHOSON_CREDENTIAL_KEY is required}
+      PHOSON_MODELS_DIR: /app/data/models
+      # tiny, base, small or medium: larger hears better and needs more memory.
+      PHOSON_WHISPER_MODEL: ${PHOSON_WHISPER_MODEL:-small}
     volumes:
       # Files sent from Telegram are stored like web uploads; the agent's shared files are read from here.
       - attachments_data:/app/data/attachments
+      # The speech model for voice notes, downloaded on first use.
+      - models_data:/app/data/models
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -223,6 +228,7 @@ volumes:
   postgres_data:
   avatar_data:
   attachments_data:
+  models_data:
   sandbox_home:
   mcp_home:
   update_data:

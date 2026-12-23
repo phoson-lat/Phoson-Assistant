@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.10] - 2026-12-22
+
+### Added
+- Telegram voice notes: they are transcribed on your server (Whisper) and answered like written messages. The speech model is downloaded on the first one.
+
 ## [0.1.9] - 2026-12-22
 
 ### Added

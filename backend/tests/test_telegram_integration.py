@@ -232,6 +232,18 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         self.assertEqual(self.say(row_id, 9, "one too many"), [chat.BUSY])
         self.assertEqual(self.say(row_id, 10, "/start"), [chat.GREETING])
 
+    def test_a_voice_note_is_a_message_and_is_shown_back(self):
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v", "duration": 3}}}
+        replies = process_update(row_id, update, sessions=self.sessions, files=[Transcript("/new deploy it")])
+        # Spoken words are never a command.
+        self.assertEqual([reply.text for reply in replies], ["🎤 /new deploy it"])
+        with self.sessions() as session:
+            self.assertEqual(session.query(Message).one().content, "🎤 /new deploy it")
+
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
         from backend.telegram.delivery import Deliverer
         row_id = self.linked_bot()
@@ -428,9 +440,9 @@ class PostgreSQLTelegramTests(unittest.TestCase):
                 self.assertIsNone(other.scalar(select(WorkerTask.id).where(WorkerTask.id == tasks[1].id)
                                                .with_for_update(skip_locked=True)))
 
-        # Voice notes are not read; files over the limit are refused with a reason.
-        self.send_file_update(row_id, 4, {"voice": {"file_id": "v1"}})
-        self.assertIn("Voice notes", FakeApi.sent[0][1])
+        # Stickers are not read; files over the limit are refused with a reason.
+        self.send_file_update(row_id, 4, {"sticker": {"file_id": "s1"}})
+        self.assertIn("Stickers", FakeApi.sent[0][1])
         self.send_file_update(row_id, 5, {"document": {"file_id": "big", "file_name": "dump.sql", "file_size": 80 * 1024 * 1024}})
         self.assertIn("dump.sql is larger than", FakeApi.sent[0][1])
 

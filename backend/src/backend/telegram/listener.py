@@ -21,7 +21,7 @@ from backend.models.telegram import TelegramBot
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
-from backend.telegram.files import fetch, has_file
+from backend.telegram.files import fetch, has_file, has_voice, hear
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
 
 logger = logging.getLogger(__name__)
@@ -102,10 +102,18 @@ class BotListener(threading.Thread):
         api, offset, chat_id = current
         updates = api.get_updates(offset, timeout=timeout)
         for update in updates:
-            # Files are downloaded before the update's transaction, and only from the linked chat.
+            # Files are downloaded (and voice notes transcribed) before the update's transaction,
+            # and only from the linked chat.
             message = update.get("message") or {}
             files = []
-            if chat_id is not None and (message.get("chat") or {}).get("id") == chat_id and has_file(message):
+            linked = chat_id is not None and (message.get("chat") or {}).get("id") == chat_id
+            if linked and has_voice(message):
+                try:  # Transcribing takes a while; the first time, the model is downloaded too.
+                    api.send_chat_action(chat_id)
+                except TelegramError:
+                    pass
+                files = [hear(api, message)]
+            elif linked and has_file(message):
                 fetched = fetch(api, message)
                 files = [fetched] if fetched is not None else []
             send(api, process_update(self.bot_row_id, update, self._on_chat, self._sessions, files))

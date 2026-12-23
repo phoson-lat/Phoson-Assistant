@@ -2,7 +2,8 @@
 
 Incoming: a photo, document, video or audio file the user sends is downloaded (at most
 the web app's attachment limit) and attached to their message like a web upload, so the
-worker copies it into the sandbox and the agent can read or view it.
+worker copies it into the sandbox and the agent can read or view it. A voice note is
+transcribed instead, and its text is the message.
 
 Outgoing: files the agent shared in a run are sent after its reply, images as photos
 and everything else as documents, read from attachment storage.
@@ -17,6 +18,7 @@ from datetime import UTC, datetime
 
 from backend.api.attachments import MAX_ATTACHMENT_BYTES, attachments_dir, safe_filename
 from backend.models.attachment import MessageAttachment
+from backend.telegram import voice
 from backend.telegram.client import BotApi, TelegramError
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,12 @@ class IncomingFile:
     filename: str
     mime_type: str
     data: bytes
+
+
+@dataclass
+class Transcript:
+    """What the user said in a voice note."""
+    text: str
 
 
 @dataclass
@@ -58,6 +66,32 @@ def _described(message: dict) -> tuple[str, str, str, int | None] | None:
 
 def has_file(message: dict) -> bool:
     return _described(message) is not None
+
+
+def has_voice(message: dict) -> bool:
+    note = message.get("voice")
+    return isinstance(note, dict) and bool(note.get("file_id"))
+
+
+def hear(api: BotApi, message: dict) -> Transcript | Refused:
+    """Download a voice note and transcribe it."""
+    note = message["voice"]
+    seconds, size = note.get("duration"), note.get("file_size")
+    if isinstance(seconds, int) and seconds > voice.MAX_SECONDS:
+        return Refused(f"That voice note is longer than {voice.MAX_SECONDS // 60} minutes, the most I can take.")
+    if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
+        return Refused("That voice note is too large for me.")
+    try:
+        data = api.download(str(note["file_id"]), MAX_ATTACHMENT_BYTES)
+    except TelegramError as exc:
+        logger.warning("Could not download a Telegram voice note: %s", exc)
+        return Refused("I could not download that voice note from Telegram. Try sending it again.")
+    try:
+        text = voice.transcribe(data)
+    except Exception:  # noqa: BLE001 - a missing model or bad audio must not stop the bot
+        logger.exception("Could not transcribe a voice note")
+        return Refused("I could not transcribe that voice note. Try again, or write it.")
+    return Transcript(text) if text else Refused("I could not hear any words in that voice note.")
 
 
 def fetch(api: BotApi, message: dict) -> IncomingFile | Refused | None:
