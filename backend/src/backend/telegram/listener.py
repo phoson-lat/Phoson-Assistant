@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -21,13 +22,14 @@ from backend.models.telegram import TelegramBot
 from backend.telegram.chat import handle_chat
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.delivery import Deliverer
-from backend.telegram.files import fetch, has_file
+from backend.telegram.files import fetch, has_file, has_voice, hear
 from backend.telegram.linking import Reply, handle_link, is_linked_chat
 
 logger = logging.getLogger(__name__)
 
 POLL_TIMEOUT = 25
 REFRESH_SECONDS = 5
+HEARTBEAT_SECONDS = 20
 
 # Handles an update from the linked chat, inside the update's transaction; returns replies to send.
 ChatHandler = Callable[..., list[Reply]]
@@ -94,26 +96,64 @@ class BotListener(threading.Thread):
             self._api, self._token_encrypted = self._api_factory(decrypt(encrypted)), encrypted
         return self._api, offset, chat_id
 
+    def _from_linked_chat(self, message: dict) -> bool:
+        # Read per update: the one before may have linked the chat.
+        with self._sessions() as session:
+            bot = session.get(TelegramBot, self.bot_row_id)
+            return bot is not None and bot.chat_id is not None and (message.get("chat") or {}).get("id") == bot.chat_id
+
+    def _stamp(self) -> None:
+        with self._sessions.begin() as session:
+            bot = session.get(TelegramBot, self.bot_row_id)
+            if bot is not None:
+                bot.polled_at = datetime.now(UTC)
+
+    @contextmanager
+    def _alive(self) -> Iterator[None]:
+        """Keeps saying the bot is being listened to while a long file or voice note is handled."""
+        done = threading.Event()
+
+        def beat() -> None:
+            while not done.wait(HEARTBEAT_SECONDS):
+                try:
+                    self._stamp()
+                except Exception:  # noqa: BLE001 - only the status shown in the web app depends on it
+                    logger.warning("Could not record that bot %s is alive", self.bot_row_id)
+
+        thread = threading.Thread(target=beat, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
+
     def poll_once(self, timeout: int = POLL_TIMEOUT) -> bool:
         """One long poll; False once the bot is gone."""
         current = self._bot_api()
         if current is None:
             return False
-        api, offset, chat_id = current
+        api, offset, _ = current
         updates = api.get_updates(offset, timeout=timeout)
         for update in updates:
-            # Files are downloaded before the update's transaction, and only from the linked chat.
+            # Files are downloaded (and voice notes transcribed) before the update's transaction,
+            # and only from the linked chat.
             message = update.get("message") or {}
             files = []
-            if chat_id is not None and (message.get("chat") or {}).get("id") == chat_id and has_file(message):
-                fetched = fetch(api, message)
-                files = [fetched] if fetched is not None else []
+            if (has_voice(message) or has_file(message)) and self._from_linked_chat(message):
+                with self._alive():
+                    if has_voice(message):
+                        try:  # Transcribing takes a while; the first time, the model is downloaded too.
+                            api.send_chat_action((message.get("chat") or {}).get("id"))
+                        except TelegramError:
+                            pass
+                        files = [hear(api, message)]
+                    else:
+                        fetched = fetch(api, message)
+                        files = [fetched] if fetched is not None else []
             send(api, process_update(self.bot_row_id, update, self._on_chat, self._sessions, files))
         if not updates:
-            with self._sessions.begin() as session:
-                bot = session.get(TelegramBot, self.bot_row_id)
-                if bot is not None:
-                    bot.polled_at = datetime.now(UTC)
+            self._stamp()
         return True
 
     def run(self) -> None:

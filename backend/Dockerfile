@@ -20,7 +20,7 @@ COPY migrations ./migrations
 
 RUN uv sync --locked --no-dev \
     && useradd --create-home --uid 10001 phoson \
-    && mkdir -p /app/data/avatars /app/data/attachments /app/update \
+    && mkdir -p /app/data/avatars /app/data/attachments /app/data/models /app/update \
     && chown -R phoson:phoson /app/data /app/update
 
 USER phoson

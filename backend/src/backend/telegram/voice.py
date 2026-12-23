@@ -1,0 +1,41 @@
+"""Voice notes, transcribed on this server with Whisper (faster-whisper).
+
+The audio is never sent anywhere. The model is downloaded once, on the first voice note,
+into PHOSON_MODELS_DIR; PHOSON_WHISPER_MODEL picks its size (tiny, base, small, medium).
+"""
+from __future__ import annotations
+
+import io
+import os
+import threading
+
+DEFAULT_MODEL = "small"
+MAX_SECONDS = 5 * 60
+
+_lock = threading.Lock()
+_model = None
+
+
+class TooLong(ValueError):
+    """The audio itself is over the limit, whatever its sender declared."""
+
+
+def _load():
+    # Imported here: only the Telegram service needs it, and it is heavy.
+    from faster_whisper import WhisperModel
+    return WhisperModel(os.getenv("PHOSON_WHISPER_MODEL") or DEFAULT_MODEL, device="cpu", compute_type="int8",
+                        download_root=os.getenv("PHOSON_MODELS_DIR") or None)
+
+
+def transcribe(data: bytes) -> tuple[str, str]:
+    """(what was said, its language code); the text is empty when there is no speech."""
+    global _model
+    # One at a time: the model already uses every core it can.
+    with _lock:
+        if _model is None:
+            _model = _load()
+        # The words are only worked out as the segments are read; the length is known at once.
+        segments, info = _model.transcribe(io.BytesIO(data), vad_filter=True)
+        if info.duration > MAX_SECONDS:
+            raise TooLong
+        return " ".join(segment.text.strip() for segment in segments).strip(), info.language

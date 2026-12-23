@@ -1,6 +1,7 @@
 """PostgreSQL integration tests for connecting a Telegram bot and linking a chat."""
 import os
 import secrets
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -82,6 +83,9 @@ class FakeApi:
 
     def send_chat_action(self, chat_id, action="typing"):
         self.sent.append((chat_id, f"<{action}>"))
+
+    def send_voice(self, chat_id, data):
+        self.sent.append((chat_id, "<voice>"))
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
@@ -231,6 +235,64 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             self.say(row_id, update_id, f"more {update_id}")
         self.assertEqual(self.say(row_id, 9, "one too many"), [chat.BUSY])
         self.assertEqual(self.say(row_id, 10, "/start"), [chat.GREETING])
+
+    def test_a_voice_note_is_a_message_and_is_shown_back(self):
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v", "duration": 3}}}
+        replies = process_update(row_id, update, sessions=self.sessions, files=[Transcript("/new deploy it")])
+        # Spoken words are never a command.
+        self.assertEqual([reply.text for reply in replies], ["🎤 /new deploy it"])
+        with self.sessions() as session:
+            self.assertEqual(session.query(Message).one().content, "🎤 /new deploy it")
+
+    def test_a_written_caption_is_kept_and_a_long_transcript_is_shown_whole(self):
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v"}, "caption": "About the API"}}
+        spoken = "word " * 1500
+        replies = process_update(row_id, update, sessions=self.sessions, files=[Transcript(spoken)])
+        self.assertEqual("".join(reply.text for reply in replies), f"🎤 {spoken}")
+        self.assertTrue(all(len(reply.text) <= 4000 for reply in replies))
+        with self.sessions() as session:
+            self.assertEqual(session.query(Message).one().content, f"🎤 {spoken}\n\nAbout the API")
+
+    def test_a_reply_to_a_voice_note_is_also_said(self):
+        from backend.telegram import speech
+        from backend.telegram.delivery import Deliverer
+        from backend.telegram.files import Transcript
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        update = {"update_id": 1, "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42},
+                                              "voice": {"file_id": "v"}}}
+        process_update(row_id, update, sessions=self.sessions, files=[Transcript("status?", "en")])
+        with self.sessions.begin() as session:
+            task = session.query(WorkerTask).one()
+            self.assertEqual(task.payload, {"channel": "telegram", "voice": "en"})
+            task.status, task.attempts = "done", 1
+            session.add(WorkerTaskEvent(worker_task_id=task.id, sequence=1, attempt=1, type="assistant.completed",
+                                        data={"content": "All green."}))
+        FakeApi.sent = []
+        deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
+        release = threading.Event()
+
+        def slow(text, language):
+            release.wait(10)
+            return b"ogg"
+
+        with patch.object(speech, "synthesize", side_effect=slow) as synthesize:
+            deliverer.deliver_once()
+            # Delivery goes on while the speech is still being made.
+            deliverer.deliver_once()
+            self.assertNotIn((42, "<voice>"), FakeApi.sent)
+            release.set()
+            deliverer.voices.shutdown(wait=True)
+        synthesize.assert_called_once_with("All green.", "en")
+        self.assertEqual(FakeApi.sent, [(42, "All green."), (42, "<record_voice>"), (42, "<voice>")])
 
     def test_finished_runs_are_sent_back_once_and_failures_say_so(self):
         from backend.telegram.delivery import Deliverer
@@ -428,9 +490,9 @@ class PostgreSQLTelegramTests(unittest.TestCase):
                 self.assertIsNone(other.scalar(select(WorkerTask.id).where(WorkerTask.id == tasks[1].id)
                                                .with_for_update(skip_locked=True)))
 
-        # Voice notes are not read; files over the limit are refused with a reason.
-        self.send_file_update(row_id, 4, {"voice": {"file_id": "v1"}})
-        self.assertIn("Voice notes", FakeApi.sent[0][1])
+        # Stickers are not read; files over the limit are refused with a reason.
+        self.send_file_update(row_id, 4, {"sticker": {"file_id": "s1"}})
+        self.assertIn("Stickers", FakeApi.sent[0][1])
         self.send_file_update(row_id, 5, {"document": {"file_id": "big", "file_name": "dump.sql", "file_size": 80 * 1024 * 1024}})
         self.assertIn("dump.sql is larger than", FakeApi.sent[0][1])
 
