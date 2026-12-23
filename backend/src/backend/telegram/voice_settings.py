@@ -9,3 +9,23 @@ VOICES = {
 }
 MIN_SPEED, MAX_SPEED = 0.8, 1.6
 DEFAULT_SPEED = 1.15
+
+
+def settings_of(session, user_id: int):
+    """The user's settings; the defaults when they chose nothing. Not saved by reading."""
+    from backend.models.voice import VoiceSettings
+
+    return session.get(VoiceSettings, user_id) or VoiceSettings(
+        user_id=user_id, voice_input=True, voice_replies="when_spoken", voice_es=VOICES["es"][0],
+        voice_en=VOICES["en"][0], voice_speed=DEFAULT_SPEED, transcriber="local", speaker="local",
+        transcription_model="")
+
+
+def settings_to_change(session, user_id: int):
+    """The user's row, created if needed and locked until the transaction ends."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    from backend.models.voice import VoiceSettings
+
+    session.execute(insert(VoiceSettings).values(user_id=user_id).on_conflict_do_nothing())
+    return session.get(VoiceSettings, user_id, with_for_update=True, populate_existing=True)

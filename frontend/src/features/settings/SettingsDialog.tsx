@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type ComponentType } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router'
-import { Bell, ChartColumn, Cpu, Database, Info, KeyRound, Palette, ShieldCheck, Sparkles, User } from 'lucide-react'
+import { AudioLines, Bell, ChartColumn, Cpu, Database, Info, KeyRound, Palette, ShieldCheck, Sparkles, User } from 'lucide-react'
 
 import { Notice, StatusBadge, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { AboutSection } from './AboutSection'
 import { AppearanceSection, AutonomySection, DataSection } from './PreviewSections'
 import { SecuritySection } from './SecuritySection'
 import { UsageSection } from './UsageSection'
+import { VoiceSection } from './VoiceSection'
 
 /*
  * Settings live in a modal with a section list, like Phoson-Desktop's settings-dialog.tsx.
@@ -24,13 +25,14 @@ import { UsageSection } from './UsageSection'
  * behind it, so links can open a section and the browser's Back button closes it.
  */
 
-export type SectionId = 'account' | 'security' | 'notifications' | 'proactivity' | 'appearance' | 'models' | 'usage' | 'autonomy' | 'data' | 'about'
+export type SectionId = 'account' | 'security' | 'notifications' | 'proactivity' | 'voice' | 'appearance' | 'models' | 'usage' | 'autonomy' | 'data' | 'about'
 
 const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?: string }>; preview?: boolean }[] = [
   { id: 'account', label: 'Account', icon: User },
   { id: 'security', label: 'Security', icon: KeyRound },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'proactivity', label: 'Proactivity', icon: Sparkles },
+  { id: 'voice', label: 'Voice', icon: AudioLines },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'models', label: 'Models', icon: Cpu },
   { id: 'usage', label: 'Usage', icon: ChartColumn },
@@ -40,7 +42,7 @@ const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?
 ]
 
 // Sections saved by the server need a signed-in user.
-const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications', 'proactivity', 'models', 'usage']
+const ACCOUNT_SECTIONS: SectionId[] = ['account', 'security', 'notifications', 'proactivity', 'voice', 'models', 'usage']
 // Preview sections keep a save that only explains nothing is stored yet.
 const PREVIEW_SAVES: SectionId[] = ['autonomy']
 
@@ -165,6 +167,7 @@ export function SettingsDialog() {
                   {current === 'security' && user && <SecuritySection user={user} />}
                   {current === 'notifications' && <NotificationsSection prefs={prefs} />}
                   {current === 'proactivity' && <ProactivitySection />}
+                  {current === 'voice' && <VoiceSection />}
                   {current === 'models' && <ModelsSection />}
                   {current === 'usage' && <UsageSection />}
                 </>

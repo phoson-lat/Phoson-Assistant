@@ -5,7 +5,7 @@ telegram_deliveries once sent, so each goes out once even across restarts (a cra
 between sending and recording can repeat one):
 
 - replies to runs queued from Telegram (payload channel "telegram"), also read aloud
-  after the text when the bot's voice settings ask for it;
+  after the text when the user's voice settings ask for it;
 - approvals from any of the user's agents, with buttons; once decided anywhere, the
   message is rewritten with the outcome and its buttons removed;
 - results and failures of delegated task runs, labeled by agent and task.
@@ -34,6 +34,7 @@ from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
 from backend.models.telegram import TelegramBot, TelegramDelivery
+from backend.models.voice import VoiceSettings
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.tasks.cancel import streamed_text
@@ -42,6 +43,7 @@ from backend.telegram import notices, remote, speech
 from backend.telegram.chat import CHANNEL, approval_context
 from backend.telegram.client import BotApi, TelegramError
 from backend.telegram.files import send_file
+from backend.telegram.voice_settings import settings_of
 from backend.worker_status import FINISHED
 
 logger = logging.getLogger(__name__)
@@ -101,26 +103,27 @@ def pending_replies(session, bot: TelegramBot) -> list[Outgoing]:
         query = query.where(WorkerTask.created_at >= bot.linked_at)
     tasks = session.scalars(query.order_by(WorkerTask.id).limit(BATCH)).all()
     out = []
-    service = remote.service_for(session, bot, bot.speaker) if tasks else None
+    settings = settings_of(session, bot.user_id)
+    service = remote.service_for(session, settings, settings.speaker) if tasks else None
     for task in tasks:
         text = reply_text(session, task)
         message = session.get(Message, task.message_id)
         out.append(Outgoing(f"reply:{task.id}", text, order=(task.id, 0, 0),
-                            speak=spoken_as(bot, task, text, message.content if message else "", service)))
+                            speak=spoken_as(settings, task, text, message.content if message else "", service)))
     return out
 
 
-def spoken_as(bot: TelegramBot, task: WorkerTask, text: str, written: str = "",
+def spoken_as(settings: VoiceSettings, task: WorkerTask, text: str, written: str = "",
               service: remote.Service | None = None) -> tuple:
     """(language, voice, speed, service) for a reply to be read aloud, by the settings as they are now."""
     asked = str(task.payload.get("voice") or "")
-    if task.status != "done" or text == NO_TEXT or bot.voice_replies == "never" or (
-            bot.voice_replies != "always" and not asked):
+    if task.status != "done" or text == NO_TEXT or settings.voice_replies == "never" or (
+            settings.voice_replies != "always" and not asked):
         return ()
     language = asked or speech.language_of(text, written)
     if not speech.speaks(language):
         return ()
-    return language, bot.voice_es if language == "es" else bot.voice_en, bot.voice_speed, service
+    return language, settings.voice_es if language == "es" else settings.voice_en, settings.voice_speed, service
 
 
 def _not_sent(bot: TelegramBot, key):

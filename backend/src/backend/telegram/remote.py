@@ -2,7 +2,7 @@
 
 Both are opt-in per user: audio and reply text leave this server. OpenRouter uses the
 user's model provider connection; Groq, which only transcribes here (it has no Spanish
-voice), uses a key saved with the bot. Callers fall back to the local models on failure.
+voice), uses a key saved with the voice settings. Callers fall back to the local models on failure.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from backend.github.app import decrypt
 from backend.models.provider_connection import ProviderConnection
-from backend.models.telegram import TelegramBot
+from backend.models.voice import VoiceSettings
 
 logger = logging.getLogger(__name__)
 
@@ -52,22 +52,22 @@ def openrouter_connection(session, user_id: int) -> ProviderConnection | None:
         ProviderConnection.encrypted_api_key.is_not(None)).order_by(ProviderConnection.updated_at.desc()).limit(1))
 
 
-def service_for(session, bot: TelegramBot, name: str, model: str = "") -> Service | None:
+def service_for(session, settings: VoiceSettings, name: str, model: str = "") -> Service | None:
     """The chosen service with its key; None means this server does the work."""
     if name == "local":
         return None
     if name == "groq":
-        encrypted = bot.groq_key_encrypted
+        encrypted = settings.groq_key_encrypted
     else:
-        connection = openrouter_connection(session, bot.user_id)
+        connection = openrouter_connection(session, settings.user_id)
         encrypted = connection.encrypted_api_key if connection else None
     if not encrypted:
-        logger.warning("No %s key for bot %s; using the local model", name, bot.id)
+        logger.warning("No %s key for user %s; using the local model", name, settings.user_id)
         return None
     try:
         return Service(name, decrypt(encrypted), model)
     except Exception:  # noqa: BLE001 - a key that cannot be read must not stop the bot
-        logger.warning("The %s key of bot %s could not be decrypted; using the local model", name, bot.id)
+        logger.warning("The %s key of user %s could not be decrypted; using the local model", name, settings.user_id)
         return None
 
 

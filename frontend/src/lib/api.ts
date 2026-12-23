@@ -711,10 +711,11 @@ export type TelegramStatus = {
   chat: { name: string; linked_at: string } | null
   /** Whether the listener heard from Telegram recently: without it nothing arrives. */
   listening: boolean
-  voice?: TelegramVoice | null
 }
 
-export type TelegramVoice = {
+/* ── Voice ───────────────────────────────────────────────────────────────── */
+
+export type VoiceSettings = {
   input: boolean
   replies: 'never' | 'when_spoken' | 'always'
   voice_es: string
@@ -728,15 +729,16 @@ export type TelegramVoice = {
 }
 
 // What can be changed; a Groq key is only ever sent, never read back.
-export type TelegramVoiceChange = Partial<Omit<TelegramVoice, 'openrouter' | 'groq_key'>> & { groq_key?: string }
+export type VoiceChange = Partial<Omit<VoiceSettings, 'openrouter' | 'groq_key'>> & { groq_key?: string }
+
+export const getVoiceSettings = () => request<VoiceSettings>('/voice/settings')
+export const saveVoiceSettings = (change: VoiceChange) => request<VoiceSettings>('/voice/settings', { method: 'PATCH', body: JSON.stringify(change) })
 
 export type TelegramLink = { url: string; expires_at: string }
 
 export const getTelegram = (signal?: AbortSignal) => request<TelegramStatus>('/telegram', { signal })
 
 export const connectTelegramBot = (token: string) => request<TelegramStatus>('/telegram/bot', { method: 'PUT', body: JSON.stringify({ token }) })
-
-export const setTelegramVoice = (change: TelegramVoiceChange) => request<TelegramStatus>('/telegram/voice', { method: 'PATCH', body: JSON.stringify(change) })
 
 export const startTelegramLink = () => request<TelegramLink>('/telegram/link', { method: 'POST' })
 
@@ -862,7 +864,7 @@ export const getProactivity = () => request<Proactivity>('/proactivity')
 export const saveProactivity = (settings: ProactivitySettings) => request<Proactivity>('/proactivity', { method: 'PUT', body: JSON.stringify(settings) })
 export const checkNow = () => request<Proactivity>('/proactivity/check', { method: 'POST' })
 
-export const transcriptionModels = (provider: 'openrouter' | 'groq') => request<string[]>(`/telegram/voice/models?provider=${provider}`)
+export const transcriptionModels = (provider: 'openrouter' | 'groq') => request<string[]>(`/voice/models?provider=${provider}`)
 
 /* Voice in the web chat */
 
