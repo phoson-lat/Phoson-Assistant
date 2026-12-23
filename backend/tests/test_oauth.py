@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.engine import make_url
@@ -142,6 +143,39 @@ class PostgreSQLOAuthTests(unittest.TestCase):
         self.assertEqual(self.requests[-1][1]["client_secret"], "s3cret")
         # The saved app is reused.
         self.assertEqual(self.start("google").status_code, 200)
+
+    def test_a_server_that_does_not_answer_does_not_lose_the_sign_in(self):
+        def discover(target):
+            if "drive" in target.url:
+                raise HTTPException(status_code=422, detail="Unreachable")
+            return []
+
+        with patch.object(self.api, "_discover", discover):
+            _, done = self.connect("google", client_id="mine", client_secret="s", servers=["calendar", "drive"])
+            self.assertEqual(done.status_code, 200, done.text)
+            self.assertEqual(([item["name"] for item in done.json()["servers"]], done.json()["failed"]),
+                             (["calendar"], ["drive"]))
+            _, none = self.connect("google", servers=["drive"])
+            self.assertEqual(none.status_code, 422)
+
+    def test_the_resource_goes_with_every_token_request(self):
+        _, done = self.connect("clickup")
+        self.assertEqual(done.status_code, 200, done.text)
+        resource = "https://mcp.clickup.com/mcp"
+        self.assertEqual(self.requests[-1][1]["resource"], resource)
+        with self.sessions.begin() as session:
+            record = session.scalars(select(OAuthConnection)).one()
+            record.expires_at = datetime.now(timezone.utc)
+            connection_id = record.id
+        flow.access_token(connection_id, session_factory=self.sessions)
+        self.assertEqual(self.requests[-1][1]["resource"], resource)
+
+    def test_a_sign_in_that_cannot_be_read_back_has_expired(self):
+        query = parse_qs(urlsplit(self.start().json()["authorize_url"]).query)
+        with self.sessions.begin() as session:
+            session.scalars(select(OAuthConnection)).one().pending_encrypted = "damaged"
+        done = self.client.post("/integrations/oauth/complete", json={"state": query["state"][0], "code": "c"})
+        self.assertEqual(done.status_code, 400, done.text)
 
     def test_a_server_connected_by_hand_is_not_overwritten(self):
         with self.sessions.begin() as session:

@@ -27,6 +27,8 @@ class Provider:
     needs_client: bool = False
     needs_secret: bool = False
     extra: dict[str, str] = field(default_factory=dict)
+    # RFC 8707: what the token is for. Sent when authorizing, exchanging and renewing.
+    resource: str = ""
 
 
 GOOGLE = "https://www.googleapis.com/auth/"
@@ -46,7 +48,7 @@ PROVIDERS: dict[str, Provider] = {provider.id: provider for provider in (
              metadata_url="https://mcp.atlassian.com/.well-known/oauth-authorization-server"),
     Provider("clickup", (Server("clickup", "https://mcp.clickup.com/mcp", ("read", "write")),),
              metadata_url="https://mcp.clickup.com/.well-known/oauth-authorization-server",
-             extra={"resource": "https://mcp.clickup.com/mcp"}),
+             resource="https://mcp.clickup.com/mcp"),
     Provider("slack", (Server("slack", "https://mcp.slack.com/mcp", SLACK_SCOPES),),
              authorize_url="https://slack.com/oauth/v2_user/authorize",
              token_url="https://slack.com/api/oauth.v2.user.access", needs_client=True),

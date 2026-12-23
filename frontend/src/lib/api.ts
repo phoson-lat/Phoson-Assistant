@@ -815,6 +815,7 @@ export type OAuthConnection = {
   connected: boolean
   client_id: string
   servers: { name: string; tools: string[]; enabled: boolean }[]
+  failed?: string[]
 }
 
 export type OAuthStart = { redirect_uri: string; client_id?: string; client_secret?: string | null; servers?: string[] }
