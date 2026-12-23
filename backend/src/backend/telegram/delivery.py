@@ -19,6 +19,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from sqlalchemy import exists, select, true
@@ -240,6 +241,8 @@ class Deliverer(threading.Thread):
         self._api_factory, self._sessions = api_factory, sessions or SessionLocal
         self._apis: dict[int, tuple[str, BotApi]] = {}
         self._typed: dict[int, float] = {}
+        # Speech is slow (the first time it downloads a model), so it never holds up delivery.
+        self.voices = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram-voice")
 
     def _api(self, bot: TelegramBot) -> BotApi:
         cached = self._apis.get(bot.id)
@@ -275,7 +278,7 @@ class Deliverer(threading.Thread):
                 with self._sessions.begin() as session:
                     session.merge(TelegramDelivery(bot_id=bot.id, key=item.key, message_id=message_id))
                 if item.speak and item.text != NO_TEXT:
-                    say(api, bot.chat_id, item)
+                    self.voices.submit(say, api, bot.chat_id, item)
             if working and time.monotonic() - self._typed.get(bot.id, 0) >= TYPING_EVERY:
                 self._typed[bot.id] = time.monotonic()
                 try:

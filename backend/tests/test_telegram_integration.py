@@ -1,6 +1,7 @@
 """PostgreSQL integration tests for connecting a Telegram bot and linking a chat."""
 import os
 import secrets
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -277,9 +278,19 @@ class PostgreSQLTelegramTests(unittest.TestCase):
                                         data={"content": "All green."}))
         FakeApi.sent = []
         deliverer = Deliverer(api_factory=FakeApi, sessions=self.sessions)
-        with patch.object(speech, "synthesize", return_value=b"ogg") as synthesize:
+        release = threading.Event()
+
+        def slow(text, language):
+            release.wait(10)
+            return b"ogg"
+
+        with patch.object(speech, "synthesize", side_effect=slow) as synthesize:
             deliverer.deliver_once()
+            # Delivery goes on while the speech is still being made.
             deliverer.deliver_once()
+            self.assertNotIn((42, "<voice>"), FakeApi.sent)
+            release.set()
+            deliverer.voices.shutdown(wait=True)
         synthesize.assert_called_once_with("All green.", "en")
         self.assertEqual(FakeApi.sent, [(42, "All green."), (42, "<record_voice>"), (42, "<voice>")])
 
