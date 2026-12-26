@@ -14,6 +14,11 @@ class SuggestionReplyTests(unittest.TestCase):
         parsed = suggestions.parse(f"Here they are:\\n```json\\n{json.dumps(items)}\\n```")
         self.assertEqual([(item["title"], item["cron"]) for item in parsed], [("Review PRs", "0 8 * * 1-5"), ("Once", "")])
 
+    def test_a_request_is_kept_as_written_and_never_cut(self):
+        items = [{"title": "Search", "kind": "action", "request": 'Find "error  42"\nin the logs'},
+                 {"title": "Too long", "kind": "action", "request": "x" * 1001}]
+        self.assertEqual([item["request"] for item in suggestions.parse(json.dumps(items))], ['Find "error  42"\nin the logs'])
+
     def test_a_reply_without_a_list_proposes_nothing(self):
         for reply in ("NOTHING", "[]", "[not json]", '{"title": "x"}'):
             self.assertEqual(suggestions.parse(reply), [], reply)
@@ -21,7 +26,8 @@ class SuggestionReplyTests(unittest.TestCase):
     def test_telegram_buttons_name_the_suggestion_and_escape_it(self):
         row = notices.suggestion_markup(7)["inline_keyboard"][0]
         self.assertEqual([notices.parse_callback(button["callback_data"]) for button in row], [("sg", 7, "a"), ("sg", 7, "r")])
-        self.assertIn("&lt;b&gt;", notices.suggestion_text("<b>", "r", "action"))
+        self.assertIn("&lt;b&gt;", notices.suggestion_text("<b>", "r", "action", "x"))
+        self.assertIn("rm -rf", notices.suggestion_text("Tidy", "r", "action", "rm -rf ~/logs"))
 
 
 if __name__ == "__main__":

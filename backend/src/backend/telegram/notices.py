@@ -132,9 +132,10 @@ def parse_callback(data: str) -> tuple[str, int, str] | None:
     return parts[0], int(parts[1]), parts[2]
 
 
-def suggestion_text(title: str, reason: str, kind: str) -> str:
+def suggestion_text(title: str, reason: str, kind: str, request: str) -> str:
     extra = "\n<i>It repeats: review and save it in the web app.</i>" if kind == "automation" else ""
-    return f"💡 <b>{_esc(title)}</b>\n{_esc(reason)}{extra}"
+    # Accepting runs the request, so it is shown in full.
+    return f"💡 <b>{_esc(title)}</b>\n{_esc(reason)}\n\n<blockquote>{_esc(request)}</blockquote>{extra}"
 
 
 def suggestion_markup(suggestion_id: int) -> dict:

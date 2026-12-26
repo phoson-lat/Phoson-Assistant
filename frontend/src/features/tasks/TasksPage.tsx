@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  acceptSuggestion, ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
+  ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
   type Agent, type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
   type GitHubFilter, type Suggestion, type TaskTriggerKind,
 } from '@/lib/api'
@@ -405,7 +405,7 @@ function CreateTaskDialog({
         schedule_cron: trigger === 'schedule' ? cron : null,
         run_at: trigger === 'once' ? runAt : null,
         github_filter: trigger === 'github' ? githubFilter : null,
-      })
+      }, suggestion?.id)
       onCreated(created)
       setTitle('')
       setInstructions('')
@@ -516,6 +516,10 @@ export default function TasksPage() {
   const location = useLocation()
   const [suggestion, setSuggestion] = useState<Suggestion | undefined>((location.state as { suggestion?: Suggestion } | null)?.suggestion)
   const [createOpen, setCreateOpen] = useState(suggestion !== undefined)
+  // Taken once: going back to this page must not open the form again.
+  useEffect(() => {
+    if (location.state) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
+  }, [location, navigate])
   const [filter, setFilter] = useState<Filter>('all')
   const [agents, setAgents] = useState<Agent[]>([])
   const [params, setParams] = useSearchParams()
@@ -722,11 +726,7 @@ export default function TasksPage() {
       <CreateTaskDialog open={createOpen} suggestion={suggestion} onOpenChange={open => {
         setCreateOpen(open)
         if (!open) setSuggestion(undefined)
-      }} onCreated={created => {
-        // Saving the task is accepting it; a failure only leaves the card to dismiss.
-        if (suggestion) acceptSuggestion(suggestion.id).catch(() => {})
-        onCreated(created)
-      }} agents={agents} defaultAgentId={filteredAgent && !filteredAgent.is_primary ? filteredAgent.id : null} />
+      }} onCreated={onCreated} agents={agents} defaultAgentId={filteredAgent && !filteredAgent.is_primary ? filteredAgent.id : null} />
     </Page>
   )
 }

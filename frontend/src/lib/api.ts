@@ -513,8 +513,8 @@ export const listTasks = (signal?: AbortSignal) => request<DelegatedTask[]>('/ta
 export const getTask = (taskId: number, signal?: AbortSignal) =>
   request<DelegatedTaskDetail>(`/tasks/${taskId}`, { signal })
 
-export const createTask = (payload: DelegatedTaskCreate) =>
-  request<DelegatedTaskCreateResult>('/tasks', { method: 'POST', body: JSON.stringify(payload) })
+export const createTask = (payload: DelegatedTaskCreate, suggestionId?: number) =>
+  request<DelegatedTaskCreateResult>(suggestionId ? `/tasks?suggestion_id=${suggestionId}` : '/tasks', { method: 'POST', body: JSON.stringify(payload) })
 
 export const updateTask = (taskId: number, payload: { enabled?: boolean; github_filter?: GitHubFilter }) =>
   request<DelegatedTask>(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) })
@@ -897,9 +897,9 @@ export const speakText = async (text: string, part: number) => {
 /* Suggestions */
 
 export type Suggestion = { id: number; title: string; reason: string; kind: 'action' | 'automation'; request: string; cron: string }
-export type Suggestions = { items: Suggestion[]; generating: boolean }
+export type Suggestions = { items: Suggestion[]; generating: boolean; failed?: boolean }
 
 export const listSuggestions = () => request<Suggestions>('/suggestions')
 export const generateSuggestions = () => request<Suggestions>('/suggestions/generate', { method: 'POST' })
-export const acceptSuggestion = (id: number) => request<{ conversation_id: number | null }>(`/suggestions/${id}/accept`, { method: 'POST' })
+export const acceptSuggestion = (id: number) => request<{ conversation_id: number }>(`/suggestions/${id}/accept`, { method: 'POST' })
 export const dismissSuggestion = (id: number) => request<null>(`/suggestions/${id}/dismiss`, { method: 'POST' })

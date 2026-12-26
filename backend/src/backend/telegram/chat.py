@@ -68,7 +68,8 @@ def mark_closed(session, bot: TelegramBot, approval_id: int) -> None:
 
 def _suggestion(session, bot: TelegramBot, base: Reply, message: dict, suggestion_id: int, accepted: bool) -> list[Reply]:
     """Accepting an action does it here; an automation stays open to be saved in the web app."""
-    suggestion = next((item for item in suggestions.pending(session, bot.user_id) if item.id == suggestion_id), None)
+    # Locked first: the web app may be deciding the same one.
+    suggestion = suggestions.open_suggestion(session, bot.user_id, suggestion_id)
     if suggestion is None:
         base.toast = "This suggestion is no longer open."
         return [base]
@@ -87,7 +88,7 @@ def _suggestion(session, bot: TelegramBot, base: Reply, message: dict, suggestio
     base.toast = "On it." if accepted else "Dismissed."
     if isinstance(message.get("message_id"), int):
         base.edit_message_id = message["message_id"]
-        base.text = notices.suggestion_text(suggestion.title, suggestion.reason, suggestion.kind) + (
+        base.text = notices.suggestion_text(suggestion.title, suggestion.reason, suggestion.kind, suggestion.request) + (
             "\n\n<b>✅ Accepted</b>" if accepted else "\n\n<b>Dismissed</b>")
         base.parse_mode = "HTML"
         base.reply_markup = {"inline_keyboard": []}

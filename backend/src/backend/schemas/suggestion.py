@@ -17,8 +17,10 @@ class SuggestionsView(BaseModel):
     items: list[SuggestionView]
     # A run is coming up with more right now.
     generating: bool
+    # The last run could not finish.
+    failed: bool = False
 
 
 class Accepted(BaseModel):
-    # Where the agent is doing it; None when there is nothing to open.
-    conversation_id: int | None = None
+    # Where the agent is doing it.
+    conversation_id: int

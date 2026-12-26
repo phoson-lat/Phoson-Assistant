@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Lightbulb, Repeat } from 'lucide-react'
 
@@ -18,6 +18,8 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
   const [error, setError] = useState('')
   // A run that was asked for here and ended with nothing new.
   const [asked, setAsked] = useState(false)
+  // Counts decisions, so a reply asked for before one cannot bring its card back.
+  const decisions = useRef(0)
 
   useEffect(() => {
     // The chat works without suggestions, so failing to load them is not worth a message.
@@ -26,7 +28,14 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
 
   useEffect(() => {
     if (!data?.generating) return
-    const timer = window.setTimeout(() => listSuggestions().then(setData, () => setData({ ...data })), POLL_MS)
+    const timer = window.setTimeout(() => {
+      const before = decisions.current
+      // After a decision or a failed request, the same data starts the next wait.
+      listSuggestions().then(
+        next => setData(current => (before === decisions.current ? next : current && { ...current })),
+        () => setData(current => current && { ...current }),
+      )
+    }, POLL_MS)
     return () => window.clearTimeout(timer)
   }, [data])
 
@@ -44,14 +53,16 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
     }
   }
 
-  const without = (id: number) => setData(current => current && { ...current, items: current.items.filter(item => item.id !== id) })
+  const without = (id: number) => {
+    decisions.current += 1
+    setData(current => current && { ...current, items: current.items.filter(item => item.id !== id) })
+  }
 
   const accept = (item: Suggestion) => act(async () => {
     // An automation is saved by the user in the task form, which marks it accepted.
     if (item.kind === 'automation') return void navigate('/tasks', { state: { suggestion: item } })
     const { conversation_id } = await acceptSuggestion(item.id)
     without(item.id)
-    if (conversation_id === null) return
     const now = new Date().toISOString()
     add({ id: conversation_id, title: item.title, createdAt: now, updatedAt: now })
     navigate(`/chat/${conversation_id}`)
@@ -71,7 +82,7 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
             <div className="min-w-0 flex-1">
               <h2 className="text-[0.8125rem] font-medium">{item.title}</h2>
               <p className="text-xs text-muted-foreground">{item.reason}</p>
-              <p className="mt-1 line-clamp-2 text-[0.7rem] text-muted-foreground/80">{item.request}</p>
+              <p className="mt-1 text-[0.7rem] whitespace-pre-wrap text-muted-foreground/80">{item.request}</p>
             </div>
           </div>
           <div className="mt-2 flex justify-end gap-1.5">
@@ -89,7 +100,11 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
           {data.generating ? 'Looking for ideas…' : 'Suggest something'}
         </Button>
       </div>
-      {asked && !data.generating && data.items.length === 0 && <p role="status" className="text-center text-xs text-muted-foreground">Nothing worth suggesting yet.</p>}
+      {asked && !data.generating && data.items.length === 0 && (
+        <p role="status" className="text-center text-xs text-muted-foreground">
+          {data.failed ? 'Your agent could not look for ideas. Try again.' : 'Nothing worth suggesting yet.'}
+        </p>
+      )}
       {error && <p role="alert" className="text-center text-xs text-danger">{error}</p>}
     </section>
   )

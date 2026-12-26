@@ -446,6 +446,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
 
     def test_suggestions_are_offered_and_nothing_runs_until_accepted(self):
         from backend import proactivity, worker
+        from backend.api import delegated_tasks as tasks_api
         from backend.api import suggestions as suggestions_api
         from backend.models.suggestion import Suggestion
         from backend.telegram.delivery import suggestion_notes
@@ -456,6 +457,7 @@ class PostgreSQLTelegramTests(unittest.TestCase):
             session.add(Proactivity(user_id=self.user_id, enabled=True, watch="Releases", start_hour=0, end_hour=24))
         self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon), 1)
         with self.sessions.begin() as session:
+            self.assertEqual(session.get(Proactivity, self.user_id).next_check_at, noon + timedelta(minutes=5))
             run = session.query(WorkerTask).one()
             self.assertEqual(run.payload, {"trigger": "suggest"})
             run.claim_token, run.status, run_id = "s", "running", run.id
@@ -485,7 +487,13 @@ class PostgreSQLTelegramTests(unittest.TestCase):
         with patch.object(suggestions_api, "SessionLocal", self.sessions):
             self.assertEqual([item["title"] for item in self.client.get("/suggestions").json()["items"]], ["Daily review"])
             self.assertEqual(self.client.post(f"/suggestions/{action.id}/accept").status_code, 404)
-            self.assertEqual(self.client.post(f"/suggestions/{automation.id}/dismiss").status_code, 204)
+            # An automation is accepted only by saving its task, and only once.
+            self.assertEqual(self.client.post(f"/suggestions/{automation.id}/accept").status_code, 409)
+            task = {"title": "Daily review", "instructions": "Review", "trigger_kind": "schedule", "schedule_cron": "0 8 * * *"}
+            with patch.object(tasks_api, "SessionLocal", self.sessions):
+                saved = self.client.post(f"/tasks?suggestion_id={automation.id}", json=task)
+                self.assertEqual(saved.status_code, 201, saved.text)
+                self.assertEqual(self.client.post(f"/tasks?suggestion_id={automation.id}", json=task).status_code, 409)
             self.assertEqual(self.client.get("/suggestions").json()["items"], [])
 
     def test_a_reply_to_a_voice_note_is_also_said(self):

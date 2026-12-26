@@ -39,6 +39,8 @@ READ_ONLY_TOOLS = frozenset({
 })
 LOOK_BACK = timedelta(days=3)
 BATCH = 20
+# How long the check waits after a suggestions run takes its turn.
+SUGGESTION_GAP = timedelta(minutes=5)
 
 
 def is_quiet(reply: str) -> bool:
@@ -79,7 +81,7 @@ def _already_told(session: Session, conversation_id: int | None) -> list[str]:
     replies = session.scalars(select(Message.content).where(
         Message.conversation_id == conversation_id, Message.role == "assistant",
         # Left out before the limit: most checks find nothing.
-        ~Message.content.op("~*")(r"^\W*nothing\W*$")).order_by(Message.id.desc()).limit(8))
+        ~Message.content.op("~*")(r"^\W*nothing\W*$"), ~Message.content.startswith(suggestions.SUMMARY)).order_by(Message.id.desc()).limit(8))
     return [reply for reply in replies if not is_quiet(reply)]
 
 
@@ -113,6 +115,11 @@ def _prompt(session: Session, record: Proactivity, now: datetime, forced: bool) 
     parts.append(f"If nothing is worth interrupting them for, reply exactly {QUIET_REPLY}. Otherwise write only the "
                  "message to send them: short, in their language, most important first.")
     return "\n\n".join(parts)
+
+
+def muted(session: Session, user_id: int) -> bool:
+    """Whether the user wants no notifications right now."""
+    return _muted(session, user_id, _local(session, user_id, datetime.now(timezone.utc)))
 
 
 def start_suggestions(session: Session, record: Proactivity, now: datetime, *, forced: bool = False) -> bool:
@@ -209,6 +216,7 @@ def enqueue_due_checks(sessions, now: datetime | None = None) -> int:
             suggested = record.last_suggested_at
             if record.suggestions and (suggested is None or _local(session, record.user_id, suggested).date() < local.date()) \
                     and start_suggestions(session, record, now):
+                record.next_check_at = now + SUGGESTION_GAP
                 count += 1
                 continue
             count += start_check(session, record, now)

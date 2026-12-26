@@ -545,7 +545,7 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
             owner = session.get(Conversation, conversation_id).user_id
             message.content = suggestions.save(session, owner, response)
         proactivity.publish(session, task, response)
-        _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
+        _event(session, task_id, task.attempts, "assistant.completed", {"content": message.content})
         task.status = "done"
         task.resume = None
         task.claim_token = None

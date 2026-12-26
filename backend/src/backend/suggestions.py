@@ -20,6 +20,9 @@ from backend.tasks.scheduling import valid_cron
 
 TRIGGER = "suggest"
 MAX_NEW = 3
+MAX_REQUEST = 1000
+# Starts the summary kept in the checks' conversation: it was offered, not told.
+SUMMARY = "Suggestions:"
 # A proposal left unanswered this long is stale.
 LIFETIME = timedelta(days=5)
 
@@ -30,11 +33,20 @@ def pending(session: Session, user_id: int) -> list[Suggestion]:
         Suggestion.created_at > datetime.now(timezone.utc) - LIFETIME).order_by(Suggestion.id.desc()).limit(MAX_NEW * 2)))
 
 
+def open_suggestion(session: Session, user_id: int, suggestion_id: int) -> Suggestion | None:
+    """The suggestion if it can still be decided, locked until the transaction ends."""
+    suggestion = session.scalar(select(Suggestion).where(
+        Suggestion.id == suggestion_id, Suggestion.user_id == user_id)
+        .with_for_update().execution_options(populate_existing=True))
+    if suggestion is None or suggestion.status != "pending" or suggestion.created_at <= datetime.now(timezone.utc) - LIFETIME:
+        return None
+    return suggestion
+
+
 def decide(session: Session, user_id: int, suggestion_id: int, status: str) -> Suggestion | None:
     """Accept or dismiss a pending suggestion; None when there is no such one to decide."""
-    suggestion = session.scalar(select(Suggestion).where(
-        Suggestion.id == suggestion_id, Suggestion.user_id == user_id).with_for_update())
-    if suggestion is None or suggestion.status != "pending" or suggestion.created_at <= datetime.now(timezone.utc) - LIFETIME:
+    suggestion = open_suggestion(session, user_id, suggestion_id)
+    if suggestion is None:
         return None
     suggestion.status = status
     suggestion.decided_at = func.now()
@@ -59,7 +71,7 @@ INSTRUCTIONS = f"""Propose up to {MAX_NEW} things that would save the user work:
 an automation. Propose only what their requests, events, notes or connected services clearly point to, that you
 could carry out with your tools, and that is not already a task. Reply with only a JSON array, [] if nothing is
 worth proposing. Each item: "title" (a few words), "reason" (one sentence: why now), "kind" ("action" to do once,
-or "automation" to repeat), "request" (what you should do, written as the user would ask you) and, for an
+or "automation" to repeat), "request" (what you should do, written as the user would ask you, under {MAX_REQUEST} characters) and, for an
 automation that runs on a schedule, "cron" (five fields, the user's local time). Write title, reason and request
 in the user's language."""
 
@@ -77,11 +89,12 @@ def parse(reply: str) -> list[dict]:
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
-        title, reason, request = (" ".join(str(item.get(key) or "").split()) for key in ("title", "reason", "request"))
-        if not title or not request or item.get("kind") not in ("action", "automation"):
+        title, reason = (" ".join(str(item.get(key) or "").split()) for key in ("title", "reason"))
+        request = str(item.get("request") or "").strip()  # Run as written, spaces and lines included.
+        if not title or not request or len(request) > MAX_REQUEST or item.get("kind") not in ("action", "automation"):
             continue
         cron = str(item.get("cron") or "").strip()
-        out.append({"title": title[:120], "reason": reason[:300], "kind": item["kind"], "request": request[:4000],
+        out.append({"title": title[:120], "reason": reason[:300], "kind": item["kind"], "request": request,
                     "cron": cron if item["kind"] == "automation" and valid_cron(cron) else ""})
     return out
 
@@ -95,4 +108,4 @@ def save(session: Session, user_id: int, reply: str) -> str:
             seen.add(item["title"].casefold())
             session.add(Suggestion(user_id=user_id, **item))
             added.append(f"- **{item['title']}**: {item['reason']}")
-    return "\n".join(added) or "NOTHING"
+    return "\n".join([SUMMARY, *added]) if added else "NOTHING"

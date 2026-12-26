@@ -22,11 +22,11 @@ router = APIRouter(prefix="/suggestions", tags=["suggestions"])
 
 
 def _view(session: Session, user_id: int) -> SuggestionsView:
-    generating = session.scalar(select(WorkerTask.id).join(Conversation, Conversation.id == WorkerTask.conversation_id).where(
-        Conversation.user_id == user_id, WorkerTask.status.in_(tuple(PENDING)),
-        WorkerTask.payload["trigger"].astext == suggestions.TRIGGER).limit(1)) is not None
+    latest = session.scalar(select(WorkerTask.status).join(Conversation, Conversation.id == WorkerTask.conversation_id).where(
+        Conversation.user_id == user_id, WorkerTask.payload["trigger"].astext == suggestions.TRIGGER)
+        .order_by(WorkerTask.id.desc()).limit(1))
     return SuggestionsView(items=[SuggestionView.model_validate(item) for item in suggestions.pending(session, user_id)],
-                           generating=generating)
+                           generating=latest in PENDING, failed=latest == "failed")
 
 
 @router.get("", response_model=SuggestionsView)
@@ -58,11 +58,11 @@ def _decide(session: Session, user_id: int, suggestion_id: int, status: str):
 
 @router.post("/{suggestion_id}/accept", response_model=Accepted)
 def accept(suggestion_id: int, user: CurrentUser = Depends(current_user)):
-    """An action starts in a new conversation. An automation is only marked: the user saves its task."""
+    """An action starts in a new conversation; an automation is accepted by saving its task."""
     with SessionLocal.begin() as session:
         suggestion = _decide(session, user.id, suggestion_id, "accepted")
         if suggestion.kind != "action":
-            return Accepted()
+            raise HTTPException(status_code=409, detail="Review it and save it as a task.")
         conversation = Conversation(user_id=user.id, title=suggestion.title)
         session.add(conversation)
         session.flush()

@@ -195,8 +195,10 @@ def proactive_notes(session, bot: TelegramBot) -> list[Outgoing]:
 
 
 def suggestion_notes(session, bot: TelegramBot) -> list[Outgoing]:
-    """Each open suggestion, once, with its buttons."""
-    return [Outgoing(f"suggestion:{item.id}", notices.suggestion_text(item.title, item.reason, item.kind), html=True,
+    """Each open suggestion, once, with its buttons; held back while notifications are off or quiet."""
+    if proactivity.muted(session, bot.user_id):
+        return []
+    return [Outgoing(f"suggestion:{item.id}", notices.suggestion_text(item.title, item.reason, item.kind, item.request), html=True,
                      markup=notices.suggestion_markup(item.id))
             for item in reversed(suggestions.pending(session, bot.user_id))
             if (bot.linked_at is None or item.created_at >= bot.linked_at)
