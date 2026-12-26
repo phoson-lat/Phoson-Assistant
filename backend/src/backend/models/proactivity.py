@@ -25,3 +25,4 @@ class Proactivity(Base):
     conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
     next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

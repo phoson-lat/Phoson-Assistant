@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 
 from backend.worker_status import PENDING
+from backend import suggestions
 from backend.api.auth import current_user
 from backend.events import Event, pipeline
 from backend.infrastructure.database.session import SessionLocal
@@ -45,10 +46,14 @@ def list_tasks(user: CurrentUser = Depends(current_user)):
 
 
 @router.post("", status_code=201, response_model=DelegatedTaskCreateResult)
-def create_task(payload: DelegatedTaskCreate, user: CurrentUser = Depends(current_user)):
+def create_task(payload: DelegatedTaskCreate, suggestion_id: int | None = None,
+                user: CurrentUser = Depends(current_user)):
     enforce_rate_limit(task_create_limiter, f"task_create:{user.id}", detail="Too many tasks created. Try again shortly.")
     try:
         with SessionLocal.begin() as session:
+            # Saving a suggested automation accepts it, once.
+            if suggestion_id is not None and suggestions.decide(session, user.id, suggestion_id, "accepted") is None:
+                raise HTTPException(status_code=409, detail="That suggestion is no longer open.")
             task, worker_tasks, webhook_token, webhook_path = create_delegated_task(session, user.id, payload)
             return task_view(task, worker_tasks, webhook_token=webhook_token, webhook_path=webhook_path)
     except ValueError as exc:

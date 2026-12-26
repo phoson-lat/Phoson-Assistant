@@ -85,7 +85,7 @@ export function ProactivitySection() {
           className="w-full rounded-md border border-[var(--dashboard-border)] bg-transparent px-3 py-2 text-xs"
         />
       </Field>
-      <ToggleRow id="proactive-suggestions" label="Suggest new things" hint="Ideas drawn from your recent conversations, events and the agent's notes." checked={draft.suggestions} onChange={suggestions => change({ suggestions })} />
+      <ToggleRow id="proactive-suggestions" label="Suggest new things" hint="Once a day, up to three ideas from your conversations, events and connected services. Nothing is done until you accept one." checked={draft.suggestions} onChange={suggestions => change({ suggestions })} />
       <div className="grid grid-cols-2 gap-4">
         <Field label="How often">
           <SimpleSelect label="How often" value={String(draft.interval_minutes)} onChange={value => change({ interval_minutes: Number(value) })} options={INTERVALS.map(minutes => ({ value: String(minutes), label: interval(minutes) }))} />

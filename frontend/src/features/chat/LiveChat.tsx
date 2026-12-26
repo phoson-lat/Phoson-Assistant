@@ -16,6 +16,7 @@ import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningEffortPicker } from './ReasoningEffortPicker'
+import { SuggestionCards } from './Suggestions'
 import { useDeleteConversation } from './use-delete-conversation'
 import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
@@ -373,7 +374,9 @@ function NewConversation() {
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Welcome onPick={text => void (noModel ? undefined : start(text))} />
+        <Welcome onPick={text => void (noModel ? undefined : start(text))}>
+          <SuggestionCards canRun={!noModel} />
+        </Welcome>
       </div>
       {error && (
         <p role="alert" className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 px-4 text-xs text-danger">
