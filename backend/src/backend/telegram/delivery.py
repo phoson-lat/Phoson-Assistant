@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from sqlalchemy import exists, select, true
 from sqlalchemy.orm import aliased
 
-from backend import proactivity
+from backend import proactivity, suggestions
 from backend.github.app import decrypt
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
@@ -194,6 +194,15 @@ def proactive_notes(session, bot: TelegramBot) -> list[Outgoing]:
     return out
 
 
+def suggestion_notes(session, bot: TelegramBot) -> list[Outgoing]:
+    """Each open suggestion, once, with its buttons."""
+    return [Outgoing(f"suggestion:{item.id}", notices.suggestion_text(item.title, item.reason, item.kind), html=True,
+                     markup=notices.suggestion_markup(item.id))
+            for item in reversed(suggestions.pending(session, bot.user_id))
+            if (bot.linked_at is None or item.created_at >= bot.linked_at)
+            and session.get(TelegramDelivery, (bot.id, f"suggestion:{item.id}")) is None]
+
+
 def run_files(session, bot: TelegramBot) -> list[Outgoing]:
     """Files the agent shared in finished Telegram runs and delegated task runs."""
     key = "file:" + MessageAttachment.id.cast(TelegramDelivery.key.type)
@@ -303,7 +312,7 @@ class Deliverer(threading.Thread):
                 runs = sorted([*pending_replies(session, bot), *task_results(session, bot), *proactive_notes(session, bot),
                                *run_files(session, bot)],
                               key=lambda item: item.order)
-                work.append((bot, [*runs, *pending_approvals(session, bot), *closed_approvals(session, bot)],
+                work.append((bot, [*runs, *suggestion_notes(session, bot), *pending_approvals(session, bot), *closed_approvals(session, bot)],
                              is_working(session, bot)))
         for bot, outgoing, working in work:
             api = self._api(bot)

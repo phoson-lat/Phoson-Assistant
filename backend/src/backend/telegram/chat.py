@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from backend import suggestions
 from backend.approvals.decisions import DecisionError, answer, approve_or_reject, decide
 from backend.integrations.engine.questions import ASK_USER
 from backend.models.agent import Agent
@@ -65,6 +66,34 @@ def mark_closed(session, bot: TelegramBot, approval_id: int) -> None:
                     .on_conflict_do_nothing())
 
 
+def _suggestion(session, bot: TelegramBot, base: Reply, message: dict, suggestion_id: int, accepted: bool) -> list[Reply]:
+    """Accepting an action does it here; an automation stays open to be saved in the web app."""
+    suggestion = next((item for item in suggestions.pending(session, bot.user_id) if item.id == suggestion_id), None)
+    if suggestion is None:
+        base.toast = "This suggestion is no longer open."
+        return [base]
+    if accepted and suggestion.kind == "automation":
+        base.toast = "Open Phoson Assistant in your browser to review and save it."
+        return [base]
+    if accepted:
+        conversation = _conversation(session, bot, suggestion.request)
+        waiting = session.scalar(select(func.count()).select_from(WorkerTask).where(
+            WorkerTask.conversation_id == conversation.id, WorkerTask.status.in_(tuple(PENDING))))
+        if waiting >= MAX_WAITING:
+            base.toast = BUSY[:200]
+            return [base]
+        enqueue_message(session, conversation.id, suggestion.request, {"channel": CHANNEL})
+    suggestions.decide(session, bot.user_id, suggestion_id, "accepted" if accepted else "dismissed")
+    base.toast = "On it." if accepted else "Dismissed."
+    if isinstance(message.get("message_id"), int):
+        base.edit_message_id = message["message_id"]
+        base.text = notices.suggestion_text(suggestion.title, suggestion.reason, suggestion.kind) + (
+            "\n\n<b>✅ Accepted</b>" if accepted else "\n\n<b>Dismissed</b>")
+        base.parse_mode = "HTML"
+        base.reply_markup = {"inline_keyboard": []}
+    return [base]
+
+
 def _press(session, bot: TelegramBot, query: dict) -> list[Reply]:
     """A button under an approval message: decide it, then rewrite the message with the outcome."""
     message = query.get("message") or {}
@@ -74,6 +103,8 @@ def _press(session, bot: TelegramBot, query: dict) -> list[Reply]:
         base.toast = "This button no longer works."
         return [base]
     kind, approval_id, choice = parsed
+    if kind == "sg":
+        return _suggestion(session, bot, base, message, approval_id, choice == "a")
     approval = session.scalar(select(Approval).where(Approval.id == approval_id, Approval.user_id == bot.user_id))
     if approval is None:
         base.toast = "This request no longer exists."

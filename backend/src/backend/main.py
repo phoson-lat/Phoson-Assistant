@@ -5,6 +5,7 @@ from fastapi.encoders import jsonable_encoder
 
 from backend.api.proactivity import router as proactivity_router
 from backend.api.safety import router as safety_router
+from backend.api.suggestions import router as suggestions_router
 from backend.api.voice import router as voice_router
 from backend.api.onboarding import router as onboarding_router
 from backend.api.auth import router as auth_router
@@ -55,6 +56,7 @@ app.include_router(webhook_router)
 app.include_router(version_router)
 app.include_router(proactivity_router)
 app.include_router(safety_router)
+app.include_router(suggestions_router)
 app.include_router(voice_router)
 
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Activity, AlarmClock, Bot, CalendarClock, ChevronRight, GitPullRequest, Hand, ListChecks, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Target, Trash2, Webhook, X } from 'lucide-react'
 
 import { shimmerTextStyle } from '@/components/thinking-indicator'
@@ -10,9 +10,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
+  acceptSuggestion, ApiError, createTask, deleteTask as removeTask, getTask, listAgents, listTasks, postTaskMessage, updateTask,
   type Agent, type DelegatedTask, type DelegatedTaskCreateResult, type DelegatedTaskDetail, type DelegatedTaskStatus,
-  type GitHubFilter, type TaskTriggerKind,
+  type GitHubFilter, type Suggestion, type TaskTriggerKind,
 } from '@/lib/api'
 import { useConversations, relativeTime } from '@/lib/conversations'
 import { cn } from '@/lib/utils'
@@ -342,12 +342,15 @@ function CreateTaskDialog({
   onCreated,
   agents,
   defaultAgentId,
+  suggestion,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (task: DelegatedTaskCreateResult) => void
   agents: Agent[]
   defaultAgentId: number | null
+  // A suggested automation the form starts from.
+  suggestion?: Suggestion
 }) {
   const [title, setTitle] = useState('')
   const [instructions, setInstructions] = useState('')
@@ -364,6 +367,14 @@ function CreateTaskDialog({
   useEffect(() => {
     if (open) setAgentId(defaultAgentId ? String(defaultAgentId) : '')
   }, [open, defaultAgentId])
+
+  useEffect(() => {
+    if (!suggestion) return
+    setTitle(suggestion.title)
+    setInstructions(suggestion.request)
+    setTrigger(suggestion.cron ? 'schedule' : 'manual')
+    setCron(suggestion.cron)
+  }, [suggestion])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -502,7 +513,9 @@ export default function TasksPage() {
   const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
-  const [createOpen, setCreateOpen] = useState(false)
+  const location = useLocation()
+  const [suggestion, setSuggestion] = useState<Suggestion | undefined>((location.state as { suggestion?: Suggestion } | null)?.suggestion)
+  const [createOpen, setCreateOpen] = useState(suggestion !== undefined)
   const [filter, setFilter] = useState<Filter>('all')
   const [agents, setAgents] = useState<Agent[]>([])
   const [params, setParams] = useSearchParams()
@@ -706,7 +719,14 @@ export default function TasksPage() {
 
       <p className="mt-4 text-center text-xs text-muted-foreground">Each task runs as the agent that owns it, with that agent's role and instructions and your configured model.</p>
 
-      <CreateTaskDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} agents={agents} defaultAgentId={filteredAgent && !filteredAgent.is_primary ? filteredAgent.id : null} />
+      <CreateTaskDialog open={createOpen} suggestion={suggestion} onOpenChange={open => {
+        setCreateOpen(open)
+        if (!open) setSuggestion(undefined)
+      }} onCreated={created => {
+        // Saving the task is accepting it; a failure only leaves the card to dismiss.
+        if (suggestion) acceptSuggestion(suggestion.id).catch(() => {})
+        onCreated(created)
+      }} agents={agents} defaultAgentId={filteredAgent && !filteredAgent.is_primary ? filteredAgent.id : null} />
     </Page>
   )
 }

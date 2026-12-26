@@ -29,7 +29,7 @@ def _view(session: Session, user_id: int, record: Proactivity | None) -> Proacti
                            last_check_at=record.last_check_at, conversation_id=record.conversation_id, telegram=telegram)
 
 
-def _record(session: Session, user_id: int) -> Proactivity:
+def proactivity_record(session: Session, user_id: int) -> Proactivity:
     # Serialize first saves: two requests must not both insert the row.
     session.scalar(select(User.id).where(User.id == user_id).with_for_update())
     record = session.get(Proactivity, user_id)
@@ -49,7 +49,7 @@ def get_proactivity(user: CurrentUser = Depends(current_user)):
 @router.put("", response_model=ProactivityView)
 def save_proactivity(payload: ProactivitySettings, user: CurrentUser = Depends(current_user)):
     with SessionLocal.begin() as session:
-        record = _record(session, user.id)
+        record = proactivity_record(session, user.id)
         for name, value in payload.model_dump().items():
             setattr(record, name, Decimal(str(value)) if name == "daily_budget_usd" else value)
         # The new interval and hours count from now.
@@ -62,7 +62,7 @@ def save_proactivity(payload: ProactivitySettings, user: CurrentUser = Depends(c
 def check_now(user: CurrentUser = Depends(current_user)):
     """A check right away, whatever the hours, to try the settings."""
     with SessionLocal.begin() as session:
-        record = _record(session, user.id)
+        record = proactivity_record(session, user.id)
         blocked = safety.blocked_reason(session, user.id)
         if blocked:
             raise HTTPException(status_code=409, detail=blocked)

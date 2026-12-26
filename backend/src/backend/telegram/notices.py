@@ -121,15 +121,25 @@ def decided_text(approval: Approval, agent_name: str | None, title: str | None, 
 
 
 def parse_callback(data: str) -> tuple[str, int, str] | None:
-    """("ap", approval id, "a"|"r") or ("aq", approval id, option index)."""
+    """("ap", approval id, "a"|"r"), ("aq", approval id, option index) or ("sg", suggestion id, "a"|"r")."""
     parts = (data or "").split(":")
-    if len(parts) != 3 or parts[0] not in ("ap", "aq") or not parts[1].isdigit():
+    if len(parts) != 3 or parts[0] not in ("ap", "aq", "sg") or not parts[1].isdigit():
         return None
-    if parts[0] == "ap" and parts[2] not in ("a", "r"):
+    if parts[0] in ("ap", "sg") and parts[2] not in ("a", "r"):
         return None
     if parts[0] == "aq" and not parts[2].isdigit():
         return None
     return parts[0], int(parts[1]), parts[2]
+
+
+def suggestion_text(title: str, reason: str, kind: str) -> str:
+    extra = "\n<i>It repeats: review and save it in the web app.</i>" if kind == "automation" else ""
+    return f"💡 <b>{_esc(title)}</b>\n{_esc(reason)}{extra}"
+
+
+def suggestion_markup(suggestion_id: int) -> dict:
+    return {"inline_keyboard": [[{"text": "Accept", "callback_data": f"sg:{suggestion_id}:a"},
+                                 {"text": "Dismiss", "callback_data": f"sg:{suggestion_id}:r"}]]}
 
 
 def task_notice(agent_name: str | None, task_title: str, text: str) -> str:

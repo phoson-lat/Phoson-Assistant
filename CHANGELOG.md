@@ -2,6 +2,14 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.16] - 2026-12-26
+
+### Added
+- Suggestions: your agent proposes up to three things worth doing, once a day while Proactivity is on, or when you press "Suggest something" on an empty chat. Accept or dismiss them there or on Telegram. Nothing is done until you accept; automations open the task form for you to review and save.
+
+### Changed
+- Background checks no longer add a proposal to their messages; suggestions replace that.
+
 ## [0.1.15] - 2026-12-23
 
 ### Added

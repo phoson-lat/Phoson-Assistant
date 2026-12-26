@@ -1,4 +1,5 @@
 """PostgreSQL integration tests for connecting a Telegram bot and linking a chat."""
+import json
 import os
 import secrets
 import threading
@@ -442,6 +443,50 @@ class PostgreSQLTelegramTests(unittest.TestCase):
                     run = session.query(WorkerTask).filter_by(status="queued").one()
                     self.assertIn("Deploy broke", session.get(Message, run.message_id).content)
                     run.status = "failed"
+
+    def test_suggestions_are_offered_and_nothing_runs_until_accepted(self):
+        from backend import proactivity, worker
+        from backend.api import suggestions as suggestions_api
+        from backend.models.suggestion import Suggestion
+        from backend.telegram.delivery import suggestion_notes
+        from backend.telegram.listener import process_update
+        row_id = self.linked_bot()
+        noon = datetime(2030, 5, 6, 12, 0, tzinfo=UTC)
+        with self.sessions.begin() as session:
+            session.add(Proactivity(user_id=self.user_id, enabled=True, watch="Releases", start_hour=0, end_hour=24))
+        self.assertEqual(proactivity.enqueue_due_checks(self.sessions, noon), 1)
+        with self.sessions.begin() as session:
+            run = session.query(WorkerTask).one()
+            self.assertEqual(run.payload, {"trigger": "suggest"})
+            run.claim_token, run.status, run_id = "s", "running", run.id
+            conversation_id = run.conversation_id
+        reply = json.dumps([{"title": "Summarise PRs", "kind": "action", "request": "Summarise my open PRs"},
+                            {"title": "Daily review", "kind": "automation", "request": "Review", "cron": "0 8 * * *"}])
+        with patch.object(worker, "SessionLocal", self.sessions):
+            self.assertTrue(worker._complete(run_id, "s", conversation_id, reply))
+        with self.sessions() as session:
+            action, automation = session.query(Suggestion).order_by(Suggestion.id).all()
+            self.assertEqual([item.key for item in suggestion_notes(session, session.get(TelegramBot, row_id))],
+                             [f"suggestion:{action.id}", f"suggestion:{automation.id}"])
+            self.assertEqual(session.query(WorkerTask).filter_by(status="queued").count(), 0)
+
+        def press(update_id, data):
+            process_update(row_id, {"update_id": update_id, "callback_query": {
+                "id": str(update_id), "data": data, "from": {"id": 42},
+                "message": {"message_id": 1, "chat": {"id": 42, "type": "private"}}}}, sessions=self.sessions)
+
+        press(1, f"sg:{automation.id}:a")  # Saved in the web app, so it stays open.
+        press(2, f"sg:{action.id}:a")
+        press(3, f"sg:{action.id}:a")  # Pressing twice does not run it twice.
+        with self.sessions() as session:
+            run = session.query(WorkerTask).filter_by(status="queued").one()
+            self.assertEqual(run.payload, {"channel": "telegram"})
+            self.assertEqual(session.get(Message, run.message_id).content, "Summarise my open PRs")
+        with patch.object(suggestions_api, "SessionLocal", self.sessions):
+            self.assertEqual([item["title"] for item in self.client.get("/suggestions").json()["items"]], ["Daily review"])
+            self.assertEqual(self.client.post(f"/suggestions/{action.id}/accept").status_code, 404)
+            self.assertEqual(self.client.post(f"/suggestions/{automation.id}/dismiss").status_code, 204)
+            self.assertEqual(self.client.get("/suggestions").json()["items"], [])
 
     def test_a_reply_to_a_voice_note_is_also_said(self):
         from backend.telegram import speech

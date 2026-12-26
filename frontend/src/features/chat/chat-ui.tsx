@@ -407,9 +407,9 @@ export function Composer({
 
 const suggestions = ['Summarize my unread email', 'What is on my calendar today?', 'Review open pull requests', 'Draft a weekly status update']
 
-export function Welcome({ onPick }: { onPick: (text: string) => void }) {
+export function Welcome({ onPick, children }: { onPick: (text: string) => void; children?: ReactNode }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-6 px-6 text-center">
+    <div className="flex min-h-full flex-col items-center justify-center gap-6 px-6 py-6 text-center">
       <PhosonLogo size={64} animated showText={false} className="phoson-pop" />
       <div className="space-y-2">
         <h1 id="page-title" className="text-xl font-semibold tracking-tight">
@@ -431,6 +431,7 @@ export function Welcome({ onPick }: { onPick: (text: string) => void }) {
           </button>
         ))}
       </div>
+      {children}
     </div>
   )
 }

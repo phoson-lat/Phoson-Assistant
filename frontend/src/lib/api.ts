@@ -893,3 +893,13 @@ export const speakText = async (text: string, part: number) => {
   const response = await send('/voice/speak', { method: 'POST', body: JSON.stringify({ text: text.slice(0, 20_000), part }) })
   return { parts: Number(response.headers.get('X-Voice-Parts') ?? 0), audio: response.status === 204 ? null : await response.blob() }
 }
+
+/* Suggestions */
+
+export type Suggestion = { id: number; title: string; reason: string; kind: 'action' | 'automation'; request: string; cron: string }
+export type Suggestions = { items: Suggestion[]; generating: boolean }
+
+export const listSuggestions = () => request<Suggestions>('/suggestions')
+export const generateSuggestions = () => request<Suggestions>('/suggestions/generate', { method: 'POST' })
+export const acceptSuggestion = (id: number) => request<{ conversation_id: number | null }>(`/suggestions/${id}/accept`, { method: 'POST' })
+export const dismissSuggestion = (id: number) => request<null>(`/suggestions/${id}/dismiss`, { method: 'POST' })

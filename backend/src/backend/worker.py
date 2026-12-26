@@ -16,7 +16,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import and_, case, exists, func, select, update
 
-from backend import proactivity, safety
+from backend import proactivity, safety, suggestions
 from backend.events import pipeline
 from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
@@ -167,7 +167,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         if row is None:
             raise RuntimeError("Task is no longer claimed by this worker")
         conversation_id, user_id, payload = row
-        read_only = (payload or {}).get("trigger") == proactivity.TRIGGER
+        read_only = (payload or {}).get("trigger") in proactivity.TRIGGERS
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
@@ -284,7 +284,7 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
-        if task.payload.get("trigger") == proactivity.TRIGGER:
+        if task.payload.get("trigger") in proactivity.TRIGGERS:
             # A background check stands alone: its prompt says what was already told.
             messages = [boundary]
         attachments = session.scalars(select(MessageAttachment).where(
@@ -541,6 +541,9 @@ def _complete(task_id: int, token: str, conversation_id: int, response: str, tur
         session.add(message)
         session.flush()
         link_run_files(session, task_id, message.id)
+        if task.payload.get("trigger") == suggestions.TRIGGER:
+            owner = session.get(Conversation, conversation_id).user_id
+            message.content = suggestions.save(session, owner, response)
         proactivity.publish(session, task, response)
         _event(session, task_id, task.attempts, "assistant.completed", {"content": response})
         task.status = "done"
