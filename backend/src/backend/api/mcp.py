@@ -182,9 +182,9 @@ def update_server(server_id: int, payload: McpServerUpdate, user: CurrentUser = 
         return _view(session, record)
 
 
-def remove_server(session, user_id: int, record: McpServer) -> None:
-    """Delete a server, its tool policies included, unless an approval still waits for it."""
-    prefix = f"{tools.PREFIX}{record.name}_"
+def refuse_waiting(session, user_id: int, name: str) -> None:
+    """409 while an approval still waits to run a tool of this server."""
+    prefix = f"{tools.PREFIX}{name}_"
     # An approval names the tool, not the connection: one still waiting to run would
     # reach whatever is connected under this name next.
     unfinished = session.scalar(select(Approval.id).join(WorkerTask, WorkerTask.id == Approval.worker_task_id).where(
@@ -192,6 +192,12 @@ def remove_server(session, user_id: int, record: McpServer) -> None:
         (Approval.status == "pending") | ((Approval.status == "approved") & WorkerTask.status.in_(("waiting", "queued")))).limit(1))
     if unfinished is not None:
         raise HTTPException(status_code=409, detail="Answer this server's pending approvals first")
+
+
+def remove_server(session, user_id: int, record: McpServer) -> None:
+    """Delete a server, its tool policies included, unless an approval still waits for it."""
+    refuse_waiting(session, user_id, record.name)
+    prefix = f"{tools.PREFIX}{record.name}_"
     # Its policies go too: a later server with this name must not inherit an "allow".
     session.execute(delete(ToolPolicy).where(
         ToolPolicy.user_id == user_id, ToolPolicy.tool_name.startswith(prefix, autoescape=True)))

@@ -77,6 +77,8 @@ class DiscoveryTests(unittest.TestCase):
             (metadata, {"registration_endpoint": ""}, "register"),
             (resource, {"resource": "https://mcp.notion.com/mcp"}, "different address"),
             (resource, {"resource": "https://dok.example.com/api/mcp-other"}, "different address"),
+            (resource, {"resource": "https://[bad"}, "not valid"),
+            (metadata, {"code_challenge_methods_supported": 5}, "not valid"),
         ]
         for url, change, message in cases:
             with self.subTest(change=change):
@@ -281,6 +283,10 @@ class PostgreSQLOAuthTests(unittest.TestCase):
             self.assertEqual(again.status_code, 200)
             state = parse_qs(urlsplit(again.json()["authorize_url"]).query)["state"][0]
             self.client.post("/integrations/oauth/complete", json={"state": state, "code": "c"})
+            # A new row, so a run still holding the old one can no longer call it.
+            [renewed] = self.client.get("/mcp/servers").json()
+            self.assertNotEqual(renewed["id"], server["id"])
+            server = renewed
             # A new sign-in asks again for what was allowed; a refusal stays.
             with self.sessions() as session:
                 self.assertEqual([item.policy for item in session.scalars(select(ToolPolicy))], ["deny"])

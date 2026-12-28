@@ -45,7 +45,8 @@ const TOOLS_SHOWN = 8
 /** The server asked for a sign-in: go there, or paste back the address when it cannot return here. */
 function SignIn({ server, onConnected }: {
   server: { name: string; transport: McpTransport; url: string }
-  onConnected: () => void
+  /** With the server the sign-in was for: a pasted address may belong to another one. */
+  onConnected: (name: string) => void
 }) {
   const [target, setTarget] = useState('')
   const [address, setAddress] = useState('')
@@ -72,8 +73,7 @@ function SignIn({ server, onConnected }: {
       return
     }
     void run(async () => {
-      await completeOAuth(result)
-      onConnected()
+      onConnected((await completeOAuth(result)).provider.replace(/^mcp:/, ''))
     }, 'Could not finish the sign-in.')
   }
 
@@ -232,7 +232,7 @@ function ConnectForm({ initial, onConnected, onSignedIn, onCancel }: { initial: 
       {signIn && signIn.name === name.trim() && signIn.url === url.trim() && signIn.transport === transport && (
         <>
           <p className="text-xs text-muted-foreground">This server asks you to sign in.</p>
-          <SignIn server={signIn} onConnected={() => onSignedIn(signIn.name)} />
+          <SignIn server={signIn} onConnected={onSignedIn} />
         </>
       )}
       <div className="flex justify-end gap-2">
@@ -328,7 +328,7 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
       )}
       {signingIn && (
         <div className="mt-2">
-          <SignIn server={{ name: server.name, transport: server.transport, url: server.url }} onConnected={() => { setSigningIn(false); onSignedIn(server.name) }} />
+          <SignIn server={{ name: server.name, transport: server.transport, url: server.url }} onConnected={name => { setSigningIn(false); onSignedIn(name) }} />
         </div>
       )}
       {confirming && (

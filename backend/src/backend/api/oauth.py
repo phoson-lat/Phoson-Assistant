@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import delete, select
 
-from backend.api.mcp import MAX_SERVERS, OWN, _admin, _discover, count_own, remove_server
+from backend.api.mcp import MAX_SERVERS, OWN, _admin, _discover, count_own, refuse_waiting, remove_server
 from backend.github import app as secrets_box
 from backend.infrastructure.database.session import SessionLocal
 from backend.mcp_servers import client
@@ -141,6 +141,8 @@ def _check_own(session, user_id: int, name: str, url: str) -> McpServer | None:
     # Another address under this name would inherit what its tools are allowed to do.
     if own is None or existing.oauth_connection_id != own.id or existing.url != url:
         raise HTTPException(status_code=409, detail="A server with that name is already connected")
+    # What was approved for the current sign-in must not run with the next one.
+    refuse_waiting(session, user_id, name)
     return existing
 
 
@@ -202,19 +204,23 @@ def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, co
         record.resource = pending["resource"]
         record.client_secret_encrypted = secrets_box.encrypt(pending["client_secret"]) if pending["client_secret"] else None
         record.tokens_encrypted, record.expires_at = flow.seal(tokens), expires_at
-        if item is None:
-            item = McpServer(user_id=user_id, name=name, url=pending["url"], oauth_connection_id=record.id)
-            session.add(item)
-        else:
-            # Another account or more permissions may be behind this sign-in: what was allowed asks again.
+        enabled = True
+        if item is not None:
+            enabled = item.enabled
+            # Another account or more permissions may be behind this sign-in. What was allowed asks
+            # again, and runs already under way, which hold the old row, can no longer call it.
             session.execute(delete(ToolPolicy).where(
                 ToolPolicy.user_id == user_id, ToolPolicy.policy == "allow",
                 ToolPolicy.tool_name.startswith(f"{mcp_tools.PREFIX}{name}_", autoescape=True)))
-        item.transport, item.tools = pending["transport"], tools
+            session.delete(item)
+            session.flush()
+        item = McpServer(user_id=user_id, name=name, transport=pending["transport"], url=pending["url"],
+                         oauth_connection_id=record.id, enabled=enabled, tools=tools)
+        session.add(item)
         session.flush()
         return ConnectionView(provider=record.provider, connected=True, client_id="",
                               servers=[ConnectedServer(name=name, tools=[tool["name"] for tool in tools],
-                                                       enabled=item.enabled is not False)])
+                                                       enabled=enabled)])
 
 
 @router.post("/complete", response_model=ConnectionView)

@@ -882,7 +882,8 @@ export const startMcpSignIn = (body: { name: string; transport: McpTransport; ur
 export type OAuthProviderId = 'notion' | 'linear' | 'atlassian' | 'clickup' | 'slack' | 'google'
 
 export type OAuthConnection = {
-  provider: OAuthProviderId
+  /** A provider id, or `mcp:<name>` for a server added by hand. */
+  provider: OAuthProviderId | `mcp:${string}`
   connected: boolean
   client_id: string
   servers: { name: string; tools: string[]; enabled: boolean }[]

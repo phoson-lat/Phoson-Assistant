@@ -55,7 +55,9 @@ def check_endpoint(url: str, server_url: str) -> str:
     found = _addresses(host)
     if any(address.is_link_local or address.is_unspecified for address in found):
         raise OAuthError("The service named an address that is not allowed")
-    if all(address.is_global for address in _addresses(urlsplit(server_url).hostname or "")):
+    # One public address is enough to treat the server as one from the internet. A name that answers
+    # differently at connection time still has to present a valid certificate for itself.
+    if any(address.is_global for address in _addresses(urlsplit(server_url).hostname or "")):
         if not all(address.is_global for address in found):
             raise OAuthError("The service named a private address for its sign-in")
     return url
@@ -114,6 +116,14 @@ def _covers(resource: str, server_url: str) -> bool:
 
 
 def discover(server_url: str, transport: str) -> SignIn:
+    try:
+        return _discover(server_url, transport)
+    except (ValueError, TypeError):
+        # Anything the server published may be of the wrong kind or not a URL at all.
+        raise OAuthError("The server's sign-in information is not valid") from None
+
+
+def _discover(server_url: str, transport: str) -> SignIn:
     check_endpoint(server_url, server_url)
     challenge = _challenge(server_url, transport)
     named = challenge.get("resource_metadata")
