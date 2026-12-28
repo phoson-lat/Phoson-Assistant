@@ -54,6 +54,7 @@ export const SERVICES: { id: OAuthProviderId; name: string; description: string;
         'In a Google Cloud project, enable the API and the MCP service of each product you pick below (for Gmail: gmail.googleapis.com and gmailmcp.googleapis.com).',
         'Set up the consent screen. Internal (Google Workspace) needs no review; an External app in testing signs out every 7 days.',
         'Create an OAuth client of type Web application with the redirect URI below, and turn on “Use this client for an AI-powered agent”. Without it Google rejects the token.',
+        'Classroom is a developer preview: first join the Google Workspace Developer Preview Program with a Workspace or Education account and this project.',
         'Copy its client ID and secret.',
       ],
     },
@@ -62,6 +63,7 @@ export const SERVICES: { id: OAuthProviderId; name: string; description: string;
       { id: 'docs', label: 'Docs', optional: true }, { id: 'sheets', label: 'Sheets', optional: true },
       { id: 'slides', label: 'Slides', optional: true }, { id: 'tasks', label: 'Tasks', optional: true },
       { id: 'chat', label: 'Chat (read)', optional: true }, { id: 'contacts', label: 'Contacts', optional: true },
+      { id: 'classroom', label: 'Classroom (preview)', optional: true },
     ],
   },
 ]

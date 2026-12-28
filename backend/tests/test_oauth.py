@@ -103,11 +103,11 @@ class DiscoveryTests(unittest.TestCase):
 class GoogleProductTests(unittest.TestCase):
     def test_no_product_uses_the_variant_that_sends_or_shares(self):
         servers = PROVIDERS["google"].servers
-        self.assertEqual(len(servers), 9)
+        self.assertEqual(len(servers), 10)
         for server in servers:
             self.assertTrue(server.scopes, server.name)
             self.assertFalse(any(scope.endswith(("gmail.send", "/auth/drive")) for scope in server.scopes))
-            if server.name != "contacts":
+            if server.name not in ("contacts", "classroom"):
                 self.assertEqual(server.url, f"https://{server.name}mcp.googleapis.com/mcp/v1self")
 
 

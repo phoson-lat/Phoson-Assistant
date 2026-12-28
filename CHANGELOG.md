@@ -6,6 +6,7 @@ All notable changes to Phoson Assistant are documented in this file.
 
 ### Added
 - Google Workspace: Docs, Sheets, Slides, Tasks, Chat (read) and Contacts, next to Gmail, Calendar and Drive. Pick them on the Google card.
+- Google Classroom, for accounts enrolled in Google's developer preview.
 
 ### Changed
 - Calendar and Drive now use Google's variant for assistants, which cannot delete events or share files. Reconnect Google to move to it.

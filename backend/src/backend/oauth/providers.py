@@ -71,6 +71,10 @@ PROVIDERS: dict[str, Provider] = {provider.id: provider for provider in (
         # The People API serves MCP on its own host and has no "self" variant; it only reads.
         Server("contacts", "https://people.googleapis.com/mcp/v1",
                (GOOGLE + "contacts.readonly", GOOGLE + "directory.readonly", GOOGLE + "userinfo.profile")),
+        # A developer preview: the Google account must be enrolled in it. No "self" variant yet.
+        Server("classroom", "https://classroommcp.googleapis.com/mcp/v1", tuple(GOOGLE + "classroom." + scope for scope in (
+            "courses.readonly", "rosters.readonly", "announcements", "coursework.students", "topics",
+            "profile.emails", "guardianlinks.students.readonly"))),
     ), authorize_url="https://accounts.google.com/o/oauth2/v2/auth", token_url="https://oauth2.googleapis.com/token",
         needs_client=True, needs_secret=True,
         # Without these Google gives no refresh token, and the connection lasts an hour.
