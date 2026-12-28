@@ -13,8 +13,11 @@ class OAuthConnection(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    provider: Mapped[str] = mapped_column(String(24), nullable=False)
+    # A provider's id, or "mcp:<server name>" for a server the user added.
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
     client_id: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    # What the tokens are for; kept for servers the user added.
+    resource: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     client_secret_encrypted: Mapped[str | None] = mapped_column(Text)
     token_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     # Empty until the first sign-in finishes.

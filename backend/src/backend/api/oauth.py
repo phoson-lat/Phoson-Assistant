@@ -7,16 +7,17 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import select
 
-from backend.api.mcp import _admin, _discover, remove_server
+from backend.api.mcp import MAX_SERVERS, OWN, _admin, _discover, count_own, remove_server
 from backend.github import app as secrets_box
 from backend.infrastructure.database.session import SessionLocal
 from backend.mcp_servers import client
 from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
 from backend.models.user import User
-from backend.oauth import flow
+from backend.oauth import discovery, flow
 from backend.oauth.providers import PROVIDERS, Provider
 from backend.schemas.auth import CurrentUser
+from backend.schemas.mcp import McpSignInStart
 
 router = APIRouter(prefix="/integrations/oauth", tags=["integrations"])
 # How long the person has to approve at the service.
@@ -90,6 +91,57 @@ def list_connections(user: CurrentUser = Depends(_admin)):
         return [_view(session, record) for record in records if record.provider in PROVIDERS]
 
 
+# Declared before /{provider_id}/start, which would take "mcp" for a provider.
+@router.post("/mcp/start", response_model=StartResponse)
+def start_own(payload: McpSignInStart, user: CurrentUser = Depends(_admin)):
+    """Sign in to an MCP server the user is adding: found out from the server itself."""
+    try:
+        url = client.check_url(payload.url)
+    except client.McpError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    with SessionLocal() as session:
+        _check_own(session, user.id, payload.name, url)
+    try:
+        redirect_uri = flow.check_redirect(payload.redirect_uri)
+        found = discovery.discover(url, payload.transport)
+        client_id, secret = flow.register(found.registration_url, redirect_uri)
+        address, state, verifier = flow.authorize(
+            Provider(payload.name, (), resource=found.resource), found.authorize_url,
+            client_id=client_id, redirect_uri=redirect_uri, scopes=found.scopes)
+        pending = flow.seal({"verifier": verifier, "redirect_uri": redirect_uri, "client_id": client_id,
+                             "client_secret": secret, "token_url": found.token_url, "resource": found.resource,
+                             "url": url, "transport": payload.transport,
+                             "expires": (datetime.now(timezone.utc) + PENDING_TTL).timestamp()})
+    except (flow.OAuthError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    _keep_pending(user.id, OWN + payload.name, state, pending)
+    return StartResponse(authorize_url=address)
+
+
+def _keep_pending(user_id: int, provider_id: str, state: str, pending: str) -> None:
+    with SessionLocal.begin() as session:
+        session.execute(select(User.id).where(User.id == user_id).with_for_update())
+        record = _find(session, user_id, provider_id)
+        if record is None:
+            record = OAuthConnection(user_id=user_id, provider=provider_id)
+            session.add(record)
+        record.state_digest, record.pending_encrypted = flow.digest(state), pending
+
+
+def _check_own(session, user_id: int, name: str, url: str) -> McpServer | None:
+    """The server this sign-in renews, or None for a new one; 409 or 422 when it cannot be."""
+    existing = session.scalar(select(McpServer).where(McpServer.user_id == user_id, McpServer.name == name))
+    if existing is None:
+        if count_own(session, user_id) >= MAX_SERVERS:
+            raise HTTPException(status_code=409, detail=f"At most {MAX_SERVERS} MCP servers")
+        return None
+    own = _find(session, user_id, OWN + name)
+    # Another address under this name would inherit what its tools are allowed to do.
+    if own is None or existing.oauth_connection_id != own.id or existing.url != url:
+        raise HTTPException(status_code=409, detail="A server with that name is already connected")
+    return existing
+
+
 @router.post("/{provider_id}/start", response_model=StartResponse)
 def start(provider_id: str, payload: StartRequest, user: CurrentUser = Depends(_admin)):
     """The address where the person approves the connection."""
@@ -124,14 +176,38 @@ def start(provider_id: str, payload: StartRequest, user: CurrentUser = Depends(_
                              "expires": (datetime.now(timezone.utc) + PENDING_TTL).timestamp()})
     except (flow.OAuthError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    with SessionLocal.begin() as session:
-        session.execute(select(User.id).where(User.id == user.id).with_for_update())
-        record = _find(session, user.id, provider_id)
-        if record is None:
-            record = OAuthConnection(user_id=user.id, provider=provider_id)
-            session.add(record)
-        record.state_digest, record.pending_encrypted = flow.digest(state), pending
+    _keep_pending(user.id, provider_id, state, pending)
     return StartResponse(authorize_url=url)
+
+
+def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, code: str) -> ConnectionView:
+    try:
+        discovery.check_endpoint(pending["token_url"], pending["url"])
+        tokens, expires_at = flow.exchange(
+            pending["token_url"], client_id=pending["client_id"], client_secret=pending["client_secret"], code=code,
+            verifier=pending["verifier"], redirect_uri=pending["redirect_uri"], resource=pending["resource"])
+    except flow.OAuthError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    tools = _discover(client.Connection(pending["transport"], pending["url"],
+                                        secrets={"Authorization": f"Bearer {tokens['access_token']}"}))
+    with SessionLocal.begin() as session:
+        session.execute(select(User.id).where(User.id == user_id).with_for_update())
+        record = session.get(OAuthConnection, connection_id, with_for_update=True)
+        if record is None:
+            raise HTTPException(status_code=400, detail="This sign-in expired or was not started here. Start again.")
+        item = _check_own(session, user_id, name, pending["url"])
+        record.client_id, record.token_url = pending["client_id"], pending["token_url"]
+        record.resource = pending["resource"]
+        record.client_secret_encrypted = secrets_box.encrypt(pending["client_secret"]) if pending["client_secret"] else None
+        record.tokens_encrypted, record.expires_at = flow.seal(tokens), expires_at
+        if item is None:
+            item = McpServer(user_id=user_id, name=name, url=pending["url"], oauth_connection_id=record.id)
+            session.add(item)
+        item.transport, item.tools = pending["transport"], tools
+        session.flush()
+        return ConnectionView(provider=record.provider, connected=True, client_id="",
+                              servers=[ConnectedServer(name=name, tools=[tool["name"] for tool in tools],
+                                                       enabled=item.enabled is not False)])
 
 
 @router.post("/complete", response_model=ConnectionView)
@@ -142,7 +218,7 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
         record = session.scalar(select(OAuthConnection).where(
             OAuthConnection.user_id == user.id, OAuthConnection.state_digest == flow.digest(payload.state),
         ).with_for_update())
-        if record is None or record.provider not in PROVIDERS:
+        if record is None or not (record.provider in PROVIDERS or record.provider.startswith(OWN)):
             raise expired
         try:
             pending = flow.unseal(record.pending_encrypted)
@@ -150,9 +226,12 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
             raise expired from None
         # One use only, whatever happens next.
         record.state_digest, record.pending_encrypted = None, None
-        connection_id, provider = record.id, PROVIDERS[record.provider]
+        connection_id, kind = record.id, record.provider
     if pending["expires"] < datetime.now(timezone.utc).timestamp():
         raise expired
+    if kind.startswith(OWN):
+        return _complete_own(user.id, connection_id, kind.removeprefix(OWN), pending, payload.code)
+    provider = PROVIDERS[kind]
     try:
         tokens, expires_at = flow.exchange(
             pending["token_url"], client_id=pending["client_id"], client_secret=pending["client_secret"],

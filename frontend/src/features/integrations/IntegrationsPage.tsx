@@ -1,4 +1,5 @@
 import { FolderTree } from 'lucide-react'
+import { useCallback, useState } from 'react'
 
 import { BrandLogo } from '@/components/brand-logo'
 import { IconTile, Notice, Page, PageHeader, Panel, SectionTitle, SoonBadge, useNotice } from '@/components/page'
@@ -14,6 +15,9 @@ const upcoming = integrations.filter(item => !available.includes(item.id))
 
 export default function IntegrationsPage() {
   const { notice, setNotice, clear } = useNotice()
+  // Bumped when a sign-in finishes, so the servers are listed again.
+  const [returns, setReturns] = useState(0)
+  const returned = useCallback(() => setReturns(count => count + 1), [])
   const { user } = useSession()
 
   return (
@@ -26,8 +30,8 @@ export default function IntegrationsPage() {
         <SectionTitle title="Available" hint="Permissions for the tools each service provides are managed in Tools." />
         <div className="mt-4 grid grid-cols-1 gap-3">
           <GitHubPanel onNotice={setNotice} />
-          {user?.is_admin && <OAuthPanel onNotice={setNotice} />}
-          {user?.is_admin && <McpPanel onNotice={setNotice} />}
+          {user?.is_admin && <OAuthPanel onNotice={setNotice} onReturn={returned} />}
+          {user?.is_admin && <McpPanel onNotice={setNotice} version={returns} />}
         </div>
       </div>
 

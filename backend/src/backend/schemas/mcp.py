@@ -20,6 +20,14 @@ class McpServerCreate(BaseModel):
     env: dict[str, SecretStr] = Field(default_factory=dict, max_length=30)
 
 
+class McpSignInStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,23}$")
+    transport: Literal["http", "sse"] = "http"
+    url: str = Field(max_length=500)
+    redirect_uri: str = Field(max_length=500)
+
+
 class McpServerUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
@@ -35,5 +43,7 @@ class McpServerView(BaseModel):
     has_secrets: bool
     # Added by signing in to a service, and managed from its card.
     integration: bool = False
+    # Added by hand and signed in to; it can be signed in to again.
+    signed_in: bool = False
     tools: list[str]
     created_at: datetime

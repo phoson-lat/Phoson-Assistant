@@ -855,6 +855,8 @@ export type McpServer = {
   has_secrets: boolean
   tools: string[]
   created_at: string
+  /** Added by hand and signed in to. */
+  signed_in?: boolean
 }
 
 export const listMcpServers = (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal })
@@ -872,6 +874,10 @@ export const setMcpServerEnabled = (id: number, enabled: boolean) =>
   request<McpServer>(`/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
 
 export const disconnectMcpServer = (id: number) => request<null>(`/mcp/servers/${id}`, { method: 'DELETE' })
+
+/** Signing in to an MCP server added by hand; `completeOAuth` finishes it. */
+export const startMcpSignIn = (body: { name: string; transport: McpTransport; url: string; redirect_uri: string }) =>
+  request<{ authorize_url: string }>('/integrations/oauth/mcp/start', { method: 'POST', body: JSON.stringify(body) })
 
 export type OAuthProviderId = 'notion' | 'linear' | 'atlassian' | 'clickup' | 'slack' | 'google'
 
