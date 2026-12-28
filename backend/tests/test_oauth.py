@@ -1,4 +1,5 @@
 """Signing in to a service: the flow, token renewal and the servers it adds."""
+import ipaddress
 import os
 import sys
 import unittest
@@ -20,11 +21,82 @@ from backend.models.approval import ToolPolicy
 from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
 from backend.models.user import Base, User
-from backend.oauth import flow
+from backend.oauth import discovery, flow
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 KEY = {"PHOSON_CREDENTIAL_KEY": "wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs="}
 BACK = "http://localhost/integrations/oauth/callback"
+
+
+SERVER = "https://dok.example.com/api/mcp"
+
+
+class DiscoveryTests(unittest.TestCase):
+    """What a server says about signing in to it is not trusted."""
+
+    def setUp(self):
+        self.documents = {
+            "https://dok.example.com/.well-known/oauth-protected-resource/api/mcp": {
+                "resource": SERVER, "authorization_servers": ["https://dok.example.com/api/auth"]},
+            "https://dok.example.com/.well-known/oauth-authorization-server/api/auth": {
+                "authorization_endpoint": "https://dok.example.com/authorize", "token_endpoint": "https://dok.example.com/token",
+                "registration_endpoint": "https://dok.example.com/register", "code_challenge_methods_supported": ["S256"],
+                "scopes_supported": ["offline_access"]},
+        }
+        self.challenge = {}
+        self.private = set()
+        for item in (
+                patch.object(discovery, "_addresses", lambda host: [ipaddress.ip_address(
+                    "10.0.0.5" if host in self.private else "93.184.216.34")]),
+                patch.object(discovery, "_challenge", lambda url, transport: self.challenge),
+                patch.object(discovery, "_document", self.document)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def document(self, url, server_url):
+        discovery.check_endpoint(url, server_url)
+        return self.documents.get(url)
+
+    def test_finds_the_sign_in_through_the_resource_metadata(self):
+        found = discovery.discover(SERVER, "http")
+        self.assertEqual((found.token_url, found.resource, found.scopes),
+                         ("https://dok.example.com/token", SERVER, ("offline_access",)))
+
+    def test_a_server_may_be_its_own_authorization_server(self):
+        self.documents = {"https://dok.example.com/.well-known/oauth-authorization-server": self.documents[
+            "https://dok.example.com/.well-known/oauth-authorization-server/api/auth"]}
+        self.assertEqual(discovery.discover(SERVER, "http").resource, SERVER)
+
+    def test_refuses_what_a_server_must_not_name(self):
+        metadata = "https://dok.example.com/.well-known/oauth-authorization-server/api/auth"
+        resource = "https://dok.example.com/.well-known/oauth-protected-resource/api/mcp"
+        cases = [
+            (metadata, {"token_endpoint": "http://dok.example.com/token"}, "https"),
+            (metadata, {"authorization_endpoint": "javascript:alert(1)"}, "https"),
+            (metadata, {"code_challenge_methods_supported": ["plain"]}, "PKCE"),
+            (metadata, {"registration_endpoint": ""}, "register"),
+            (resource, {"resource": "https://mcp.notion.com/mcp"}, "different address"),
+            (resource, {"resource": "https://dok.example.com/api/mcp-other"}, "different address"),
+            (resource, {"resource": "https://[bad"}, "not valid"),
+            (metadata, {"code_challenge_methods_supported": 5}, "not valid"),
+        ]
+        for url, change, message in cases:
+            with self.subTest(change=change):
+                kept = self.documents[url]
+                self.documents[url] = kept | change
+                with self.assertRaisesRegex(flow.OAuthError, message):
+                    discovery.discover(SERVER, "http")
+                self.documents[url] = kept
+
+    def test_a_public_server_cannot_point_inside(self):
+        metadata = "https://dok.example.com/.well-known/oauth-authorization-server/api/auth"
+        self.documents[metadata] = self.documents[metadata] | {"token_endpoint": "https://db.internal/token"}
+        self.private = {"db.internal"}
+        with self.assertRaisesRegex(flow.OAuthError, "private"):
+            discovery.discover(SERVER, "http")
+        # A server of one's own network may.
+        self.private = {"db.internal", "dok.example.com"}
+        self.assertEqual(discovery.discover(SERVER, "http").token_url, "https://db.internal/token")
 
 
 class RedirectTests(unittest.TestCase):
@@ -176,6 +248,66 @@ class PostgreSQLOAuthTests(unittest.TestCase):
             session.scalars(select(OAuthConnection)).one().pending_encrypted = "damaged"
         done = self.client.post("/integrations/oauth/complete", json={"state": query["state"][0], "code": "c"})
         self.assertEqual(done.status_code, 400, done.text)
+
+    def test_a_server_of_your_own_is_signed_in_to_and_managed_like_any_other(self):
+        from backend.api import mcp as servers
+        found = discovery.SignIn("https://dok.example.com/authorize", "https://dok.example.com/token",
+                                 "https://dok.example.com/register", SERVER, ("offline_access",))
+        body = {"name": "dokploy", "url": SERVER, "redirect_uri": BACK}
+        with patch.object(servers, "SessionLocal", self.sessions), \
+                patch.object(discovery, "discover", lambda url, transport: found), \
+                patch.object(discovery, "check_endpoint", lambda url, server: url):
+            started = self.client.post("/integrations/oauth/mcp/start", json=body)
+            self.assertEqual(started.status_code, 200, started.text)
+            query = parse_qs(urlsplit(started.json()["authorize_url"]).query)
+            self.assertEqual((query["resource"], query["scope"]), ([SERVER], ["offline_access"]))
+            done = self.client.post("/integrations/oauth/complete", json={"state": query["state"][0], "code": "c"})
+            self.assertEqual(done.status_code, 200, done.text)
+            self.assertEqual(done.json()["provider"], "mcp:dokploy")
+            self.assertEqual(self.requests[-1][1]["resource"], SERVER)
+            # It is listed with the servers added by hand, not with the integrations.
+            [server] = self.client.get("/mcp/servers").json()
+            self.assertEqual((server["signed_in"], server["integration"], server["url"]), (True, False, SERVER))
+            self.assertEqual(self.client.get("/integrations/oauth").json(), [])
+            with self.sessions.begin() as session:
+                record = session.scalars(select(OAuthConnection)).one()
+                record.expires_at = datetime.now(timezone.utc)
+                connection_id = record.id
+            flow.access_token(connection_id, session_factory=self.sessions)
+            self.assertEqual(self.requests[-1][1]["resource"], SERVER)
+            # Signing in again is for the same address only.
+            with self.sessions.begin() as session:
+                session.add_all(ToolPolicy(user_id=self.user_id, tool_name=f"mcp_dokploy_{tool}", policy=policy)
+                                for tool, policy in (("search", "allow"), ("delete", "deny")))
+            again = self.client.post("/integrations/oauth/mcp/start", json=body)
+            self.assertEqual(again.status_code, 200)
+            state = parse_qs(urlsplit(again.json()["authorize_url"]).query)["state"][0]
+            self.client.post("/integrations/oauth/complete", json={"state": state, "code": "c"})
+            # A new row, so a run still holding the old one can no longer call it.
+            [renewed] = self.client.get("/mcp/servers").json()
+            self.assertNotEqual(renewed["id"], server["id"])
+            server = renewed
+            # A new sign-in asks again for what was allowed; a refusal stays.
+            with self.sessions() as session:
+                self.assertEqual([item.policy for item in session.scalars(select(ToolPolicy))], ["deny"])
+            other = self.client.post("/integrations/oauth/mcp/start", json=body | {"url": "https://other.example.com/mcp"})
+            self.assertEqual(other.status_code, 409)
+            self.assertEqual(self.client.delete(f"/mcp/servers/{server['id']}").status_code, 204)
+        with self.sessions() as session:
+            self.assertEqual((session.scalars(select(McpServer)).all(), session.scalars(select(OAuthConnection)).all()), ([], []))
+
+    def test_a_server_that_asks_to_sign_in_says_so(self):
+        from backend.api import mcp as servers
+        from backend.mcp_servers import client
+
+        async def refused(target):
+            raise client.McpError("The server answered HTTP 401 (check the token)", 401)
+
+        with patch.object(servers, "SessionLocal", self.sessions), patch.object(client, "list_tools", refused):
+            body = {"name": "dokploy", "url": SERVER}
+            self.assertEqual(self.client.post("/mcp/servers", json=body).status_code, 428)
+            # With a token given, it is the token that is wrong.
+            self.assertEqual(self.client.post("/mcp/servers", json=body | {"token": "x"}).status_code, 422)
 
     def test_a_server_connected_by_hand_is_not_overwritten(self):
         with self.sessions.begin() as session:

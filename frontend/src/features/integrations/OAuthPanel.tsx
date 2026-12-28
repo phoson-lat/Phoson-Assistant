@@ -191,7 +191,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
 }
 
 /** Services connected by signing in; each adds its hosted MCP tools. */
-export function OAuthPanel({ onNotice }: { onNotice: (message: string) => void }) {
+export function OAuthPanel({ onNotice, onReturn }: { onNotice: (message: string) => void; onReturn?: () => void }) {
   const [connections, setConnections] = useState<OAuthConnection[] | null>(null)
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
@@ -208,7 +208,8 @@ export function OAuthPanel({ onNotice }: { onNotice: (message: string) => void }
           if ('error' in result) onNotice(result.error)
           else {
             const next = await completeOAuth(result)
-            onNotice(connectedMessage(SERVICES.find(item => item.id === next.provider)?.name ?? next.provider, next))
+            onNotice(connectedMessage(SERVICES.find(item => item.id === next.provider)?.name ?? next.provider.replace(/^mcp:/, ''), next))
+            onReturn?.()
           }
         } catch (caught) {
           onNotice(message(caught, 'Could not finish the sign-in.'))
@@ -224,7 +225,7 @@ export function OAuthPanel({ onNotice }: { onNotice: (message: string) => void }
       }
     }
     void load()
-  }, [pathname, search, navigate, onNotice])
+  }, [pathname, search, navigate, onNotice, onReturn])
 
   return (
     <>

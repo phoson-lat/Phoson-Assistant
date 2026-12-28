@@ -7,8 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { ApiError, connectMcpServer, disconnectMcpServer, listMcpServers, refreshMcpServer, setMcpServerEnabled, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
+import { ApiError, completeOAuth, connectMcpServer, disconnectMcpServer, listMcpServers, refreshMcpServer, setMcpServerEnabled, startMcpSignIn, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
 import { IntegrationCard } from './IntegrationCard'
+import { readReturn, returnAddress } from './oauth'
 
 // A rejected request names its fields; say which and why instead of "Some fields are invalid".
 function errorText(error: unknown, fallback: string) {
@@ -41,6 +42,76 @@ export function parseEnv(text: string): { env: Record<string, string>; invalid: 
 
 const TOOLS_SHOWN = 8
 
+/** The server asked for a sign-in: go there, or paste back the address when it cannot return here. */
+function SignIn({ server, onConnected }: {
+  server: { name: string; transport: McpTransport; url: string }
+  /** With the server the sign-in was for: a pasted address may belong to another one. */
+  onConnected: (name: string) => void
+}) {
+  const [target, setTarget] = useState('')
+  const [address, setAddress] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const back = returnAddress(window.location)
+
+  async function run(action: () => Promise<void>, fallback: string) {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (caught) {
+      setError(errorText(caught, fallback))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function finish() {
+    const result = readReturn(address)
+    if ('error' in result) {
+      setError(result.error)
+      return
+    }
+    void run(async () => {
+      onConnected((await completeOAuth(result)).provider.replace(/^mcp:/, ''))
+    }, 'Could not finish the sign-in.')
+  }
+
+  return (
+    <div className="grid gap-2 text-xs">
+      {!target ? (
+        <Button
+          type="button"
+          size="sm"
+          className="justify-self-start"
+          disabled={busy}
+          onClick={() => run(async () => setTarget((await startMcpSignIn({ ...server, redirect_uri: back.uri })).authorize_url), 'Could not start the sign-in.')}
+        >
+          {busy && <Loader2 className="animate-spin" />}
+          Sign in to {server.name}
+        </Button>
+      ) : (
+        <p>
+          <a href={target} {...(back.paste ? { target: '_blank', rel: 'noreferrer' } : {})} className="font-medium underline underline-offset-2">
+            Continue to {new URL(target).host}
+          </a>
+          {back.paste && '. The page you land on will not load: copy its address from the browser and paste it here.'}
+        </p>
+      )}
+      {target && back.paste && (
+        <div className="flex flex-wrap gap-2">
+          <Input aria-label="Address you were sent to" value={address} onChange={event => setAddress(event.target.value)} placeholder="http://localhost/integrations/oauth/callback?code=…" className="h-8 min-w-0 flex-1 font-mono text-xs md:text-xs" />
+          <Button type="button" size="sm" disabled={busy || !address.trim()} onClick={finish}>
+            {busy && <Loader2 className="animate-spin" />}
+            Finish
+          </Button>
+        </div>
+      )}
+      {error && <p className="text-danger" role="alert">{error}</p>}
+    </div>
+  )
+}
+
 const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`
 
 /** What a link from the chat can fill in: never a command or a secret. */
@@ -51,7 +122,7 @@ function suggested(params: URLSearchParams): Suggested | null {
   return name || url ? { name, url, transport: transport === 'sse' ? 'sse' : 'http' } : null
 }
 
-function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | null; onConnected: (server: McpServer) => void; onCancel: () => void }) {
+function ConnectForm({ initial, onConnected, onSignedIn, onCancel }: { initial: Suggested | null; onConnected: (server: McpServer) => void; onSignedIn: (name: string) => void; onCancel: () => void }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [url, setUrl] = useState(initial?.url ?? '')
   const [token, setToken] = useState('')
@@ -61,6 +132,7 @@ function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | 
   const [variables, setVariables] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [signIn, setSignIn] = useState<{ name: string; transport: McpTransport; url: string } | null>(null)
 
   /** A whole "Name: value" line is split at once, so the secret goes to the masked field. */
   function pasteHeader(event: ClipboardEvent<HTMLInputElement>) {
@@ -89,10 +161,13 @@ function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | 
     }
     setBusy(true)
     setError('')
+    setSignIn(null)
     try {
       onConnected(await connectMcpServer(connection))
     } catch (caught) {
-      setError(errorText(caught, 'Could not connect the server.'))
+      if (caught instanceof ApiError && caught.status === 428 && connection.transport !== 'stdio') {
+        setSignIn({ name: connection.name, transport: connection.transport, url: connection.url })
+      } else setError(errorText(caught, 'Could not connect the server.'))
       setBusy(false)
     }
   }
@@ -153,6 +228,13 @@ function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | 
           {error}
         </p>
       )}
+      {/* Kept only while the fields still say what the server answered for. */}
+      {signIn && signIn.name === name.trim() && signIn.url === url.trim() && signIn.transport === transport && (
+        <>
+          <p className="text-xs text-muted-foreground">This server asks you to sign in.</p>
+          <SignIn server={signIn} onConnected={onSignedIn} />
+        </>
+      )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
@@ -166,7 +248,8 @@ function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | 
   )
 }
 
-function Server({ server, onChange, onRemove, onNotice }: {
+function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
+  onSignedIn: (name: string) => void
   server: McpServer
   onChange: (server: McpServer) => void
   onRemove: (id: number) => void
@@ -175,6 +258,7 @@ function Server({ server, onChange, onRemove, onNotice }: {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [all, setAll] = useState(false)
+  const [signingIn, setSigningIn] = useState(false)
 
   async function run(action: () => Promise<void>, fallback: string) {
     setBusy(true)
@@ -213,6 +297,11 @@ function Server({ server, onChange, onRemove, onNotice }: {
           >
             {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
           </Button>
+          {server.signed_in && (
+            <Button variant="ghost" size="sm" className="h-7 text-xs" aria-expanded={signingIn} onClick={() => setSigningIn(value => !value)}>
+              Sign in again
+            </Button>
+          )}
           <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={busy} onClick={() => setConfirming(true)}>
             Disconnect
           </Button>
@@ -236,6 +325,11 @@ function Server({ server, onChange, onRemove, onNotice }: {
             </li>
           )}
         </ul>
+      )}
+      {signingIn && (
+        <div className="mt-2">
+          <SignIn server={{ name: server.name, transport: server.transport, url: server.url }} onConnected={name => { setSigningIn(false); onSignedIn(name) }} />
+        </div>
       )}
       {confirming && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -263,12 +357,18 @@ function Server({ server, onChange, onRemove, onNotice }: {
 }
 
 /** MCP servers: any service that publishes one becomes a set of agent tools. */
-export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) {
+export function McpPanel({ onNotice, version = 0 }: { onNotice: (message: string) => void; version?: number }) {
   const [servers, setServers] = useState<McpServer[] | null>(null)
   const [params, setParams] = useSearchParams()
   const [initial, setInitial] = useState(() => suggested(params))
   const [adding, setAdding] = useState(initial !== null)
   const [error, setError] = useState('')
+  const [reloads, setReloads] = useState(0)
+
+  function signedIn(name: string) {
+    setReloads(count => count + 1)
+    onNotice(`Connected ${name}.`)
+  }
 
   function close() {
     setAdding(false)
@@ -294,7 +394,7 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
         if (!controller.signal.aborted) setError(errorText(caught, 'Could not load MCP servers.'))
       })
     return () => controller.abort()
-  }, [])
+  }, [version, reloads])
 
   const replace = (next: McpServer) => setServers(current => current?.map(item => (item.id === next.id ? next : item)) ?? [next])
 
@@ -316,7 +416,7 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
       {servers && servers.length > 0 && (
         <ul className="mt-4 grid grid-cols-1 gap-2 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connected MCP servers">
           {servers.map(server => (
-            <Server key={server.id} server={server} onChange={replace} onRemove={id => setServers(current => current?.filter(item => item.id !== id) ?? null)} onNotice={onNotice} />
+            <Server key={server.id} server={server} onSignedIn={signedIn} onChange={replace} onRemove={id => setServers(current => current?.filter(item => item.id !== id) ?? null)} onNotice={onNotice} />
           ))}
         </ul>
       )}
@@ -325,6 +425,10 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
         <ConnectForm
           initial={initial}
           onCancel={close}
+          onSignedIn={name => {
+            signedIn(name)
+            close()
+          }}
           onConnected={server => {
             setServers(current => [...(current ?? []), server])
             close()

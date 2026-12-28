@@ -97,7 +97,7 @@ def authorize(provider: Provider, url: str, *, client_id: str, redirect_uri: str
         query["resource"] = provider.resource
     if scopes:
         query["scope"] = " ".join(scopes)
-    return f"{url}?{urlencode(query)}", state, verifier
+    return f"{url}{'&' if '?' in url else '?'}{urlencode(query)}", state, verifier
 
 
 def _tokens(body: dict, previous: str = "") -> tuple[dict, datetime | None]:
@@ -149,6 +149,11 @@ def access_token(connection_id: int, *, session_factory: Callable[[], Session] |
         provider = PROVIDERS.get(record.provider)
         if provider and provider.resource:
             data["resource"] = provider.resource
+        elif record.resource:
+            # A server the user added: its token address was its own word, so it is checked again.
+            from backend.oauth.discovery import check_endpoint
+            data["resource"] = record.resource
+            check_endpoint(record.token_url, record.resource)
         renewed, record.expires_at = _tokens(_json("POST", record.token_url, data=data), tokens["refresh_token"])
         record.tokens_encrypted = seal(renewed)
         return renewed["access_token"]

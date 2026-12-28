@@ -182,4 +182,21 @@ describe('IntegrationsPage', () => {
     expect(await screen.findByText('linear: 2 tools')).toBeInTheDocument()
     expect(body(fetchMock, 'POST /api/integrations/oauth/complete')).toEqual({ code: 'c1', state: 's1' })
   })
+
+  it('offers to sign in when an MCP server asks for it, showing where it goes', async () => {
+    const fetchMock = mockServer({
+      'GET /api/github': () => json(empty),
+      'POST /api/mcp/servers': () => json({ detail: 'This server asks you to sign in' }, 428),
+      'POST /api/integrations/oauth/mcp/start': () => json({ authorize_url: 'https://dok.example.com/authorize?state=s' }),
+    })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add server' }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'dokploy' } })
+    fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://dok.example.com/api/mcp' } })
+    const form = screen.getByRole('form', { name: 'Connect an MCP server' })
+    fireEvent.click(within(form).getByRole('button', { name: 'Connect' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to dokploy' }))
+    expect(await screen.findByRole('link', { name: 'Continue to dok.example.com' })).toHaveAttribute('href', 'https://dok.example.com/authorize?state=s')
+    expect(body(fetchMock, 'POST /api/integrations/oauth/mcp/start')).toMatchObject({ name: 'dokploy', url: 'https://dok.example.com/api/mcp', transport: 'http' })
+  })
 })
