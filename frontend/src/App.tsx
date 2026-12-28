@@ -16,6 +16,7 @@ import OnboardingPage from '@/features/onboarding/OnboardingPage'
 import { SettingsDialog, SettingsRedirect } from '@/features/settings/SettingsDialog'
 import AgentsPage from '@/features/agents/AgentsPage'
 import TasksPage from '@/features/tasks/TasksPage'
+import SkillsPage from '@/features/skills/SkillsPage'
 import { AgentModelProvider } from '@/lib/agent-model'
 import { ConversationsProvider } from '@/lib/conversations'
 import { ThreadsProvider } from '@/lib/threads'
@@ -29,6 +30,7 @@ const SECTION_TITLES: Record<string, string> = {
   tasks: 'Tasks',
   channels: 'Channels',
   tools: 'Tools',
+  skills: 'Skills',
   integrations: 'Integrations',
 }
 
@@ -114,6 +116,7 @@ function Layout() {
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/channels" element={<ChannelsPage />} />
                 <Route path="/tools" element={<ToolsPage />} />
+                <Route path="/skills" element={<SkillsPage />} />
                 <Route path="/integrations/*" element={<IntegrationsPage />} />
                 <Route path="/settings" element={<SettingsRedirect />} />
                 <Route path="/settings/:section" element={<SettingsRedirect />} />

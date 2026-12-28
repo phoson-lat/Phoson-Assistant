@@ -126,7 +126,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine.create_agent_tool", return_value=agent_tool
         ) as agent_factory, patch(
             "backend.integrations.engine.configuration_tools", return_value=[]
-        ) as configuration, patch(
+        ) as configuration, patch("backend.integrations.engine._skill_tools", return_value=([], [])), patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             runtime = EngineRuntime.from_config(config)
@@ -147,7 +147,7 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "backend.integrations.engine.create_agent_tool"
         ) as agent_factory, patch(
             "backend.integrations.engine.configuration_tools"
-        ) as configuration, patch(
+        ) as configuration, patch("backend.integrations.engine._skill_tools", return_value=([], [])), patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8,

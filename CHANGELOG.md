@@ -2,6 +2,14 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.19] - 2026-12-28
+
+### Added
+- Skills: procedures your agents follow, in the SKILL.md format. Ask the agent to write one, or import one from a public GitHub repository, from the chat or the new Skills page.
+- Nothing is used until you read the whole text and approve it. A change to a skill in use waits for you while the approved version stays.
+
+Only the SKILL.md file is imported: scripts and other files a skill comes with are not downloaded or run yet.
+
 ## [0.1.18] - 2026-12-28
 
 ### Added

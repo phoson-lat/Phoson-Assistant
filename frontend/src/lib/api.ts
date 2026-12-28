@@ -368,6 +368,34 @@ export const listTools = () => request<AgentTool[]>('/tools')
 export const setToolPolicy = (name: string, policy: ToolPolicy) =>
   request<AgentTool>(`/tools/${encodeURIComponent(name)}/policy`, { method: 'PUT', body: JSON.stringify({ policy }) })
 
+export type Skill = {
+  id: number
+  name: string
+  description: string
+  enabled: boolean
+  /** Whether a version has ever been approved, and whether one is waiting. */
+  approved: boolean
+  pending: boolean
+  source: string
+  updated_at: string
+}
+
+export type SkillDetail = Skill & {
+  instructions: string
+  proposed_description: string | null
+  proposed_instructions: string | null
+  proposed_source: string | null
+  revision: number
+}
+
+export const listSkills = () => request<Skill[]>('/skills')
+export const getSkill = (id: number) => request<SkillDetail>(`/skills/${id}`)
+export const importSkill = (url: string) => request<SkillDetail>('/skills/import', { method: 'POST', body: JSON.stringify({ url }) })
+export const approveSkill = (id: number, revision: number) => request<SkillDetail>(`/skills/${id}/approve`, { method: 'POST', body: JSON.stringify({ revision }) })
+export const rejectSkill = (id: number, revision: number) => request<null>(`/skills/${id}/reject`, { method: 'POST', body: JSON.stringify({ revision }) })
+export const setSkillEnabled = (id: number, enabled: boolean) => request<SkillDetail>(`/skills/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
+export const deleteSkill = (id: number) => request<null>(`/skills/${id}`, { method: 'DELETE' })
+
 export const listApprovals = () => request<Approval[]>('/approvals')
 
 /** 409 when it was already decided, or the run was stopped meanwhile. */
