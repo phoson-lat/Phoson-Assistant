@@ -1,6 +1,8 @@
 """Apply the user's tool policies inside the engine, pausing a run that needs approval."""
 from __future__ import annotations
 
+import json
+
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,6 +18,13 @@ try:
     from phoson_agent._tool_runner import CANCELLED_TOOL_RESULT
 except ImportError:  # pragma: no cover - the engine renamed its internals
     CANCELLED_TOOL_RESULT = "Tool execution cancelled by user."
+
+# A call with longer arguments is shown to the user cut short.
+MAX_APPROVAL_ARGS_CHARS = 20_000
+# Changes to the setup stay: the user must be able to read all of one before approving it.
+WHOLE_REVIEW_TOOLS = frozenset({"update_task", "update_agent", "update_background_checks", "set_connection_enabled"})
+TOO_LONG_TO_REVIEW = ("That change is too long to show the user whole, so it was not asked for. Shorten it, "
+                      "or tell the user to edit it in the app.")
 
 # What the user sees for a refused call; the model gets the longer instructions.
 REJECTED_LABEL = "Rejected by you"
@@ -70,6 +79,8 @@ class PolicyMiddleware(AgentMiddleware):
         if level == "deny":
             raise ToolBlockedError(denied_result(call.tool_name))
         if level == "ask":
+            if call.tool_name in WHOLE_REVIEW_TOOLS and len(json.dumps(args, default=str)) > MAX_APPROVAL_ARGS_CHARS:
+                raise ToolBlockedError(TOO_LONG_TO_REVIEW)
             if call.tool_name == ASK_USER:
                 try:
                     # The user sees the questions in a fixed, bounded shape; a malformed call

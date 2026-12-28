@@ -2,6 +2,14 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [0.1.18] - 2026-12-28
+
+### Added
+- Set things up from the chat: ask the agent to edit, pause or resume tasks, change an agent's name, role, instructions or goals, adjust background checks, or turn a connection on or off. Every change waits for your approval.
+- To connect a service, the agent gives you a link to Integrations, with the server's name and address filled in. Tokens and keys are only typed there, never in the chat.
+
+The agent cannot change tool permissions, approvals, pausing, spending limits or models.
+
 ## [0.1.17] - 2026-12-28
 
 ### Changed

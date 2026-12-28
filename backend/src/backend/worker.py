@@ -42,7 +42,7 @@ from backend.models.user import User, UserPreferencesRecord
 from backend.tasks.scheduling import next_run_at
 from backend.approvals.catalog import user_policies
 from backend.integrations.engine.approval import (
-    CANCELLED_TOOL_RESULT, DENIED_LABEL, REJECTED_LABEL, REJECTED_RESULT, denied_result,
+    CANCELLED_TOOL_RESULT, DENIED_LABEL, MAX_APPROVAL_ARGS_CHARS, REJECTED_LABEL, REJECTED_RESULT, denied_result,
 )
 from backend.integrations.engine.questions import ASK_USER, SKIPPED_RESULT, format_answers, normalize_questions
 from backend.integrations.engine.turns import EDIT_ARGS_PREVIEW_CHARS, EDIT_TOOLS, clip_result
@@ -593,9 +593,6 @@ def _resume_state(task_id: int, token: str) -> tuple[dict | None, dict | None]:
             "asked": decided.args, "answer": decided.answer,
         }
         return dict(task.resume), decision
-
-
-MAX_APPROVAL_ARGS_CHARS = 20_000
 
 
 def _suspend(task_id: int, token: str, request: dict, turn: list, text: str, agent_id: int | None) -> bool:

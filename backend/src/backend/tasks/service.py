@@ -17,7 +17,7 @@ from backend.models.user import UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.delegated_task import DelegatedTaskCreate, DelegatedTaskCreateResult, DelegatedTaskDetailView, TaskExecutionView
-from backend.tasks.scheduling import next_run_at, normalize_timezone, resolve_run_at
+from backend.tasks.scheduling import next_run_at, normalize_timezone, resolve_run_at, valid_cron
 
 
 def token_digest(token: str) -> str:
@@ -34,6 +34,67 @@ def enqueue_message(session: Session, conversation_id: int, content: str, payloa
     session.add(worker_task)
     session.flush()
     return message, worker_task
+
+
+class TaskConflict(ValueError):
+    """The change does not fit the task's current state."""
+
+
+def change_schedule(session: Session, task: DelegatedTask, *, cron: str | None = None,
+                    timezone_name: str | None = None, run_at: datetime | None = None,
+                    now: datetime | None = None) -> None:
+    """Move a scheduled or one-time task. Raises ValueError with a user-safe message."""
+    now = now or utcnow()
+    if cron is not None and task.trigger_kind != "schedule":
+        raise TaskConflict("Only recurring tasks have a cron schedule")
+    if run_at is not None and task.trigger_kind != "once":
+        raise TaskConflict("Only one-time tasks have a run time")
+    if task.trigger_kind not in ("schedule", "once"):
+        raise TaskConflict("This task does not run on a schedule")
+    zone = timezone_name or task.schedule_timezone or user_timezone(session, task.user_id)
+    try:
+        zone = normalize_timezone(zone)
+        if task.trigger_kind == "schedule":
+            cron = " ".join((cron or task.schedule_cron or "").split())
+            if not valid_cron(cron):
+                raise ValueError
+            upcoming = next_run_at(cron, zone, after=now)
+            task.schedule_cron = cron
+            # A paused task gets its next run when it is resumed.
+            task.next_run_at = upcoming if task.enabled else None
+        else:
+            if run_at is None:
+                raise TaskConflict("Give the new run time with the timezone")
+            upcoming = resolve_run_at(run_at, zone)
+            if upcoming <= now:
+                raise TaskConflict("run_at must be in the future")
+            task.next_run_at = upcoming
+    except TaskConflict:
+        raise
+    except ValueError as exc:
+        raise ValueError("Invalid schedule or timezone") from exc
+    task.schedule_timezone = zone
+
+
+def set_task_enabled(session: Session, task: DelegatedTask, enabled: bool) -> None:
+    """Pause or resume a task. Raises TaskConflict or ValueError with a user-safe message."""
+    if enabled == task.enabled:
+        return
+    if task.trigger_kind == "once":
+        # A one-off task keeps its run time while paused; it cannot be resumed once that has passed.
+        if task.next_run_at is None:
+            raise TaskConflict("This one-time task has already run")
+        if enabled and task.next_run_at <= utcnow():
+            raise TaskConflict("The scheduled time has passed; create a new task instead")
+    task.enabled = enabled
+    if task.trigger_kind == "schedule":
+        if not enabled:
+            task.next_run_at = None
+            return
+        try:
+            task.next_run_at = next_run_at(task.schedule_cron or "", task.schedule_timezone or user_timezone(session, task.user_id))
+        except ValueError:
+            raise ValueError("Invalid schedule or timezone")
 
 
 def create_delegated_task(

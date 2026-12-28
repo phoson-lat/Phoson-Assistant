@@ -1,5 +1,6 @@
 import { useEffect, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Loader2, Plug, Plus, RefreshCw } from 'lucide-react'
+import { useSearchParams } from 'react-router'
 
 import { StatusBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -42,12 +43,20 @@ const TOOLS_SHOWN = 8
 
 const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`
 
-function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServer) => void; onCancel: () => void }) {
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
+/** What a link from the chat can fill in: never a command or a secret. */
+type Suggested = { name: string; url: string; transport: McpTransport }
+
+function suggested(params: URLSearchParams): Suggested | null {
+  const [name, url, transport] = ['mcp_name', 'mcp_url', 'mcp_transport'].map(key => params.get(key) ?? '')
+  return name || url ? { name, url, transport: transport === 'sse' ? 'sse' : 'http' } : null
+}
+
+function ConnectForm({ initial, onConnected, onCancel }: { initial: Suggested | null; onConnected: (server: McpServer) => void; onCancel: () => void }) {
+  const [name, setName] = useState(initial?.name ?? '')
+  const [url, setUrl] = useState(initial?.url ?? '')
   const [token, setToken] = useState('')
   const [header, setHeader] = useState('Authorization')
-  const [transport, setTransport] = useState<McpTransport>('http')
+  const [transport, setTransport] = useState<McpTransport>(initial?.transport ?? 'http')
   const [command, setCommand] = useState('')
   const [variables, setVariables] = useState('')
   const [busy, setBusy] = useState(false)
@@ -91,6 +100,7 @@ function ConnectForm({ onConnected, onCancel }: { onConnected: (server: McpServe
   const field = 'h-8 text-xs md:text-xs'
   return (
     <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connect an MCP server">
+      {initial && <p className="text-xs text-warning">Filled in from a link. Check the address is the service you expect before connecting.</p>}
       <label className="grid gap-1 text-xs">
         <span className="font-medium">Name</span>
         <Input value={name} onChange={event => setName(event.target.value.toLowerCase())} required pattern="[a-z0-9][a-z0-9\-]{0,23}" placeholder="linear" className={field} />
@@ -255,14 +265,31 @@ function Server({ server, onChange, onRemove, onNotice }: {
 /** MCP servers: any service that publishes one becomes a set of agent tools. */
 export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) {
   const [servers, setServers] = useState<McpServer[] | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const [initial, setInitial] = useState(() => suggested(params))
+  const [adding, setAdding] = useState(initial !== null)
   const [error, setError] = useState('')
+
+  function close() {
+    setAdding(false)
+    setInitial(null)
+    // Or reloading the page would open the form again.
+    if (!suggested(params)) return
+    // Only what the link added: the rest of the address, such as the open settings, stays.
+    const rest = new URLSearchParams(params)
+    for (const key of ['mcp_name', 'mcp_url', 'mcp_transport']) rest.delete(key)
+    setParams(rest, { replace: true })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
     listMcpServers(controller.signal)
       // Servers added by signing in are shown on their own cards.
-      .then(found => setServers(found.filter(server => !server.integration)))
+      .then(found => setServers(current => [
+        ...found.filter(server => !server.integration),
+        // One connected from a link before this answered is not in it.
+        ...(current ?? []).filter(server => !found.some(item => item.id === server.id)),
+      ]))
       .catch(caught => {
         if (!controller.signal.aborted) setError(errorText(caught, 'Could not load MCP servers.'))
       })
@@ -296,10 +323,11 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
       {error && <p className="mt-3 text-xs text-danger">{error}</p>}
       {adding && (
         <ConnectForm
-          onCancel={() => setAdding(false)}
+          initial={initial}
+          onCancel={close}
           onConnected={server => {
             setServers(current => [...(current ?? []), server])
-            setAdding(false)
+            close()
             onNotice(`Connected ${server.name}: ${toolCount(server.tools.length)}.`)
           }}
         />

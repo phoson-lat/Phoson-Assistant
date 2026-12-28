@@ -34,6 +34,7 @@ from backend.integrations.engine.questions import ASK_USER, ASK_USER_PROMPT, ask
 from backend.github.tools import GITHUB_PROMPT, GITHUB_TOOL_NAMES
 from backend.mcp_servers import tools as mcp
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
+from backend.agents.config_tools import CONFIGURATION_PROMPT, CONFIG_TOOL_NAMES, configuration_tools
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
 from backend.agents.tool import AGENT_CREATION_PROMPT, create_agent_tool
 from backend.tasks.tool import TASK_CREATION_PROMPT, create_task_tool
@@ -247,7 +248,8 @@ class EngineRuntime:
                  github_enabled: bool = False, internet_enabled: bool = False,
                  task_tool_enabled: bool = False,
                  memory_enabled: bool = False, mcp_enabled: bool = False, policies: Mapping[str, str] | None = None,
-                 reasoning_effort: str | None = None, conversation_id: int | None = None, clock_enabled: bool = False) -> None:
+                 reasoning_effort: str | None = None, conversation_id: int | None = None, clock_enabled: bool = False,
+                 configuration_enabled: bool = False) -> None:
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._reasoning_effort = reasoning_effort if reasoning_effort in REASONING_EFFORTS else None
         self._tools = tools or []
@@ -258,6 +260,7 @@ class EngineRuntime:
         self._memory_enabled = memory_enabled
         self._mcp_enabled = mcp_enabled
         self._clock_enabled = clock_enabled
+        self._configuration_enabled = configuration_enabled
         self._session_id = None if conversation_id is None else f"phoson-assistant-{conversation_id}"
         self._input_count: int | None = None
         self._sandbox_enabled = bool(self._tools) if sandbox_enabled is None else sandbox_enabled
@@ -286,6 +289,9 @@ class EngineRuntime:
             agent_tool = create_agent_tool(user_id=config.user_id, conversation_id=config.conversation_id)
             if agent_tool is not None:
                 tools.append(agent_tool)
+        # Changing the setup belongs to the user's own chat, like delegation.
+        if config.allow_task_creation:
+            tools.extend(configuration_tools(user_id=config.user_id, conversation_id=config.conversation_id))
         tools.extend(_github_tools(config.user_id))
         tools.extend(_mcp_tools(config.user_id))
         tools.append(current_time_tool(config.context))
@@ -309,6 +315,7 @@ class EngineRuntime:
                    task_tool_enabled=task_tool is not None and task_tool.name in names,
                    memory_enabled=memory_tool is not None and memory_tool.name in names, policies=policies,
                    mcp_enabled=any(name.startswith(mcp.PREFIX) for name in names), clock_enabled=CURRENT_TIME in names,
+                   configuration_enabled=any(name in names for name in CONFIG_TOOL_NAMES),
                    reasoning_effort=config.reasoning_effort, conversation_id=config.conversation_id)
 
     @staticmethod
@@ -317,7 +324,8 @@ class EngineRuntime:
                        task_tool_enabled: bool = False, team: tuple[AgentProfile, ...] = (),
                        now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False,
                        questions_enabled: bool = False, github_enabled: bool = False, internet_enabled: bool = False,
-                       mcp_enabled: bool = False, clock_enabled: bool = False) -> str:
+                       mcp_enabled: bool = False, clock_enabled: bool = False,
+                       configuration_enabled: bool = False) -> str:
         base_prompt = SYSTEM_PROMPT
         if sandbox_enabled:
             base_prompt += "\n\n" + SANDBOX_PROMPT
@@ -334,6 +342,8 @@ class EngineRuntime:
             base_prompt += "\n\n" + mcp.MCP_PROMPT
         if task_tool_enabled:
             base_prompt += "\n\n" + TASK_CREATION_PROMPT + "\n\n" + AGENT_CREATION_PROMPT
+        if configuration_enabled:
+            base_prompt += "\n\n" + CONFIGURATION_PROMPT
         if memory_enabled:
             base_prompt += "\n\n" + MEMORY_PROMPT
         if agent is not None:
@@ -378,7 +388,8 @@ class EngineRuntime:
                                    root_enabled=self._root_enabled, questions_enabled=self._questions_enabled,
                                    internet_enabled=self._internet_enabled,
                                    github_enabled=self._github_enabled, mcp_enabled=self._mcp_enabled,
-                                   clock_enabled=self._clock_enabled)
+                                   clock_enabled=self._clock_enabled,
+                                   configuration_enabled=self._configuration_enabled)
 
     async def run(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None) -> Any:
         if self._closed:

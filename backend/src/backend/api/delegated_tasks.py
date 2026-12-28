@@ -25,10 +25,9 @@ from backend.schemas.delegated_task import (
     TaskAccepted, TaskMessageCreate, TaskUpdate,
 )
 from backend.tasks.service import (
-    create_delegated_task, enqueue_message, find_owned_task, task_detail_view, task_view, token_digest,
-    user_timezone, utcnow, worker_tasks_for_conversation,
+    TaskConflict, create_delegated_task, enqueue_message, find_owned_task, set_task_enabled, task_detail_view, task_view,
+    token_digest, utcnow, worker_tasks_for_conversation,
 )
-from backend.tasks.scheduling import next_run_at
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 webhook_router = APIRouter(tags=["tasks"])
@@ -80,23 +79,13 @@ def update_task(task_id: int, payload: TaskUpdate, user: CurrentUser = Depends(c
             if task.trigger_kind != "github":
                 raise HTTPException(status_code=422, detail="Only GitHub tasks have GitHub filters")
             task.github_filter = payload.github_filter.model_dump()
-        if payload.enabled is not None and payload.enabled != task.enabled and task.trigger_kind == "once":
-            # A one-off task keeps its run time while paused; it cannot be resumed once that has passed.
-            if task.next_run_at is None:
-                raise HTTPException(status_code=409, detail="This one-time task has already run")
-            if payload.enabled and task.next_run_at <= utcnow():
-                raise HTTPException(status_code=409, detail="The scheduled time has passed; create a new task instead")
-        if payload.enabled is not None and payload.enabled != task.enabled:
-            task.enabled = payload.enabled
-            if task.trigger_kind == "schedule":
-                if payload.enabled:
-                    tz = task.schedule_timezone or user_timezone(session, user.id)
-                    try:
-                        task.next_run_at = next_run_at(task.schedule_cron or "", tz)
-                    except ValueError:
-                        raise HTTPException(status_code=422, detail="Invalid schedule or timezone")
-                else:
-                    task.next_run_at = None
+        if payload.enabled is not None:
+            try:
+                set_task_enabled(session, task, payload.enabled)
+            except TaskConflict as exc:
+                raise HTTPException(status_code=409, detail=str(exc))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
         session.flush()
         session.refresh(task)
         return task_view(task, worker_tasks_for_conversation(session, task.conversation_id))

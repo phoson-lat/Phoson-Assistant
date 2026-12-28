@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend import proactivity, safety, suggestions
 from backend.api.auth import current_user
-from backend.api.proactivity import proactivity_record
+from backend.proactivity import proactivity_record
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.conversation import Conversation
 from backend.models.worker_task import WorkerTask

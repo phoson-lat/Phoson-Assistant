@@ -21,7 +21,7 @@ from backend.models.event import EventRecord
 from backend.models.proactivity import Proactivity
 from backend.models.telegram import TelegramBot
 from backend.models.usage import UsageRecord
-from backend.models.user import UserPreferencesRecord
+from backend.models.user import User, UserPreferencesRecord
 from backend.models.worker_task import WorkerTask
 from backend.tasks.service import enqueue_message, user_timezone
 from backend.worker_status import PENDING
@@ -41,6 +41,18 @@ LOOK_BACK = timedelta(days=3)
 BATCH = 20
 # How long the check waits after a suggestions run takes its turn.
 SUGGESTION_GAP = timedelta(minutes=5)
+
+
+def proactivity_record(session: Session, user_id: int) -> Proactivity:
+    """The user's settings row, locked and created when missing."""
+    # Serialize first saves: two requests must not both insert the row.
+    session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    record = session.get(Proactivity, user_id)
+    if record is None:
+        record = Proactivity(user_id=user_id)
+        session.add(record)
+        session.flush()
+    return record
 
 
 def is_quiet(reply: str) -> bool:

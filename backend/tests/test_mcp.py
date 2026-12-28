@@ -227,6 +227,9 @@ class PostgreSQLMcpTests(unittest.TestCase):
 
         self.client.patch(f"/mcp/servers/{server_id}", json={"enabled": False})
         self.assertEqual(mcp_tools(self.user_id, session_factory=self.sessions), [])
+        # A run that already holds the tool cannot use it any more.
+        with self.assertRaisesRegex(RuntimeError, "turned off"):
+            asyncio.run(tool.handler({"a": 2, "b": 3}, None))
         # Disconnecting forgets the "allow", so a new server with the name asks again.
         self.assertEqual(self.client.delete(f"/mcp/servers/{server_id}").status_code, 204)
         self.connect()

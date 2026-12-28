@@ -125,11 +125,14 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ), patch("backend.integrations.engine.create_task_tool", return_value=tool) as factory, patch(
             "backend.integrations.engine.create_agent_tool", return_value=agent_tool
         ) as agent_factory, patch(
+            "backend.integrations.engine.configuration_tools", return_value=[]
+        ) as configuration, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             runtime = EngineRuntime.from_config(config)
             factory.assert_called_once_with(user_id=7, conversation_id=8)
             agent_factory.assert_called_once_with(user_id=7, conversation_id=8)
+            configuration.assert_called_once_with(user_id=7, conversation_id=8)
             engine_factory.assert_called_once_with(chat=chat, tools=[tool, agent_tool, ANY], middlewares=ANY, max_iterations=ANY)
             prompt = runtime._system_prompt(sandbox_enabled=runtime._sandbox_enabled,
                                             task_tool_enabled=runtime._task_tool_enabled)
@@ -143,12 +146,15 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ), patch("backend.integrations.engine.create_task_tool") as factory, patch(
             "backend.integrations.engine.create_agent_tool"
         ) as agent_factory, patch(
+            "backend.integrations.engine.configuration_tools"
+        ) as configuration, patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             EngineRuntime.from_config(EngineConfig("m", "k", "openai", "url", user_id=7, conversation_id=8,
                                                    allow_task_creation=False))
             factory.assert_not_called()
             agent_factory.assert_not_called()
+            configuration.assert_not_called()
             engine_factory.assert_called_once_with(chat=chat, tools=[ANY], middlewares=ANY, max_iterations=ANY)
 
     async def test_ollama_config_does_not_pass_api_key(self):
