@@ -281,7 +281,8 @@ def complete(payload: CompleteRequest, user: CurrentUser = Depends(_admin)):
                 item = McpServer(user_id=user.id, name=server.name, transport="http", url=server.url,
                                  oauth_connection_id=record.id)
                 session.add(item)
-            item.tools = tools
+            # The provider's address may have changed since this was first connected.
+            item.url, item.tools = server.url, tools
         # Products left out this time go away; one that did not answer keeps what it had.
         for name, item in existing.items():
             if name not in failed:

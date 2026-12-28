@@ -22,6 +22,7 @@ from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
 from backend.models.user import Base, User
 from backend.oauth import discovery, flow
+from backend.oauth.providers import PROVIDERS
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 KEY = {"PHOSON_CREDENTIAL_KEY": "wbB612oAQkMjWv79UsUVdg_ez9k5FHxlylnVTt1zcHs="}
@@ -97,6 +98,17 @@ class DiscoveryTests(unittest.TestCase):
         # A server of one's own network may.
         self.private = {"db.internal", "dok.example.com"}
         self.assertEqual(discovery.discover(SERVER, "http").token_url, "https://db.internal/token")
+
+
+class GoogleProductTests(unittest.TestCase):
+    def test_no_product_uses_the_variant_that_sends_or_shares(self):
+        servers = PROVIDERS["google"].servers
+        self.assertEqual(len(servers), 10)
+        for server in servers:
+            self.assertTrue(server.scopes, server.name)
+            self.assertFalse(any(scope.endswith(("gmail.send", "/auth/drive")) for scope in server.scopes))
+            if server.name not in ("contacts", "classroom"):
+                self.assertEqual(server.url, f"https://{server.name}mcp.googleapis.com/mcp/v1self")
 
 
 class RedirectTests(unittest.TestCase):
@@ -215,6 +227,14 @@ class PostgreSQLOAuthTests(unittest.TestCase):
         self.assertEqual(self.requests[-1][1]["client_secret"], "s3cret")
         # The saved app is reused.
         self.assertEqual(self.start("google").status_code, 200)
+
+    def test_reconnecting_moves_a_server_to_the_current_address(self):
+        self.connect("google", client_id="mine", client_secret="s", servers=["calendar"])
+        with self.sessions.begin() as session:
+            session.scalars(select(McpServer)).one().url = "https://calendarmcp.googleapis.com/mcp/v1"
+        self.connect("google", servers=["calendar"])
+        with self.sessions() as session:
+            self.assertEqual(session.scalars(select(McpServer)).one().url, "https://calendarmcp.googleapis.com/mcp/v1self")
 
     def test_a_server_that_does_not_answer_does_not_lose_the_sign_in(self):
         def discover(target):
