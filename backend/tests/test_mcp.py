@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from backend.approvals.catalog import effective_policy, user_policies
 from backend.integrations.engine.approval import PolicyMiddleware
+from backend.mcp_servers import icons
 from backend.mcp_servers import client as mcp_client
 from backend.mcp_servers.tools import mcp_tools, parameters, tool_name
 from backend.models.approval import Approval, ToolPolicy
@@ -179,6 +180,8 @@ class PostgreSQLMcpTests(unittest.TestCase):
             self.user_id = user.id
         self.login(admin=True)
         self.patches = [patch.object(module, "SessionLocal", self.sessions) for module in self.modules]
+        # No favicon is looked for on the real internet.
+        self.patches.append(patch.object(icons, "find", lambda url: None))
         for item in self.patches:
             item.start()
 

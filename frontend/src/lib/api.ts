@@ -857,6 +857,8 @@ export type McpServer = {
   created_at: string
   /** Added by hand and signed in to. */
   signed_in?: boolean
+  /** A data URL: the site's favicon or the user's own image. */
+  icon?: string | null
 }
 
 export const listMcpServers = (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal })
@@ -872,6 +874,11 @@ export const refreshMcpServer = (id: number) => request<McpServer>(`/mcp/servers
 
 export const setMcpServerEnabled = (id: number, enabled: boolean) =>
   request<McpServer>(`/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
+
+export const setMcpServerIcon = (id: number, icon: string | null) =>
+  request<McpServer>(`/mcp/servers/${id}/icon`, { method: 'PUT', body: JSON.stringify({ icon }) })
+
+export const fetchMcpServerIcon = (id: number) => request<McpServer>(`/mcp/servers/${id}/icon`, { method: 'POST' })
 
 export const disconnectMcpServer = (id: number) => request<null>(`/mcp/servers/${id}`, { method: 'DELETE' })
 

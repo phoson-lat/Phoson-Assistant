@@ -199,4 +199,18 @@ describe('IntegrationsPage', () => {
     expect(await screen.findByRole('link', { name: 'Continue to dok.example.com' })).toHaveAttribute('href', 'https://dok.example.com/authorize?state=s')
     expect(body(fetchMock, 'POST /api/integrations/oauth/mcp/start')).toMatchObject({ name: 'dokploy', url: 'https://dok.example.com/api/mcp', transport: 'http' })
   })
+
+  it('shows a server’s icon and lets it be removed', async () => {
+    const server = { id: 5, name: 'dokploy', transport: 'http', url: 'https://dok.example.com/api/mcp', command: '', enabled: true,
+      has_secrets: false, tools: ['list'], created_at: '2026-12-28T00:00:00Z', icon: 'data:image/png;base64,AAAA' }
+    const fetchMock = mockServer({
+      'GET /api/github': () => json(empty),
+      'GET /api/mcp/servers': () => json([server]),
+      'PUT /api/mcp/servers/5/icon': () => json({ ...server, icon: null }),
+    })
+    renderAt('/integrations', '/integrations/*', <IntegrationsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the icon of dokploy' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove icon' }))
+    await waitFor(() => expect(body(fetchMock, 'PUT /api/mcp/servers/5/icon')).toEqual({ icon: null }))
+  })
 })

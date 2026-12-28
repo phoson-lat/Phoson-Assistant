@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
-from backend.mcp_servers import client, tools
+from backend.mcp_servers import client, icons, tools
 from backend.models.approval import Approval, ToolPolicy
 from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
@@ -20,7 +20,7 @@ from backend.oauth import flow
 from backend.models.user import User
 from backend.models.worker_task import WorkerTask
 from backend.schemas.auth import CurrentUser
-from backend.schemas.mcp import McpServerCreate, McpServerUpdate, McpServerView
+from backend.schemas.mcp import McpServerCreate, McpServerIcon, McpServerUpdate, McpServerView
 
 router = APIRouter(prefix="/mcp/servers", tags=["mcp"])
 
@@ -62,7 +62,7 @@ def _view(session, record: McpServer) -> McpServerView:
     return McpServerView(id=record.id, name=record.name, transport=record.transport, url=record.url,
                          command=shlex.join(record.command or []), enabled=record.enabled,
                          has_secrets=record.secrets_encrypted is not None, integration=record.oauth_connection_id is not None and not signed_in,
-                         signed_in=signed_in,
+                         signed_in=signed_in, icon=record.icon,
                          tools=[tool["name"] for tool in record.tools], created_at=record.created_at)
 
 
@@ -132,6 +132,7 @@ def connect_server(payload: McpServerCreate, user: CurrentUser = Depends(_admin)
         if exc.status == 401 and target.transport != "stdio" and not target.secrets:
             raise HTTPException(status_code=SIGN_IN_REQUIRED, detail="This server asks you to sign in") from None
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    icon = icons.find(target.url) if target.url else None
     try:
         with SessionLocal.begin() as session:
             # Locked so two requests cannot both take the last free place.
@@ -140,7 +141,7 @@ def connect_server(payload: McpServerCreate, user: CurrentUser = Depends(_admin)
                 raise HTTPException(status_code=409, detail=f"At most {MAX_SERVERS} MCP servers")
             record = McpServer(user_id=user.id, name=payload.name, transport=target.transport, url=target.url,
                                command=list(target.command) or None,
-                               secrets_encrypted=tools.encrypt_secrets(target.secrets), tools=found)
+                               secrets_encrypted=tools.encrypt_secrets(target.secrets), tools=found, icon=icon)
             session.add(record)
             session.flush()
             session.refresh(record)
@@ -192,6 +193,35 @@ def refuse_waiting(session, user_id: int, name: str) -> None:
         (Approval.status == "pending") | ((Approval.status == "approved") & WorkerTask.status.in_(("waiting", "queued")))).limit(1))
     if unfinished is not None:
         raise HTTPException(status_code=409, detail="Answer this server's pending approvals first")
+
+
+def _set_icon(user_id: int, server_id: int, icon: str | None) -> McpServerView:
+    with SessionLocal.begin() as session:
+        record = _owned(session, server_id, user_id)
+        record.icon = icon
+        session.flush()
+        session.refresh(record)
+        return _view(session, record)
+
+
+@router.put("/{server_id}/icon", response_model=McpServerView)
+def choose_icon(server_id: int, payload: McpServerIcon, user: CurrentUser = Depends(_admin)):
+    try:
+        icon = None if payload.icon is None else icons.check(payload.icon)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return _set_icon(user.id, server_id, icon)
+
+
+@router.post("/{server_id}/icon", response_model=McpServerView)
+def fetch_icon(server_id: int, user: CurrentUser = Depends(_admin)):
+    """The favicon of the server's site, asked for again."""
+    with SessionLocal() as session:
+        url = _owned(session, server_id, user.id).url
+    icon = icons.find(url) if url else None
+    if icon is None:
+        raise HTTPException(status_code=422, detail="That site has no icon to use; choose an image instead")
+    return _set_icon(user.id, server_id, icon)
 
 
 def remove_server(session, user_id: int, record: McpServer) -> None:

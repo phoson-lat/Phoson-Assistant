@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from backend.approvals.catalog import effective_policy
+from backend.mcp_servers import icons
 from backend.models.approval import ToolPolicy
 from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
@@ -155,6 +156,7 @@ class PostgreSQLOAuthTests(unittest.TestCase):
             patch.object(self.api, "SessionLocal", self.sessions),
             patch.object(self.api, "_discover", lambda target: [{"name": "search", "description": "Search", "input_schema": {}}]),
             patch.object(flow, "_json", self.service),
+            patch.object(icons, "find", lambda url: None),
         ]
         for item in self.patches:
             item.start()

@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { ApiError, completeOAuth, connectMcpServer, disconnectMcpServer, listMcpServers, refreshMcpServer, setMcpServerEnabled, startMcpSignIn, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
+import { ApiError, completeOAuth, connectMcpServer, disconnectMcpServer, fetchMcpServerIcon, setMcpServerIcon, listMcpServers, refreshMcpServer, setMcpServerEnabled, startMcpSignIn, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
+import { readIcon, rememberServerIcons } from '@/lib/mcp-icons'
 import { IntegrationCard } from './IntegrationCard'
 import { readReturn, returnAddress } from './oauth'
 
@@ -259,6 +260,12 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
   const [busy, setBusy] = useState(false)
   const [all, setAll] = useState(false)
   const [signingIn, setSigningIn] = useState(false)
+  const [choosingIcon, setChoosingIcon] = useState(false)
+
+  function changeIcon(next: McpServer) {
+    onChange(next)
+    setChoosingIcon(false)
+  }
 
   async function run(action: () => Promise<void>, fallback: string) {
     setBusy(true)
@@ -274,6 +281,16 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
   return (
     <li className="min-w-0 rounded-md border border-[var(--phoson-hairline)] px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setChoosingIcon(value => !value)}
+          aria-expanded={choosingIcon}
+          aria-label={`Change the icon of ${server.name}`}
+          title="Change icon"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--phoson-surface-2)]"
+        >
+          {server.icon ? <img src={server.icon} alt="" className="size-4 rounded-[3px] object-contain" /> : <Plug className="size-3.5 text-muted-foreground" />}
+        </button>
         <span className="font-medium">{server.name}</span>
         <span className="text-muted-foreground">{toolCount(server.tools.length)}</span>
         <span className="ml-auto flex items-center gap-1">
@@ -325,6 +342,35 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
             </li>
           )}
         </ul>
+      )}
+      {choosingIcon && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <label className="cursor-pointer rounded-md border border-[var(--phoson-hairline)] px-2 py-1 font-medium">
+            Upload image
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label={`Icon image for ${server.name}`}
+              disabled={busy}
+              onChange={event => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file) void run(async () => changeIcon(await setMcpServerIcon(server.id, await readIcon(file))), 'Could not use that image.')
+              }}
+            />
+          </label>
+          {server.transport !== 'stdio' && (
+            <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={busy} onClick={() => run(async () => changeIcon(await fetchMcpServerIcon(server.id)), 'Could not get the site’s icon.')}>
+              Use the site’s icon
+            </Button>
+          )}
+          {server.icon && (
+            <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={busy} onClick={() => run(async () => changeIcon(await setMcpServerIcon(server.id, null)), 'Could not remove the icon.')}>
+              Remove icon
+            </Button>
+          )}
+        </div>
       )}
       {signingIn && (
         <div className="mt-2">
@@ -395,6 +441,11 @@ export function McpPanel({ onNotice, version = 0 }: { onNotice: (message: string
       })
     return () => controller.abort()
   }, [version, reloads])
+
+  // The chat shows the same icons.
+  useEffect(() => {
+    if (servers) rememberServerIcons(servers)
+  }, [servers])
 
   const replace = (next: McpServer) => setServers(current => current?.map(item => (item.id === next.id ? next : item)) ?? [next])
 

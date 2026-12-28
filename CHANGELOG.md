@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Each MCP server has an icon, taken from its site or an image you upload, and the chat shows it when an agent uses its tools.
+
 ## [0.1.19] - 2026-12-28
 
 ### Security
