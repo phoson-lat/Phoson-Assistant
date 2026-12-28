@@ -240,9 +240,9 @@ class SkillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no such file"):
             handlers["load_skill"]({"name": "tool", "file": "../secret"})
         handlers["install_skill"]({"name": "tool"})
-        sandbox.execute.assert_called_once_with(["rm", "-rf", "--", "skills/tool"])
+        sandbox.execute.assert_called_once_with(["rm", "-rf", "--", ".phoson/skills/tool"])
         self.assertEqual([call.args for call in sandbox.write.call_args_list],
-                         [("skills/tool/ref.md", b"r" * 20_000), ("skills/tool/run.sh", b"echo hi")])
+                         [(".phoson/skills/tool/ref.md", b"r" * 20_000), (".phoson/skills/tool/run.sh", b"echo hi")])
 
     def test_task_conversations_use_skills_but_do_not_write_them(self):
         self.propose()

@@ -13,6 +13,8 @@ LOAD_SKILL = "load_skill"
 INSTALL_SKILL = "install_skill"
 # One read of a skill's file; under what the history keeps of a tool result.
 CHUNK = 18_000
+# Installing empties a skill's folder, so it is one nobody else puts work in.
+SANDBOX_FOLDER = ".phoson/skills"
 PROPOSE_SKILL = "propose_skill"
 IMPORT_SKILL = "import_skill"
 
@@ -82,14 +84,15 @@ def skill_tools(*, user_id: int | None, conversation_id: int | None, authoring: 
         _, files = approved(name)
         if not files:
             raise ValueError("That skill has no files")
-        folder = f"skills/{document.check(name, 'd', 'i').name}"
+        folder = f"{SANDBOX_FOLDER}/{document.check(name, 'd', 'i').name}"
         # Emptied first, so only the approved files are there.
         cleared = sandbox.execute(["rm", "-rf", "--", folder])
         if cleared.get("returncode"):
             raise RuntimeError("Could not prepare the skill's folder in the sandbox")
         for path, content in files.items():
             sandbox.write(f"{folder}/{path}", content.encode("utf-8"))
-        return f"Copied {len(files)} files to {folder}/ in the sandbox: {', '.join(sorted(files))}"
+        return (f"Copied {len(files)} files to {folder}/ in the sandbox: {', '.join(sorted(files))}. "
+                "That folder is replaced on each install: write your results elsewhere.")
 
     def save(make) -> dict:
         try:
