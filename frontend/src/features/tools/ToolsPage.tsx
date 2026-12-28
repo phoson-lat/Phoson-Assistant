@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react'
-import { Bot, Box, Brain, ChevronRight, GitPullRequest, Globe, Lock, Plug, RefreshCw, Search, ShieldCheck } from 'lucide-react'
+import { Bot, Box, Brain, ChevronRight, GitPullRequest, Globe, Lock, Plug, RefreshCw, Search, Settings2, ShieldCheck } from 'lucide-react'
 
 import { IconTile, Notice, Page, PageHeader, Panel, Segmented, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ const groupMeta: Record<string, { icon: ComponentType<{ className?: string }>; h
   Web: { icon: Globe, hint: 'Reads the public internet; private and internal addresses are refused.' },
   GitHub: { icon: GitPullRequest, hint: 'Acts as your GitHub App’s bot, only on repositories it is installed on. Verdicts always ask first.' },
   Agents: { icon: Bot, hint: 'Delegation: new tasks and new agents.' },
+  Setup: { icon: Settings2, hint: 'Reads and changes your tasks, agents and background checks from the chat. Every change asks first.' },
   Memory: { icon: Brain, hint: 'Each agent’s persistent notes.' },
 }
 const fallbackGroup = { icon: Plug, hint: 'From a connected MCP server. It defines these names and descriptions.' }

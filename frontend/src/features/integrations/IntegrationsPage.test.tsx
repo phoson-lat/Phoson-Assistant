@@ -64,6 +64,18 @@ describe('IntegrationsPage', () => {
     expect(screen.getAllByText('Soon').length).toBeGreaterThan(2)
   })
 
+  it('opens the MCP form filled in from a link, without connecting anything', async () => {
+    const fetchMock = mockServer({ 'GET /api/github': () => json(empty) })
+    renderAt('/integrations?mcp_name=sentry&mcp_url=https%3A%2F%2Fmcp.sentry.dev%2Fmcp', '/integrations/*', <IntegrationsPage />)
+    const form = await screen.findByRole('form', { name: 'Connect an MCP server' })
+    expect(within(form).getByLabelText(/^Name/)).toHaveValue('sentry')
+    expect(within(form).getByLabelText(/Server URL/)).toHaveValue('https://mcp.sentry.dev/mcp')
+    expect(within(form).getByText(/Check the address/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('form', { name: 'Connect an MCP server' })).not.toBeInTheDocument()
+  })
+
   it('finishes the app creation when GitHub sends the browser back', async () => {
     const fetchMock = mockServer({
       'POST /api/github/manifest/complete': () => json({ ...connected, installations: [], deliveries: [] }),

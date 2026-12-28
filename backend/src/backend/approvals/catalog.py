@@ -46,6 +46,12 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("github_review_verdict", "Approve or request changes", "Approve pull requests or request changes as the GitHub App's bot.", "GitHub", locked=True),
     ToolInfo("create_task", "Create tasks", "Create tasks that agents run now, on a schedule, or from a webhook.", "Agents"),
     ToolInfo("create_agent", "Create agents", "Add a new agent to your team.", "Agents"),
+    ToolInfo("view_setup", "Read your setup", "Read your tasks, agents, background checks and connected services.", "Setup"),
+    ToolInfo("update_task", "Edit tasks", "Edit, pause or resume your tasks.", "Setup", default="ask", locked=True),
+    ToolInfo("update_agent", "Edit agents", "Change an agent's name, role, instructions or goals.", "Setup", default="ask", locked=True),
+    ToolInfo("update_background_checks", "Change background checks", "Turn background checks on or off and set what they watch and when.", "Setup", default="ask", locked=True),
+    ToolInfo("set_connection_enabled", "Turn connections on or off", "Enable or disable a connected service.", "Setup", default="ask", locked=True),
+    ToolInfo("connect_service", "Link to connect a service", "Give you the link where you connect a service yourself.", "Setup"),
     ToolInfo("update_memory", "Update memory", "Change an agent's persistent notes.", "Memory"),
 )}
 

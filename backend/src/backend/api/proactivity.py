@@ -9,11 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend import proactivity, safety
+from backend.proactivity import proactivity_record
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.models.proactivity import Proactivity
 from backend.models.telegram import TelegramBot
-from backend.models.user import User
 from backend.schemas.auth import CurrentUser
 from backend.schemas.proactivity import ProactivitySettings, ProactivityView
 
@@ -27,17 +27,6 @@ def _view(session: Session, user_id: int, record: Proactivity | None) -> Proacti
     saved = {name: getattr(record, name) for name in ProactivitySettings.model_fields}
     return ProactivityView(**saved | {"daily_budget_usd": float(record.daily_budget_usd)},
                            last_check_at=record.last_check_at, conversation_id=record.conversation_id, telegram=telegram)
-
-
-def proactivity_record(session: Session, user_id: int) -> Proactivity:
-    # Serialize first saves: two requests must not both insert the row.
-    session.scalar(select(User.id).where(User.id == user_id).with_for_update())
-    record = session.get(Proactivity, user_id)
-    if record is None:
-        record = Proactivity(user_id=user_id)
-        session.add(record)
-        session.flush()
-    return record
 
 
 @router.get("", response_model=ProactivityView)
