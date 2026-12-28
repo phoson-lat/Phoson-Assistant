@@ -1,10 +1,11 @@
 """Skills: what is accepted, and that nothing is used before the user approves it."""
+import json
 import os
 import secrets
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -57,21 +58,56 @@ class DocumentTests(unittest.TestCase):
         document.check("a", "d", "Cafe\u0301, \u0928\u092e\u0938\u094d\u0924\u0947")
         document.check("a", "d", "family \U0001f468\u200d\U0001f469 \u2764\ufe0f")
 
-    def test_only_github_is_downloaded_from(self):
-        raw = "https://raw.githubusercontent.com/o/r"
+    def test_only_github_is_contacted(self):
         for address, expected in (
-                ("https://github.com/o/r", f"{raw}/HEAD/SKILL.md"),
-                ("https://github.com/o/r.git", f"{raw}/HEAD/SKILL.md"),
-                ("https://github.com/o/r/tree/main/skills/a", f"{raw}/main/skills/a/SKILL.md"),
-                ("https://github.com/o/r/blob/v1/a/SKILL.md", f"{raw}/v1/a/SKILL.md"),
-                (f"{raw}/main/a/SKILL.md", f"{raw}/main/a/SKILL.md")):
-            self.assertEqual(github.raw_url(address), expected)
+                ("https://github.com/o/r", ("o", "r", "HEAD", [])),
+                ("https://github.com/o/r.git", ("o", "r", "HEAD", [])),
+                ("https://github.com/o/r/tree/main/skills/a", ("o", "r", "main", ["skills", "a"])),
+                ("https://github.com/o/r/blob/v1/a/SKILL.md", ("o", "r", "v1", ["a"])),
+                ("https://raw.githubusercontent.com/o/r/main/a/SKILL.md", ("o", "r", "main", ["a"]))):
+            self.assertEqual(github.locate(address), expected)
         for address in ("http://github.com/o/r", "https://evil.example/o/r", "https://github.com.evil.example/o/r",
                         "https://u:p@github.com/o/r", "https://github.com/o", "https://github.com/o/r/issues",
                         "https://github.com/o/r/tree/main/%2e%2e", "https://github.com/o/r/tree/main/..",
                         "https://github.com:444/o/r", "https://github.com/o/r?token=x"):
             with self.assertRaises(ValueError, msg=address):
-                github.raw_url(address)
+                github.locate(address)
+
+    def test_files_stay_inside_the_skill_and_can_be_read(self):
+        self.assertEqual(document.check_files({"a/b.py": "x\r\n"}), {"a/b.py": "x\n"})
+        for files in ({"../x": "a"}, {"/etc/passwd": "a"}, {".env": "a"}, {"a/.ssh/k": "a"}, {"SKILL.md": "a"},
+                      {"a": "x", "a/b": "y"}, {"b.bin": "\x00"}, {"a.py": "x" * 60_001},
+                      {f"f{n}": "" for n in range(31)}, {f"f{n}": "x" * 60_000 for n in range(4)}):
+            with self.assertRaises(ValueError, msg=str(list(files))[:80]):
+                document.check_files(files)
+
+    def github(self, tree, contents):
+        commit = "a" * 40
+
+        def get(url, limit, accept="*/*"):
+            if "/commits/" in url:
+                return commit.encode()
+            if "/git/trees/" in url:
+                return json.dumps({"tree": tree}).encode()
+            self.assertIn(f"/{commit}/", url)
+            return contents[url.split(f"/{commit}/")[1]]
+
+        return patch.object(github, "_get", get)
+
+    def test_downloads_the_folder_of_one_skill_at_one_commit(self):
+        blob = lambda path, mode="100644": {"path": path, "type": "blob", "mode": mode, "size": 3}
+        tree = [blob("skills/a/SKILL.md"), blob("skills/a/scripts/run.py", "100755"), blob("skills/b/SKILL.md")]
+        contents = {"skills/a/SKILL.md": b"md", "skills/a/scripts/run.py": b"run"}
+        with self.github(tree, contents):
+            source, text, files = github.download("https://github.com/o/r/tree/main/skills/a")
+        self.assertEqual((source, text, files), (
+            f"https://raw.githubusercontent.com/o/r/{'a' * 40}/skills/a/SKILL.md", "md", {"scripts/run.py": "run"}))
+        with self.github(tree, contents | {"skills/a/scripts/run.py": b"\xff\xfe"}):
+            with self.assertRaisesRegex(ValueError, "cannot be reviewed"):
+                github.download("https://github.com/o/r/tree/main/skills/a")
+        with self.github([blob("skills/a/SKILL.md"), blob("skills/a/link", "120000")], contents):
+            with self.assertRaisesRegex(ValueError, "link"):
+                github.download("https://github.com/o/r/tree/main/skills/a")
 
 
 @unittest.skipUnless(TEST_DATABASE_URL, "TEST_DATABASE_URL is not configured")
@@ -173,7 +209,7 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(self.client.get("/skills").json(), [])
 
     def test_imports_from_github_for_review(self):
-        with patch.object(github, "download", return_value=("https://raw.githubusercontent.com/o/r/HEAD/SKILL.md", SKILL_MD)):
+        with patch.object(github, "download", return_value=("https://raw.githubusercontent.com/o/r/HEAD/SKILL.md", SKILL_MD, {"ref.md": "r" * 20_000})):
             imported = self.client.post("/skills/import", json={"url": "https://github.com/o/r"})
             handlers, _ = self.agent()
             handlers["import_skill"]({"url": "https://github.com/o/r"})
@@ -181,6 +217,32 @@ class SkillTests(unittest.TestCase):
         self.assertEqual((imported.json()["approved"], imported.json()["proposed_source"]),
                          (False, "https://raw.githubusercontent.com/o/r/HEAD/SKILL.md"))
         self.assertEqual(self.client.post("/skills/import", json={"url": "https://evil.example/x"}).status_code, 422)
+
+    def test_files_are_approved_with_the_skill_then_read_and_copied(self):
+        handlers, _ = self.agent()
+        handlers["propose_skill"]({"name": "tool", "description": "d", "instructions": "i",
+                                   "files": [{"path": "run.sh", "content": "echo hi"}, {"path": "ref.md", "content": "r" * 20_000}]})
+        [skill] = self.client.get("/skills").json()
+        self.client.post(f"/skills/{skill['id']}/approve", json={"revision": 1})
+        # A change of text alone keeps the files.
+        handlers["propose_skill"]({"name": "tool", "description": "d", "instructions": "i2"})
+        self.assertEqual(sorted(self.client.get(f"/skills/{skill['id']}").json()["proposed_files"]), ["ref.md", "run.sh"])
+
+        sandbox = Mock()
+        sandbox.execute.return_value = {"returncode": 0}
+        found, _ = tools.skill_tools(user_id=self.user_id, conversation_id=self.chat_id, authoring=False,
+                                     session_factory=self.sessions, sandbox=sandbox)
+        handlers = {tool.name: tool.handler for tool in found}
+        self.assertIn("Its files: ref.md, run.sh", handlers["load_skill"]({"name": "tool"}))
+        first = handlers["load_skill"]({"name": "tool", "file": "ref.md"})
+        self.assertIn("offset=18000", first)
+        self.assertEqual(handlers["load_skill"]({"name": "tool", "file": "ref.md", "offset": 18_000}), "r" * 2_000)
+        with self.assertRaisesRegex(ValueError, "no such file"):
+            handlers["load_skill"]({"name": "tool", "file": "../secret"})
+        handlers["install_skill"]({"name": "tool"})
+        sandbox.execute.assert_called_once_with(["rm", "-rf", "--", ".phoson/skills/tool"])
+        self.assertEqual([call.args for call in sandbox.write.call_args_list],
+                         [(".phoson/skills/tool/ref.md", b"r" * 20_000), (".phoson/skills/tool/run.sh", b"echo hi")])
 
     def test_task_conversations_use_skills_but_do_not_write_them(self):
         self.propose()

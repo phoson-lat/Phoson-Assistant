@@ -19,10 +19,38 @@ function Text({ label, children }: { label: string; children: string }) {
   )
 }
 
+/** Every file that comes with a version, each as written. With `before`, what changed is marked. */
+function Files({ files, before }: { files: Record<string, string>; before?: Record<string, string> }) {
+  const paths = Object.keys(files).sort()
+  const removed = Object.keys(before ?? {}).filter(path => !(path in files)).sort()
+  if (paths.length === 0 && removed.length === 0) return null
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs">
+        <span className="font-medium">{paths.length === 1 ? '1 file' : `${paths.length} files`}</span>
+        <span className="text-muted-foreground"> — agents can read them, and run the scripts among them in the sandbox.</span>
+      </p>
+      {paths.map(path => (
+        <details key={path} open className="text-xs">
+          <summary className="cursor-pointer font-mono break-all">
+            {path}
+            {before && !(path in before) && <span className="ml-2 font-sans text-warning">new</span>}
+            {before && path in before && before[path] !== files[path] && <span className="ml-2 font-sans text-warning">changed</span>}
+          </summary>
+          <div className="mt-1">
+            <Text label={path}>{files[path]}</Text>
+          </div>
+        </details>
+      ))}
+      {removed.length > 0 && <p className="text-xs text-warning">Removed: <span className="font-mono break-all">{removed.join(', ')}</span></p>}
+    </div>
+  )
+}
+
 const Source = ({ url }: { url: string | null }) =>
   url ? (
     <p className="text-xs text-muted-foreground">
-      From <span className="font-mono break-all">{url}</span>. Only this file was downloaded, not others it may mention.
+      From <span className="font-mono break-all">{url}</span>
     </p>
   ) : null
 
@@ -73,6 +101,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
           </p>
           <Source url={skill.proposed_source} />
           <Text label="Proposed instructions">{skill.proposed_instructions ?? ''}</Text>
+          <Files files={skill.proposed_files ?? {}} before={skill.approved ? skill.files : undefined} />
           {skill.approved && (
             <>
               <Button variant="ghost" size="sm" className="h-7 text-xs" aria-expanded={current} onClick={() => setCurrent(value => !value)}>
@@ -85,6 +114,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
                     {skill.description}
                   </p>
                   <Text label="Instructions in use">{skill.instructions}</Text>
+                  <Files files={skill.files} />
                 </>
               )}
             </>
@@ -114,6 +144,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
         <>
           <Source url={skill.source} />
           <Text label="Instructions">{skill.instructions}</Text>
+          <Files files={skill.files} />
         </>
       )}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
@@ -173,7 +204,7 @@ function ImportForm({ onImported }: { onImported: (skill: SkillDetail) => void }
           Import
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">A SKILL.md from a public GitHub repository. You review it before any agent uses it.</p>
+      <p className="text-xs text-muted-foreground">The folder of a skill (with its SKILL.md) in a public GitHub repository. You review every file before any agent uses it.</p>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </form>
   )

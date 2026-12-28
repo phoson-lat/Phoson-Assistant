@@ -25,7 +25,7 @@ def _detail(skill: Skill) -> SkillDetail:
     return SkillDetail(**_view(skill).model_dump(), instructions=skill.instructions,
                        proposed_description=skill.proposed_description,
                        proposed_instructions=skill.proposed_instructions, proposed_source=skill.proposed_source,
-                       revision=skill.revision)
+                       files=skill.files, proposed_files=skill.proposed_files, revision=skill.revision)
 
 
 def _owned(session, skill_id: int, user_id: int) -> Skill:
@@ -44,10 +44,10 @@ def list_skills(user: CurrentUser = Depends(current_user)):
 @router.post("/import", response_model=SkillDetail, status_code=201)
 def import_skill(payload: SkillImport, user: CurrentUser = Depends(current_user)):
     try:
-        source, text = github.download(payload.url)
-        found = document.parse(text)
+        source, text, files = github.download(payload.url)
+        found, files = document.parse(text), document.check_files(files)
         with SessionLocal.begin() as session:
-            skill = service.propose(session, user.id, found, source)
+            skill = service.propose(session, user.id, found, source, files)
             session.refresh(skill)
             return _detail(skill)
     except ValueError as exc:

@@ -7,7 +7,7 @@ import SkillsPage from './SkillsPage'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 const waiting = { id: 3, name: 'review-pr', description: 'Reviews.', enabled: false, approved: false, pending: true, source: '', updated_at: '2026-12-28T10:00:00Z' }
-const detail = { ...waiting, instructions: '', proposed_description: 'Reviews.', proposed_instructions: '**Read** the diff. <!-- and this -->', proposed_source: null, revision: 2 }
+const detail = { ...waiting, instructions: '', proposed_description: 'Reviews.', proposed_instructions: '**Read** the diff. <!-- and this -->', proposed_source: null, revision: 2, files: {}, proposed_files: { 'scripts/run.py': 'print("hi")' } }
 
 describe('SkillsPage', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -27,6 +27,7 @@ describe('SkillsPage', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderAt('/skills?review=3', '/skills', <SkillsPage />)
     expect(await screen.findByLabelText('Proposed instructions')).toHaveTextContent('**Read** the diff. <!-- and this -->')
+    expect(screen.getByLabelText('scripts/run.py')).toHaveTextContent('print("hi")')
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(await screen.findByText('Active')).toBeInTheDocument()
     const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!

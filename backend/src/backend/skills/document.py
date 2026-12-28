@@ -13,6 +13,11 @@ MAX_DESCRIPTION = 1024
 # Under what the history keeps of a tool result (20,000), so a loaded skill is never cut short.
 MAX_INSTRUCTIONS = 19_000
 MAX_DOCUMENT = 100_000
+MAX_FILES = 30
+MAX_FILE = 60_000
+MAX_ALL_FILES = 200_000
+# A path inside the skill: no leading dot, nothing that could leave its folder.
+FILE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*){0,5}\Z")
 _FRONTMATTER = re.compile(r"\A---[ \t]*\n(.{0,4000}?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
 
 
@@ -50,6 +55,28 @@ def check(name: str, description: str, instructions: str) -> Document:
     if _hidden(description) or _hidden(instructions):
         raise ValueError("The skill contains invisible or control characters, so it cannot be reviewed")
     return Document(name, description, instructions)
+
+
+def check_files(files: dict[str, str]) -> dict[str, str]:
+    """The files that go with a skill, tidied. Raises ValueError with a user-safe message."""
+    if len(files) > MAX_FILES:
+        raise ValueError(f"A skill can have at most {MAX_FILES} files")
+    checked = {}
+    for path, content in sorted(files.items()):
+        if len(path) > 200 or not FILE_PATH.match(path) or path == "SKILL.md":
+            raise ValueError(f"{path[:80]!r} is not a file name a skill can use")
+        content = str(content).replace("\r\n", "\n")
+        if len(content) > MAX_FILE:
+            raise ValueError(f"{path} is larger than {MAX_FILE} characters")
+        if _hidden(content):
+            raise ValueError(f"{path} has invisible or control characters, or is not text, so it cannot be reviewed")
+        checked[path] = content
+    if sum(map(len, checked.values())) > MAX_ALL_FILES:
+        raise ValueError(f"A skill's files can add up to {MAX_ALL_FILES} characters")
+    folders = {"/".join(path.split("/")[:depth]) for path in checked for depth in range(1, path.count("/") + 1)}
+    if folders & checked.keys():
+        raise ValueError("A skill cannot have a file and a folder with the same name")
+    return checked
 
 
 def parse(text: str) -> Document:
