@@ -28,7 +28,7 @@ export function readReturn(address: string): { code: string; state: string } | {
   return { error: refused ? `The sign-in was not approved (${refused}).` : 'That address has no sign-in code.' }
 }
 
-export const SERVICES: { id: OAuthProviderId; name: string; description: string; setup?: { url: string; steps: string[]; secretOptional?: boolean }; products?: { id: string; label: string }[] }[] = [
+export const SERVICES: { id: OAuthProviderId; name: string; description: string; setup?: { url: string; steps: string[]; secretOptional?: boolean }; products?: { id: string; label: string; optional?: boolean }[] }[] = [
   { id: 'notion', name: 'Notion', description: 'Read and update pages and databases.' },
   { id: 'linear', name: 'Linear', description: 'Create and track issues.' },
   { id: 'atlassian', name: 'Jira and Confluence', description: 'Track issues in Jira and read or write Confluence pages.' },
@@ -47,16 +47,21 @@ export const SERVICES: { id: OAuthProviderId; name: string; description: string;
     },
   },
   {
-    id: 'google', name: 'Google Workspace', description: 'Gmail (drafts only), Calendar and Drive.',
+    id: 'google', name: 'Google Workspace', description: 'Gmail (drafts only), Calendar, Drive, Docs, Sheets and more.',
     setup: {
       url: 'https://console.cloud.google.com/apis/credentials',
       steps: [
-        'In a Google Cloud project, enable the Gmail, Calendar and Drive APIs and their MCP services (gmailmcp, calendarmcp, drivemcp).',
+        'In a Google Cloud project, enable the API and the MCP service of each product you pick below (for Gmail: gmail.googleapis.com and gmailmcp.googleapis.com).',
         'Set up the consent screen. Internal (Google Workspace) needs no review; an External app in testing signs out every 7 days.',
-        'Create an OAuth client of type Web application with the redirect URI below.',
+        'Create an OAuth client of type Web application with the redirect URI below, and turn on “Use this client for an AI-powered agent”. Without it Google rejects the token.',
         'Copy its client ID and secret.',
       ],
     },
-    products: [{ id: 'gmail', label: 'Gmail' }, { id: 'calendar', label: 'Calendar' }, { id: 'drive', label: 'Drive' }],
+    products: [
+      { id: 'gmail', label: 'Gmail' }, { id: 'calendar', label: 'Calendar' }, { id: 'drive', label: 'Drive' },
+      { id: 'docs', label: 'Docs', optional: true }, { id: 'sheets', label: 'Sheets', optional: true },
+      { id: 'slides', label: 'Slides', optional: true }, { id: 'tasks', label: 'Tasks', optional: true },
+      { id: 'chat', label: 'Chat (read)', optional: true }, { id: 'contacts', label: 'Contacts', optional: true },
+    ],
   },
 ]

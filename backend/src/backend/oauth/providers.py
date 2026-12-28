@@ -38,6 +38,10 @@ SLACK_SCOPES = (
     "groups:read", "im:read", "mpim:read", "users:read", "chat:write",
 )
 
+def _google(name: str, *scopes: str) -> Server:
+    return Server(name, f"https://{name}mcp.googleapis.com/mcp/v1self", tuple(GOOGLE + scope for scope in scopes))
+
+
 PROVIDERS: dict[str, Provider] = {provider.id: provider for provider in (
     Provider("notion", (Server("notion", "https://mcp.notion.com/mcp"),),
              metadata_url="https://mcp.notion.com/.well-known/oauth-authorization-server"),
@@ -53,12 +57,20 @@ PROVIDERS: dict[str, Provider] = {provider.id: provider for provider in (
              authorize_url="https://slack.com/oauth/v2_user/authorize",
              token_url="https://slack.com/api/oauth.v2.user.access", needs_client=True),
     Provider("google", (
-        # The "self" variant drafts mail and cannot send it.
-        Server("gmail", "https://gmailmcp.googleapis.com/mcp/v1self",
-               (GOOGLE + "gmail.readonly", GOOGLE + "gmail.compose")),
-        Server("calendar", "https://calendarmcp.googleapis.com/mcp/v1",
-               (GOOGLE + "calendar.calendarlist.readonly", GOOGLE + "calendar.events.freebusy", GOOGLE + "calendar.events")),
-        Server("drive", "https://drivemcp.googleapis.com/mcp/v1", (GOOGLE + "drive.readonly", GOOGLE + "drive.file")),
+        # The "self" variants are Google's for clients that cannot confirm an action inside the
+        # protocol: they draft mail and cannot send it, share files or delete events.
+        _google("gmail", "gmail.readonly", "gmail.compose"),
+        _google("calendar", "calendar.calendarlist.readonly", "calendar.events.freebusy", "calendar.events"),
+        _google("drive", "drive.readonly", "drive.file"),
+        _google("docs", "drive.readonly", "drive.file", "documents"),
+        _google("sheets", "drive.readonly", "drive.file", "spreadsheets"),
+        _google("slides", "drive.readonly", "drive.file", "presentations"),
+        _google("tasks", "tasks"),
+        _google("chat", "chat.spaces.readonly", "chat.memberships.readonly", "chat.messages.readonly",
+                "chat.users.readstate", "chat.users.spacesettings"),
+        # The People API serves MCP on its own host and has no "self" variant; it only reads.
+        Server("contacts", "https://people.googleapis.com/mcp/v1",
+               (GOOGLE + "contacts.readonly", GOOGLE + "directory.readonly", GOOGLE + "userinfo.profile")),
     ), authorize_url="https://accounts.google.com/o/oauth2/v2/auth", token_url="https://oauth2.googleapis.com/token",
         needs_client=True, needs_secret=True,
         # Without these Google gives no refresh token, and the connection lasts an hour.

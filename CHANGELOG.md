@@ -2,6 +2,15 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Google Workspace: Docs, Sheets, Slides, Tasks, Chat (read) and Contacts, next to Gmail, Calendar and Drive. Pick them on the Google card.
+
+### Changed
+- Calendar and Drive now use Google's variant for assistants, which cannot delete events or share files. Reconnect Google to move to it.
+- The setup steps say to mark the OAuth client as used by an AI agent; without it Google rejects the token.
+
 ## [0.1.19] - 2026-12-28
 
 ### Security

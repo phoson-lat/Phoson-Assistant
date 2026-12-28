@@ -26,7 +26,8 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
   const [open, setOpen] = useState(false)
   const [clientId, setClientId] = useState('')
   const [secret, setSecret] = useState('')
-  const [chosen, setChosen] = useState(() => service.products?.map(item => item.id) ?? [])
+  // Untouched, it is what is connected now, so reconnecting does not drop a product.
+  const [picked, setChosen] = useState<string[] | null>(null)
   const [pasting, setPasting] = useState('')
   const [address, setAddress] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -34,6 +35,9 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
   const [error, setError] = useState('')
   const back = returnAddress(window.location)
   const connected = connection?.connected === true
+  const chosen = picked ?? (connected && connection.servers.length
+    ? connection.servers.map(server => server.name)
+    : (service.products?.filter(item => !item.optional).map(item => item.id) ?? []))
 
   async function run(action: () => Promise<void>, fallback: string) {
     setBusy(true)
@@ -138,7 +142,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
                 <div className="flex flex-wrap gap-3" role="group" aria-label="Products">
                   {service.products.map(product => (
                     <label key={product.id} className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={chosen.includes(product.id)} onChange={event => setChosen(current => (event.target.checked ? [...current, product.id] : current.filter(id => id !== product.id)))} />
+                      <input type="checkbox" checked={chosen.includes(product.id)} onChange={event => setChosen(event.target.checked ? [...chosen, product.id] : chosen.filter(id => id !== product.id))} />
                       {product.label}
                     </label>
                   ))}
