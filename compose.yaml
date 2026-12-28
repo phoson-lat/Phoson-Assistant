@@ -93,6 +93,7 @@ services:
       - default
       - tunnel_edge
       - mcp_edge
+      - sandbox_internal
     environment:
       PHOSON_TUNNEL_METRICS: http://tunnel:2000
       DATABASE_URL: postgresql://${POSTGRES_USER:-phoson}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-phoson}
@@ -138,6 +139,8 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # Runs the agent's commands and browser: its own networks, so it reaches no other service, and
+  # a locked-down container.
   sandbox:
     build:
       context: ./sandbox
@@ -146,11 +149,29 @@ services:
     environment:
       SANDBOX_INTERNAL_SECRET: ${SANDBOX_SECRET:?SANDBOX_SECRET is required}
       SANDBOX_ALLOW_ROOT: ${SANDBOX_ALLOW_ROOT:-false}
+      # Tells the agent whether it has internet; must match the sandbox_egress network below.
       SANDBOX_OFFLINE: ${SANDBOX_OFFLINE:-false}
     volumes:
       - sandbox_home:/home/phos
     expose:
       - "8765"
+    # Root execution needs SANDBOX_USER=0:0 as well as SANDBOX_ALLOW_ROOT=true.
+    user: "${SANDBOX_USER:-10001:10001}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # Only used by a root server: drop each command to phos, and kill its timed-out processes.
+    cap_add: [SETUID, SETGID, KILL]
+    pids_limit: 512
+    mem_limit: 2g
+    networks:
+      # Where the worker calls it. No other service is on it.
+      - sandbox_internal
+      # Internet for the agent's commands; only the sandbox is on it. SANDBOX_OFFLINE=true cuts it off.
+      - sandbox_egress
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import os, urllib.request; req = urllib.request.Request('http://127.0.0.1:8765/v1/status', headers={'Authorization': 'Bearer ' + os.environ['SANDBOX_INTERNAL_SECRET']}); urllib.request.urlopen(req, timeout=3)\""]
       interval: 10s
@@ -232,6 +253,12 @@ networks:
   tunnel_edge:
   # The MCP runner and the two services that call it.
   mcp_edge:
+  # The sandbox and the worker that calls it.
+  sandbox_internal:
+    internal: true
+  # The sandbox's way out to the internet.
+  sandbox_egress:
+    internal: ${SANDBOX_OFFLINE:-false}
 
 volumes:
   postgres_data:
