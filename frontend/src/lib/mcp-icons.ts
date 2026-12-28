@@ -6,8 +6,8 @@ import { listMcpServers, type McpServer } from '@/lib/api'
 
 let icons: Record<string, string> = {}
 let asked = false
-// Bumped on sign-out, so an answer for the previous session is dropped.
-let session = 0
+// Bumped by every newer list and by sign-out, so an older answer still on its way is dropped.
+let generation = 0
 const listeners = new Set<() => void>()
 
 function replace(next: Record<string, string>) {
@@ -18,11 +18,12 @@ function replace(next: Record<string, string>) {
 
 /** `servers` is the whole list: a server no longer in it loses its icon. */
 export function rememberServerIcons(servers: Pick<McpServer, 'name' | 'icon'>[]) {
+  generation += 1
   replace(Object.fromEntries(servers.flatMap(server => (server.icon ? [[server.name, server.icon]] : []))))
 }
 
 export function forgetServerIcons() {
-  session += 1
+  generation += 1
   asked = false
   replace({})
 }
@@ -37,14 +38,14 @@ export function useServerIcons(wanted: boolean): Record<string, string> {
   useEffect(() => {
     if (!wanted || asked) return
     asked = true
-    const mine = session
+    const mine = generation
     listMcpServers()
       .then(servers => {
-        if (mine === session) rememberServerIcons(servers)
+        if (mine === generation) rememberServerIcons(servers)
       })
       // Only an administrator may list them; without icons the rows still read.
       .catch(() => {
-        if (mine === session) asked = false
+        if (mine === generation) asked = false
       })
   }, [wanted])
   return useSyncExternalStore(subscribe, () => icons)
