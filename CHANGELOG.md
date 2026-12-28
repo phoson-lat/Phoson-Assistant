@@ -5,9 +5,9 @@ All notable changes to Phoson Assistant are documented in this file.
 ## [0.1.19] - 2026-12-28
 
 ### Added
+- A browser for agents, in the sandbox: they open sites that need JavaScript, click and fill in forms, and send you a video of what they did. It is not signed in anywhere, never types passwords or card numbers, and only reaches public addresses. The sandbox image is larger.
 - Skills: procedures your agents follow, in the SKILL.md format. Ask the agent to write one, or import one from a public GitHub repository, from the chat or the new Skills page.
 - Nothing is used until you read the whole text and approve it. A change to a skill in use waits for you while the approved version stays.
-
 - A skill brings the whole folder: references and scripts, pinned to the commit you imported. You review every file, and agents run the scripts only in the sandbox. Skills with files that cannot be read, such as archives or images, are not imported.
 
 ## [0.1.18] - 2026-12-28

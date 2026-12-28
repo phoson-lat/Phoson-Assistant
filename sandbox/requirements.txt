@@ -4,3 +4,5 @@ numpy==2.5.5
 pandas==3.1.2
 matplotlib==3.11.2
 pillow==13.0.0
+# The browser the agent drives (browser.py); its Chromium is installed by the Dockerfile.
+playwright==1.66.1

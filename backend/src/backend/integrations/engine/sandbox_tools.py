@@ -20,7 +20,7 @@ from phoson_llm.schemas import ImageBlock
 
 SANDBOX_TOOL_NAMES = ("bash", "read_file", "write_file", "patch_file", "list_dir", "grep", "glob", "view_image", "send_file")
 # Tools whose file the worker also shows the user in the chat.
-SHARING_TOOLS = frozenset({"view_image", "send_file"})
+SHARING_TOOLS = frozenset({"view_image", "send_file", "browser_video"})
 MAX_SHARED_BYTES = 16 * 1024 * 1024
 MAX_TIMEOUT = 120.0
 MAX_IMAGE_BYTES = 12 * 1024 * 1024

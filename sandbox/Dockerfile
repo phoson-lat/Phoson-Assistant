@@ -11,10 +11,15 @@ RUN apt-get update \
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
+# Headless Chromium and the system libraries and fonts it needs.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --create-home --uid 10001 phos && chmod 755 /home/phos
 
 WORKDIR /app
-COPY server.py /app/server.py
+COPY server.py browser.py /app/
 
 # Unprivileged by default. Root execution needs the container started as root
 # (user: "0:0") and SANDBOX_ALLOW_ROOT=true; see sandbox/README.md.

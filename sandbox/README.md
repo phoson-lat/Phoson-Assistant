@@ -21,6 +21,19 @@ tools, plus the Python packages pinned in `requirements.txt` (numpy, pandas, mat
 pillow). With internet, the agent can add packages for its user (`pip install --user`, kept in
 the persistent home and on `PATH`); offline, add them there and rebuild the image. matplotlib falls back to its headless Agg backend.
 
+## Browser
+
+`browser.py` drives a headless Chromium for the agent: a background process, started by the
+first request, keeps one isolated context per conversation (no sign-ins, no downloads),
+numbers the elements a person could use, and captures each step so it can be turned into an
+MP4. Chromium's only way out is a proxy inside the script that resolves every host itself and
+refuses addresses that are not public, so redirects, scripts and WebSockets cannot reach the
+compose services, loopback or cloud metadata. That protects the browser, not the other
+commands run here, which share its user and could read its pages and captures. It refuses to
+type into password and card fields, recognised by their attributes and labels. Captures stay
+in `/tmp` for two hours. `GET /v1/status` reports its path only in the container, online and
+with Playwright installed: never on a host sandbox.
+
 ## Endpoints
 
 | Method and path | Purpose |

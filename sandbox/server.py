@@ -10,6 +10,7 @@ read or write anything ``phos`` could not.
 import base64
 import binascii
 import hmac
+import importlib.util
 import json
 import os
 import pwd
@@ -251,7 +252,12 @@ def list_files(path):
 
 
 def status_payload():
-    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE}
+    script = Path(__file__).resolve().with_name("browser.py")
+    # Offered only in the container: web pages are untrusted and Chromium runs without its own sandbox.
+    offered = not (OFFLINE or HOST_MODE) and script.is_file() and importlib.util.find_spec("playwright")
+    browser = str(script) if offered else None
+    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE,
+            "browser": browser}
 
 
 class Handler(BaseHTTPRequestHandler):

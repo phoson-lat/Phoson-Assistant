@@ -126,14 +126,15 @@ services:
     user: "${SANDBOX_USER:-10001:10001}"
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
+      - /tmp:rw,noexec,nosuid,size=256m
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
     # Only used by a root server: drop each command to phos, and kill its timed-out processes.
     cap_add: [SETUID, SETGID, KILL]
-    pids_limit: 128
-    mem_limit: 1g
+    # Room for the browser the agent drives.
+    pids_limit: 512
+    mem_limit: 2g
     cpus: 1.0
     networks:
       - sandbox_internal
