@@ -36,16 +36,23 @@ def enabled(session: Session, user_id: int) -> list[tuple[str, str]]:
         .order_by(Skill.name))]
 
 
-def propose(session: Session, user_id: int, document: Document, source: str = "") -> Skill:
-    """Keep a version for the user to review; what agents use does not change."""
+def propose(session: Session, user_id: int, document: Document, source: str = "",
+            files: dict[str, str] | None = None) -> Skill:
+    """Keep a version for the user to review; what agents use does not change.
+
+    `files` of None keeps the ones the skill already has.
+    """
     # Locked so two proposals cannot both create the name or take the last place.
     session.execute(select(User.id).where(User.id == user_id).with_for_update())
     skill = find_by_name(session, user_id, document.name, for_update=True)
     if skill is None:
         if session.scalar(select(func.count()).select_from(Skill).where(Skill.user_id == user_id)) >= MAX_SKILLS:
             raise ValueError(f"At most {MAX_SKILLS} skills; delete one first")
-        skill = Skill(user_id=user_id, name=document.name, revision=0, instructions="", description="", source="")
+        skill = Skill(user_id=user_id, name=document.name, revision=0, instructions="", description="", source="", files={})
         session.add(skill)
+    if files is None:
+        files = skill.files if skill.proposed_files is None else skill.proposed_files
+    skill.proposed_files = files
     skill.proposed_description = document.description
     skill.proposed_instructions = document.instructions
     skill.proposed_source = source[:500]
@@ -66,7 +73,8 @@ def approve(session: Session, skill: Skill, revision: int) -> None:
         skill.enabled = True
     skill.description, skill.instructions, skill.source = (
         skill.proposed_description, skill.proposed_instructions, skill.proposed_source or "")
-    skill.proposed_description = skill.proposed_instructions = skill.proposed_source = None
+    skill.files = skill.proposed_files or {}
+    skill.proposed_description = skill.proposed_instructions = skill.proposed_source = skill.proposed_files = None
     session.flush()
 
 
@@ -76,6 +84,6 @@ def reject(session: Session, skill: Skill, revision: int) -> bool:
     if not skill.instructions:
         session.delete(skill)
         return True
-    skill.proposed_description = skill.proposed_instructions = skill.proposed_source = None
+    skill.proposed_description = skill.proposed_instructions = skill.proposed_source = skill.proposed_files = None
     session.flush()
     return False

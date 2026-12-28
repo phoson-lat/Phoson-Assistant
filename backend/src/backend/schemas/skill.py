@@ -17,6 +17,8 @@ class SkillView(BaseModel):
 
 class SkillDetail(SkillView):
     instructions: str
+    files: dict[str, str]
+    proposed_files: dict[str, str] | None
     proposed_description: str | None
     proposed_instructions: str | None
     proposed_source: str | None

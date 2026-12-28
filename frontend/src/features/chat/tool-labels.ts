@@ -13,6 +13,7 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   update_memory: { verb: 'updating memory', icon: BookOpen },
   load_skill: { verb: 'reading a skill', icon: BookOpen },
   propose_skill: { verb: 'writing a skill', icon: Pencil },
+  install_skill: { verb: 'copying a skill’s files', icon: Paperclip },
   import_skill: { verb: 'importing a skill', icon: Globe },
   view_setup: { verb: 'reading your setup', icon: Settings2 },
   update_task: { verb: 'editing a task', icon: Settings2 },

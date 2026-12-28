@@ -382,6 +382,8 @@ export type Skill = {
 
 export type SkillDetail = Skill & {
   instructions: string
+  files: Record<string, string>
+  proposed_files: Record<string, string> | null
   proposed_description: string | null
   proposed_instructions: string | null
   proposed_source: string | null

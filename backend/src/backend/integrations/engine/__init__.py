@@ -201,8 +201,10 @@ def _voice_tools(user_id: int | None) -> list[AgentTool]:
 def _skill_tools(config) -> tuple[list[AgentTool], list[tuple[str, str]]]:
     """Skills are a help, not a requirement: a failure leaves them out of the run."""
     try:
+        settings = sandbox_settings()
         return skills.skill_tools(user_id=config.user_id, conversation_id=config.conversation_id,
-                                  authoring=config.allow_task_creation)
+                                  authoring=config.allow_task_creation,
+                                  sandbox=None if settings is None else SandboxClient(settings, new_client()))
     except Exception:  # noqa: BLE001 - the agent still runs without them
         logger.warning("Could not set up the skills", exc_info=True)
         return [], []
