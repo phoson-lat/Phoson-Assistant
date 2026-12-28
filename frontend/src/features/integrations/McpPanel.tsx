@@ -274,7 +274,11 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
     setAdding(false)
     setInitial(null)
     // Or reloading the page would open the form again.
-    if (suggested(params)) setParams({}, { replace: true })
+    if (!suggested(params)) return
+    // Only what the link added: the rest of the address, such as the open settings, stays.
+    const rest = new URLSearchParams(params)
+    for (const key of ['mcp_name', 'mcp_url', 'mcp_transport']) rest.delete(key)
+    setParams(rest, { replace: true })
   }
 
   useEffect(() => {
