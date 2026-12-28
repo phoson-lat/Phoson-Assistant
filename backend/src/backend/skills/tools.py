@@ -56,7 +56,8 @@ def skill_tools(*, user_id: int | None, conversation_id: int | None, authoring: 
             # Checked again: it may have been switched off since the run started.
             if skill is None or not skill.enabled:
                 raise ValueError("No active skill with that name")
-            return {"name": skill.name, "description": skill.description, "instructions": skill.instructions}
+            # Plain text: an encoded object would grow past what the history keeps.
+            return f"Skill {skill.name}, approved by the user:\n\n{skill.instructions}"
 
     def save(make) -> dict:
         try:

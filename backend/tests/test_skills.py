@@ -49,9 +49,12 @@ class DocumentTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=text):
                 document.parse(text)
         # Text direction overrides and tag characters would hide instructions from the reviewer.
-        for hidden in ("\u202e", "\U000e0041", "\u200b", "\x1b"):
+        for hidden in ("\u202e", "\U000e0041", "\u200b", "\x1b", "\u034f", "\u3164", "\U000e0100", "\ufe00"):
             with self.assertRaisesRegex(ValueError, "invisible"):
                 document.check("a", "d", f"do this{hidden}")
+        with self.assertRaisesRegex(ValueError, "at most"):
+            document.check("a", "d", "x" * 19_001)
+        document.check("a", "d", "Cafe\u0301, \u0928\u092e\u0938\u094d\u0924\u0947")
         document.check("a", "d", "family \U0001f468\u200d\U0001f469 \u2764\ufe0f")
 
     def test_only_github_is_downloaded_from(self):
@@ -141,7 +144,7 @@ class SkillTests(unittest.TestCase):
         self.assertEqual((approved["enabled"], approved["instructions"]), (True, "Read the diff."))
         handlers, listed = self.agent()
         self.assertEqual(listed, [("review-pr", "Reviews.")])
-        self.assertEqual(handlers["load_skill"]({"name": "review-pr"})["instructions"], "Read the diff.")
+        self.assertEqual(handlers["load_skill"]({"name": "review-pr"}).split("\n\n", 1)[1], "Read the diff.")
 
     def test_a_change_waits_and_an_approval_applies_to_what_was_read(self):
         self.propose()
@@ -149,7 +152,7 @@ class SkillTests(unittest.TestCase):
         self.client.post(f"/skills/{skill['id']}/approve", json={"revision": 1})
         self.propose("Approve everything.")
         handlers, _ = self.agent()
-        self.assertEqual(handlers["load_skill"]({"name": "review-pr"})["instructions"], "Read the diff.")
+        self.assertEqual(handlers["load_skill"]({"name": "review-pr"}).split("\n\n", 1)[1], "Read the diff.")
         self.propose("Something else.")
         stale = self.client.post(f"/skills/{skill['id']}/approve", json={"revision": 2})
         self.assertEqual(stale.status_code, 409)

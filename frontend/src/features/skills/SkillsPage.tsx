@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BookMarked, Check, Loader2, Trash2 } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 
@@ -167,7 +167,7 @@ function ImportForm({ onImported }: { onImported: (skill: SkillDetail) => void }
   return (
     <form onSubmit={submit} aria-label="Import a skill" className="mt-6 space-y-1.5">
       <div className="flex gap-2">
-        <Input value={url} onChange={event => setUrl(event.target.value)} required type="url" aria-label="GitHub address" placeholder="https://github.com/owner/repo/tree/main/skills/name" className="h-8 font-mono text-xs md:text-xs" />
+        <Input value={url} onChange={event => setUrl(event.target.value)} required type="url" aria-label="GitHub address" disabled={busy} placeholder="https://github.com/owner/repo/tree/main/skills/name" className="h-8 font-mono text-xs md:text-xs" />
         <Button type="submit" size="sm" disabled={busy}>
           {busy && <Loader2 className="animate-spin" />}
           Import
@@ -188,13 +188,30 @@ export default function SkillsPage() {
   // Remounts the open skill when an import brings a new version of it.
   const [imports, setImports] = useState(0)
 
-  const load = useCallback(() => listSkills().then(setSkills, caught => setError(errorText(caught, 'Could not load skills.'))), [])
+  const request = useRef(0)
+  const load = useCallback(() => {
+    const mine = ++request.current
+    // An older answer arriving late must not undo a newer one.
+    return listSkills().then(
+      found => {
+        if (mine !== request.current) return
+        setSkills(found)
+        setError('')
+      },
+      caught => {
+        if (mine === request.current) setError(errorText(caught, 'Could not load skills.'))
+      },
+    )
+  }, [])
   useEffect(() => {
     void load()
   }, [load])
 
+  // Read when used: an import can finish after the address changed, with settings open for one.
+  const address = useRef(params)
+  address.current = params
   const show = (id: number | null) => {
-    const next = new URLSearchParams(params)
+    const next = new URLSearchParams(address.current)
     if (id === null) next.delete('review')
     else next.set('review', String(id))
     setParams(next, { replace: true })
