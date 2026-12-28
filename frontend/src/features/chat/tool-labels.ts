@@ -109,6 +109,16 @@ const argText = (value: unknown): string => {
 /** argv as a shell-like line: quote only the parts that need it. */
 export const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
 
+/** Whether every number in a JSON text survives being read by the browser, which rounds past 15 to 17 digits. */
+export function exactNumbers(json: string): boolean {
+  const numbers = json.replace(/"(?:\\.|[^"\\])*"/g, '""').match(/-?\d+(\.\d+)?([eE][+-]?\d+)?/g) ?? []
+  return numbers.every(text => {
+    if (!Number.isFinite(Number(text))) return false
+    if (!/[.eE]/.test(text)) return Number.isSafeInteger(Number(text))
+    return text.split(/[eE]/)[0].replace(/[-.]/g, '').replace(/^0+/, '').length <= 15
+  })
+}
+
 /**
  * Parsed tool arguments, or null. The server sends them as a JSON string capped at
  * 2000 characters; a truncated string is display text only and is never parsed.

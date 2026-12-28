@@ -2,10 +2,10 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [0.1.17] - 2026-12-26
+## [0.1.17] - 2026-12-28
 
 ### Changed
-- Approval requests are laid out by what they do: commands, file diffs, GitHub comments and reviews with their line comments, and emails or messages. Every argument is still shown, as written.
+- Approval requests are laid out by what they do: commands, file diffs, GitHub comments and reviews with their line comments, and emails or messages. Every argument is still shown, and "Show exact arguments" gives the call as it was sent.
 - Tool results that are structured data read as labelled fields and lists, with the raw text one click away.
 
 ### Fixed

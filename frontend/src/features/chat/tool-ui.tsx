@@ -13,7 +13,7 @@ import { AttachmentPreview } from './attachments'
 import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { errorHeadline, exactNumbers, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -51,6 +51,7 @@ function OutputLines({ text, tone }: { text: string; tone?: 'error' }) {
 
 /** A result that is a JSON object or list, as most connected services answer. */
 function parseData(text: string): object | null {
+  if (!exactNumbers(text)) return null
   try {
     const value = JSON.parse(text) as unknown
     return value && typeof value === 'object' && Object.keys(value).length > 0 ? value : null
