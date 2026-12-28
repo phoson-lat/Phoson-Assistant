@@ -18,7 +18,7 @@ describe('ApprovalCard', () => {
   it('shows plain commands without the root warning', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'ls' }) }]} />)
     expect(screen.queryByText('as root')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('What it will do')).not.toBeInTheDocument()
+    expect(screen.getByText('ls')).toBeInTheDocument()
   })
 
   it('shows the verdict and the whole review before asking', () => {
@@ -37,6 +37,49 @@ describe('ApprovalCard', () => {
   it('shows the part of a long command its summary cuts off', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: `echo ${'x'.repeat(100)} && rm -rf out` }) }]} />)
     expect(within(screen.getByLabelText('What it will do')).getByText(/rm -rf out$/)).toBeInTheDocument()
+  })
+})
+
+describe('ActionView', () => {
+  const approval = (tool: string, args: Record<string, unknown>): ApprovalAsk => ({ id: 9, tool, callId: 'c', status: 'pending', args: JSON.stringify(args) })
+  const show = (tool: string, args: Record<string, unknown>) => render(<ReplyParts parts={[{ kind: 'approval', approval: approval(tool, args) }]} />)
+
+  it('lays out a review with its comments on lines, keeping what it does not know', () => {
+    show('github_review', { repository: 'octo/api', number: 4, body: 'Looks **risky**', comments: [{ path: 'a.py', line: 3, body: 'Leaks', side: 'LEFT' }], extra: { force: true } })
+    expect(screen.getByRole('link', { name: /octo\/api#4/ })).toHaveAttribute('href', 'https://github.com/octo/api/pull/4')
+    expect(screen.getByText('Looks **risky**')).toBeInTheDocument()
+    for (const text of ['a.py:3', 'Leaks', 'LEFT', 'force', 'true']) expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('lays out a message and lists its other arguments', () => {
+    show('mcp_gmail_send', { to: ['ana@example.com', 'bo@example.com'], subject: 'Hi', body: 'See you', send_at: 'now' })
+    expect(screen.getByText('ana@example.com, bo@example.com')).toBeInTheDocument()
+    for (const text of ['See you', 'Send at', 'now']) expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('keeps values, keys and types apart', () => {
+    show('mcp_crm_update', { dry_run: true, dryRun: 'false', note: '', owner: null, options: { max_items: 1 }, as_root: true })
+    for (const text of ['dry_run', 'dryRun', '"false"', 'empty', 'null', 'max_items', 'As root']) expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('keeps the fields of object recipients and object comment locations', () => {
+    show('mcp_mail_send', { to: [{ email: 'ana@example.com' }], body: 'Hi' })
+    expect(screen.getByText('ana@example.com')).toBeInTheDocument()
+    show('github_review', { repository: 'octo/api', comments: [{ path: { file: 'a' }, body: 'x' }] })
+    expect(screen.getByText('{"file":"a"}')).toBeInTheDocument()
+  })
+
+  it('says when a patch only changes the final newline, and offers the arguments as sent', () => {
+    show('patch_file', { path: 'a.txt', old_content: 'x', new_content: 'x\n' })
+    expect(screen.getByText('The change adds a newline at the end.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show exact arguments' }))
+    expect(screen.getByText('{"path":"a.txt","old_content":"x","new_content":"x\\n"}')).toBeInTheDocument()
+  })
+
+  it('shows numbers the browser would round as they were sent', () => {
+    const args = '{"id":9007199254740993,"force":true,"as_root":true}'
+    render(<ReplyParts parts={[{ kind: 'approval', approval: { id: 9, tool: 'mcp_crm_delete', callId: 'c', status: 'pending', args } }]} />)
+    expect(screen.getByText(args)).toBeInTheDocument()
   })
 })
 

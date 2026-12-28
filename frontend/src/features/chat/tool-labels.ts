@@ -107,7 +107,17 @@ const argText = (value: unknown): string => {
 }
 
 /** argv as a shell-like line: quote only the parts that need it. */
-const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
+export const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
+
+/** Whether every number in a JSON text survives being read by the browser, which rounds past 15 to 17 digits. */
+export function exactNumbers(json: string): boolean {
+  const numbers = json.replace(/"(?:\\.|[^"\\])*"/g, '""').match(/-?\d+(\.\d+)?([eE][+-]?\d+)?/g) ?? []
+  return numbers.every(text => {
+    if (!Number.isFinite(Number(text))) return false
+    if (!/[.eE]/.test(text)) return Number.isSafeInteger(Number(text))
+    return text.split(/[eE]/)[0].replace(/[-.]/g, '').replace(/^0+/, '').length <= 15
+  })
+}
 
 /**
  * Parsed tool arguments, or null. The server sends them as a JSON string capped at
@@ -158,25 +168,9 @@ export function toolDetail(name: string, args: string | undefined, truncated: bo
   return clip(parts.join(' '))
 }
 
-/**
- * Everything a call would do that its one-line detail leaves out, for the user to read
- * before approving it. The text is whole: what is hidden cannot be consented to.
- */
-export function approvalDetails(name: string, args: string | undefined, truncated: boolean | undefined): { label: string; text: string }[] {
-  const parsed = parseArgs(args, truncated)
-  const detail = toolDetail(name, args, truncated)
-  if (!parsed) return args && args !== detail ? [{ label: 'Call', text: args }] : []
-  return Object.entries(parsed)
-    .filter(([key]) => key !== 'as_root' && !(name.startsWith('github_') && (key === 'repository' || key === 'number')))
-    .map(([key, value]) => {
-      if (key === 'verdict') return { label: 'Verdict', text: value === 'approve' ? 'Approve' : value === 'request_changes' ? 'Request changes' : argText(value) }
-      const text = key === 'command' && Array.isArray(value) ? shellLine(value) : value && typeof value === 'object' ? JSON.stringify(value, null, 2) : argText(value)
-      return { label: key === '_preview' ? 'Start of the call (too long to show whole)' : sentence(key), text }
-    })
-    .filter(({ text }) => text !== '' && text !== detail)
-}
-
-const sentence = (key: string) => {
+export const sentence = (key: string) => {
+  // Text that is already a sentence is kept as written.
+  if (key.includes(' ')) return key
   const words = humanize(key)
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
