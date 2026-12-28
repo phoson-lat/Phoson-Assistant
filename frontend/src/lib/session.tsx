@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { clearToken, getAvatar, getSession, getSetupStatus, logout, onUnauthorized, sessionExpiresAt, type SessionUser } from '@/lib/api'
+import { forgetServerIcons } from '@/lib/mcp-icons'
 
 /*
  * What the app knows about the server before showing any screen:
@@ -158,6 +159,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const userId = user?.id
   useEffect(() => {
     if (userId === undefined) {
+      forgetServerIcons()
       setAvatarUrl(previous => {
         if (previous) URL.revokeObjectURL(previous)
         return null

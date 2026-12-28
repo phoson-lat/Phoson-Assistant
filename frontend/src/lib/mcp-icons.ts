@@ -6,17 +6,25 @@ import { listMcpServers, type McpServer } from '@/lib/api'
 
 let icons: Record<string, string> = {}
 let asked = false
+// Bumped on sign-out, so an answer for the previous session is dropped.
+let session = 0
 const listeners = new Set<() => void>()
 
-export function rememberServerIcons(servers: Pick<McpServer, 'name' | 'icon'>[]) {
-  const next = { ...icons }
-  for (const server of servers) {
-    if (server.icon) next[server.name] = server.icon
-    else delete next[server.name]
-  }
+function replace(next: Record<string, string>) {
   if (Object.keys(next).length === Object.keys(icons).length && Object.entries(next).every(([name, icon]) => icons[name] === icon)) return
   icons = next
   listeners.forEach(listener => listener())
+}
+
+/** `servers` is the whole list: a server no longer in it loses its icon. */
+export function rememberServerIcons(servers: Pick<McpServer, 'name' | 'icon'>[]) {
+  replace(Object.fromEntries(servers.flatMap(server => (server.icon ? [[server.name, server.icon]] : []))))
+}
+
+export function forgetServerIcons() {
+  session += 1
+  asked = false
+  replace({})
 }
 
 const subscribe = (listener: () => void) => {
@@ -24,15 +32,20 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener)
 }
 
-/** Asked for once, and only where an MCP tool is shown (`wanted`). */
+/** Asked for once a session, and only where an MCP tool is shown (`wanted`). */
 export function useServerIcons(wanted: boolean): Record<string, string> {
   useEffect(() => {
     if (!wanted || asked) return
     asked = true
+    const mine = session
     listMcpServers()
-      .then(rememberServerIcons)
+      .then(servers => {
+        if (mine === session) rememberServerIcons(servers)
+      })
       // Only an administrator may list them; without icons the rows still read.
-      .catch(() => (asked = false))
+      .catch(() => {
+        if (mine === session) asked = false
+      })
   }, [wanted])
   return useSyncExternalStore(subscribe, () => icons)
 }
