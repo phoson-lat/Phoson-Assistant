@@ -52,8 +52,24 @@ class IconTests(unittest.TestCase):
 
     def test_a_public_server_cannot_send_the_fetch_inside(self):
         with patch.object(icons, "_addresses", lambda host: [ipaddress.ip_address("10.0.0.2")]), \
-                patch.object(icons.httpx, "stream", side_effect=AssertionError("fetched")):
+                patch.object(icons.httpx, "Client", side_effect=AssertionError("fetched")):
             self.assertEqual(icons._get("https://db.internal/favicon.ico", 10, True)[0], b"")
+
+    def test_connects_to_the_address_it_checked(self):
+        sent = []
+
+        def answer(request):
+            sent.append(request)
+            return icons.httpx.Response(200, content=PNG)
+
+        client = icons.httpx.Client
+        with patch.object(icons, "_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")]), \
+                patch.object(icons.httpx, "Client", lambda **kwargs: client(transport=icons.httpx.MockTransport(answer))):
+            body, address = icons._get("https://dok.example.com:8443/a?b=1", 100, True)
+        self.assertEqual((body, address), (PNG, "https://dok.example.com:8443/a?b=1"))
+        [request] = sent
+        self.assertEqual((str(request.url), request.headers["host"], request.extensions["sni_hostname"]),
+                         ("https://93.184.216.34:8443/a?b=1", "dok.example.com:8443", "dok.example.com"))
 
 
 if __name__ == "__main__":

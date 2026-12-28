@@ -8,6 +8,7 @@ import base64
 import binascii
 import ipaddress
 import socket
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -61,6 +62,21 @@ def _addresses(host: str) -> list:
     return [getattr(address, "ipv4_mapped", None) or address for address in addresses]
 
 
+@contextmanager
+def _open(url: str, parts, address):
+    """A GET to the address already checked, so a second name lookup cannot send it elsewhere.
+
+    The host name still goes in the request and is what the certificate must name.
+    """
+    host = f"[{address}]" if address.version == 6 else str(address)
+    port = f":{parts.port}" if parts.port else ""
+    pinned = parts._replace(netloc=host + port).geturl()
+    with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
+        with client.stream("GET", pinned, headers={"Host": parts.netloc},
+                           extensions={"sni_hostname": parts.hostname}) as response:
+            yield response
+
+
 def _get(url: str, limit: int, public: bool) -> tuple[bytes, str]:
     """(body, final address), or empty. A public server's icon never comes from a private address."""
     try:
@@ -71,7 +87,7 @@ def _get(url: str, limit: int, public: bool) -> tuple[bytes, str]:
             found = _addresses(parts.hostname)
             if any(address.is_link_local or address.is_unspecified or (public and not address.is_global) for address in found):
                 break
-            with httpx.stream("GET", url, timeout=TIMEOUT, trust_env=False) as response:
+            with _open(url, parts, found[0]) as response:
                 if response.is_redirect:
                     url = urljoin(url, response.headers.get("location", ""))
                     continue
