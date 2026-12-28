@@ -62,7 +62,7 @@ export const SERVICES: { id: OAuthProviderId; name: string; description: string;
       { id: 'gmail', label: 'Gmail' }, { id: 'calendar', label: 'Calendar' }, { id: 'drive', label: 'Drive' },
       { id: 'docs', label: 'Docs', optional: true }, { id: 'sheets', label: 'Sheets', optional: true },
       { id: 'slides', label: 'Slides', optional: true }, { id: 'tasks', label: 'Tasks', optional: true },
-      { id: 'chat', label: 'Chat (read)', optional: true }, { id: 'contacts', label: 'Contacts', optional: true },
+      { id: 'chat', label: 'Chat (no sending)', optional: true }, { id: 'contacts', label: 'Contacts', optional: true },
       { id: 'classroom', label: 'Classroom (preview)', optional: true },
     ],
   },
