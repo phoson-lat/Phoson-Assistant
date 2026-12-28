@@ -274,8 +274,8 @@ def _connect(session, user_id: int, args: dict) -> dict:
     if url:
         parts = urlsplit(url)
         # Anything that could be a credential stays out of the chat and the link.
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query:
-            raise ValueError("url must be an http or https address with no user, password or query in it")
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("url must be an http or https address with no user, password, query or fragment in it")
     link = "/integrations" + (f"?{urlencode({f'mcp_{key}': value for key, value in query.items()})}" if query else "")
     return {"page": "Integrations", "link": link,
             "next": "Give the user this link, as a Markdown link, and name the Integrations page. "

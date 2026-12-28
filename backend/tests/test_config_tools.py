@@ -131,7 +131,8 @@ class ConfigurationToolTests(unittest.TestCase):
             self.assertFalse(session.scalar(select(McpServer.enabled)))
         link = self.tools["connect_service"]({"name": "sentry", "url": "https://mcp.sentry.dev/mcp"})["link"]
         self.assertEqual(link, "/integrations?mcp_name=sentry&mcp_url=https%3A%2F%2Fmcp.sentry.dev%2Fmcp")
-        for url in ("https://me:pw@host/mcp", "https://host/mcp?token=abc", "file:///etc/passwd"):
+        for url in ("https://me:pw@host/mcp", "https://host/mcp?token=abc", "https://host/mcp#token=abc",
+                    "file:///etc/passwd"):
             with self.assertRaisesRegex(ValueError, "url must"):
                 self.tools["connect_service"]({"url": url})
 
