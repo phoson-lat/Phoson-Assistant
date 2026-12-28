@@ -77,7 +77,7 @@ describe('ActionView', () => {
   })
 
   it('shows numbers the browser would round as they were sent', () => {
-    const args = '{"id":9007199254740993}'
+    const args = '{"id":9007199254740993,"force":true,"as_root":true}'
     render(<ReplyParts parts={[{ kind: 'approval', approval: { id: 9, tool: 'mcp_crm_delete', callId: 'c', status: 'pending', args } }]} />)
     expect(screen.getByText(args)).toBeInTheDocument()
   })

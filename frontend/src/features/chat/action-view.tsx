@@ -4,7 +4,7 @@ import { ExternalLink } from 'lucide-react'
 import { FileDiff } from '@/components/beui/file-diff'
 import { cn } from '@/lib/utils'
 import { fileEdit } from './file-edit'
-import { approvalDetails, exactNumbers, parseArgs, sentence, shellLine } from './tool-labels'
+import { exactNumbers, parseArgs, sentence, shellLine } from './tool-labels'
 
 /*
  * What a tool call will do, laid out for its kind: a command, a file change, a GitHub
@@ -187,14 +187,12 @@ export function ActionView({ tool, args, truncated }: { tool: string; args?: str
   // Numbers the browser would round are only faithful as text.
   const parsed = useMemo(() => (args && exactNumbers(args) ? parseArgs(args, truncated) : null), [args, truncated])
   const [exact, setExact] = useState(false)
-  // A clipped call cannot be parsed: its text is shown as it came.
+  // A call that cannot be read faithfully (clipped, or with such numbers) is shown as it came.
   if (!parsed) {
-    const details = approvalDetails(tool, args, truncated)
+    if (!args) return null
     return (
-      <div aria-label="What it will do" tabIndex={0} className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
-        {(details.length > 0 ? details.map(item => item.text) : args ? [args] : []).map((text, i) => (
-          <pre key={i} className={cn(BLOCK, 'font-mono text-[0.72rem] break-all whitespace-pre-wrap')}>{text}</pre>
-        ))}
+      <div aria-label="What it will do" tabIndex={0} className="mt-2 max-h-72 overflow-y-auto text-xs">
+        <pre className={cn(BLOCK, 'font-mono text-[0.72rem] break-all whitespace-pre-wrap')}>{args}</pre>
       </div>
     )
   }
