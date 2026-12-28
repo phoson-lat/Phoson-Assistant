@@ -52,6 +52,9 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("update_background_checks", "Change background checks", "Turn background checks on or off and set what they watch and when.", "Setup", default="ask", locked=True),
     ToolInfo("set_connection_enabled", "Turn connections on or off", "Enable or disable a connected service.", "Setup", default="ask", locked=True),
     ToolInfo("connect_service", "Link to connect a service", "Give you the link where you connect a service yourself.", "Setup"),
+    ToolInfo("load_skill", "Use skills", "Read the skills you approved and follow them.", "Skills"),
+    ToolInfo("propose_skill", "Propose skills", "Write a skill for you to review. Nothing uses it until you approve it.", "Skills"),
+    ToolInfo("import_skill", "Import skills", "Download a skill from GitHub for you to review.", "Skills"),
     ToolInfo("update_memory", "Update memory", "Change an agent's persistent notes.", "Memory"),
 )}
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from 'react-router'
-import { Bot, ListChecks, Loader2, LogOut, MessageSquare, PanelLeft, Plug, Radio, Search, Settings, SquarePen, Trash2, Wrench, X } from 'lucide-react'
+import { BookMarked, Bot, ListChecks, Loader2, LogOut, MessageSquare, PanelLeft, Plug, Radio, Search, Settings, SquarePen, Trash2, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ChannelIcon } from '@/components/channel-icon'
@@ -154,6 +154,7 @@ const WORKSPACE_LINKS: { to: string; icon: IconType; label: string }[] = [
   { to: '/tasks', icon: ListChecks, label: 'Tasks' },
   { to: '/channels', icon: Radio, label: 'Channels' },
   { to: '/tools', icon: Wrench, label: 'Tools' },
+  { to: '/skills', icon: BookMarked, label: 'Skills' },
   { to: '/integrations', icon: Plug, label: 'Integrations' },
 ]
 
