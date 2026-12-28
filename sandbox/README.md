@@ -29,8 +29,10 @@ numbers the elements a person could use, and captures each step so it can be tur
 MP4. Chromium's only way out is a proxy inside the script that resolves every host itself and
 refuses addresses that are not public, so redirects, scripts and WebSockets cannot reach the
 compose services, loopback or cloud metadata. That protects the browser, not the other
-commands run here. It refuses to type into password and card fields. `GET /v1/status` reports
-its path only when Playwright is installed and the sandbox is online.
+commands run here, which share its user and could read its pages and captures. It refuses to
+type into password and card fields, recognised by their attributes and labels. Captures stay
+in `/tmp` for two hours. `GET /v1/status` reports its path only in the container, online and
+with Playwright installed: never on a host sandbox.
 
 ## Endpoints
 

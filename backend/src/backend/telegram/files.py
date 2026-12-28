@@ -170,5 +170,6 @@ def send_file(api: BotApi, chat_id: int, attachment: MessageAttachment) -> None:
             api.send_video(chat_id, attachment.filename, data, attachment.mime_type, caption=attachment.filename)
             return
         except TelegramError as exc:
-            logger.warning("Telegram refused a video, sending it as a file: %s", exc)
+            if exc.status != 400:  # It may have arrived; sending it again as a file could repeat it.
+                raise
     api.send_document(chat_id, attachment.filename, data, attachment.mime_type)

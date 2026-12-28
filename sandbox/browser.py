@@ -10,6 +10,7 @@ is not public, redirects and WebSockets included.
 """
 from __future__ import annotations
 
+import fcntl
 import ipaddress
 import json
 import os
@@ -26,6 +27,10 @@ from urllib.parse import urlsplit
 
 HOME = Path(os.environ.get("HOME", "/home/phos")).resolve()
 STATE = HOME / ".phoson" / "browser"
+# Captures hold what was on screen, so they live outside the home and do not last.
+FRAMES = Path("/tmp/phoson-browser")
+FRAMES_SECONDS = 2 * 60 * 60
+MAX_VIDEO = 15 * 1024 * 1024
 SOCKET = os.environ.get("PHOSON_BROWSER_SOCKET", "/tmp/phoson-browser.sock")
 VIEWPORT = {"width": 1024, "height": 640}
 IDLE_SECONDS = 30 * 60
@@ -169,10 +174,24 @@ ELEMENTS_JS = """
 }
 """
 
+# What an element is, to notice that the number now points at something else.
+SIGNATURE_JS = """
+el => [el.tagName, el.type, el.name, el.id, el.getAttribute('href'), el.getAttribute('aria-label'), el.placeholder,
+       ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ? '' : (el.innerText || '').slice(0, 200)].join('|')
+"""
+
+# Text goes only into the field itself: a label or wrapper would pass it on to a field not checked.
+EDITABLE_JS = "el => el.matches('input, textarea') || el.isContentEditable"
+
 # Whether typing there would hand over a secret.
 SECRET_FIELD_JS = """
-el => el.type === 'password' || /(password|cc-|one-time-code)/i.test(el.getAttribute('autocomplete') || '') ||
-  /(passw|cvv|cvc|card.?number|secret|token|api.?key)/i.test(`${el.name} ${el.id}`)
+el => {
+  const told = [el.name, el.id, el.title, el.placeholder, el.getAttribute('aria-label'),
+    ...[...(el.labels || [])].map(label => label.innerText),
+    ...(el.getAttribute('aria-labelledby') || '').split(' ').map(id => document.getElementById(id)?.innerText)].join(' ')
+  return el.type === 'password' || /(password|cc-|one-time-code)/i.test(el.getAttribute('autocomplete') || '') ||
+    /(passw|contrase|cvv|cvc|card.?(number|no\\b)|tarjeta|secret|token|api.?key|one.?time|\\botp\\b|\\bpin\\b)/i.test(told)
+}
 """
 
 OVERLAY_JS = """
@@ -198,13 +217,14 @@ OVERLAY_JS = """
 
 class Session:
     def __init__(self, browser, name: str):
-        self.folder = STATE / name
-        shutil.rmtree(self.folder, ignore_errors=True)
-        self.folder.mkdir(parents=True)
+        self.folder = FRAMES / name
+        self.folder.mkdir(parents=True, exist_ok=True)
         self.context = browser.new_context(viewport=VIEWPORT, accept_downloads=False, service_workers="block")
         self.context.set_default_timeout(10_000)
         self.page = self.context.new_page()
-        self.frames = 0
+        # A session closed to make room keeps its captures; a new one carries on after them.
+        self.frames = len(list(self.folder.glob("frame-*.jpg")))
+        self.listed: dict[int, tuple[object, str]] = {}
         self.used = time.monotonic()
         # A link that opens a new tab moves the session to it.
         self.context.on("page", lambda page: setattr(self, "page", page))
@@ -233,23 +253,41 @@ class Session:
 
     def describe(self, offset: int = 0) -> dict:
         elements = self.page.evaluate(ELEMENTS_JS, MAX_ELEMENTS)
+        self.listed = {}
+        for ref in range(1, len(elements) + 1):
+            handle = self.page.query_selector(f'[data-phoson-ref="{ref}"]')
+            if handle is not None:
+                self.listed[ref] = (handle, handle.evaluate(SIGNATURE_JS))
         text = self.page.evaluate("document.body ? document.body.innerText : ''")
         text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
         end = offset + MAX_TEXT
         more = f"\n[... call read with offset={end} for more]" if end < len(text) else ""
-        return {"url": self.page.url, "title": self.page.title(), "text": text[offset:end] + more,
+        return {"url": self.page.url[:2000], "title": self.page.title()[:300], "text": text[offset:end] + more,
                 "elements": elements}
 
     def element(self, ref) -> tuple[object, int]:
+        """The very element the last listing numbered, and only while it is still what it was."""
         if isinstance(ref, bool) or not isinstance(ref, int):
             raise ValueError("element is the number shown in brackets")
-        found = self.page.locator(f'[data-phoson-ref="{ref}"]')
-        if found.count() != 1:
-            raise ValueError("No element with that number on the page now; read the page again")
-        return found, ref
+        handle, was = self.listed.get(ref, (None, ""))
+        try:
+            same = handle is not None and handle.is_visible() and handle.evaluate(SIGNATURE_JS) == was
+        except Exception:  # noqa: BLE001 - the page it belonged to is gone
+            same = False
+        if not same:
+            raise ValueError("That element is not on the page as listed; read the page again")
+        return handle, ref
+
+    def current_page(self) -> None:
+        """A popup that closed leaves the session on whichever page remains."""
+        if self.page.is_closed():
+            open_pages = [page for page in self.context.pages if not page.is_closed()]
+            self.page = open_pages[-1] if open_pages else self.context.new_page()
+            self.listed = {}
 
     def act(self, request: dict) -> dict:
         action = request.get("action")
+        self.current_page()
         if action == "open":
             url = check_url(request.get("url", ""))
             self.page.goto(url, wait_until="domcontentloaded", timeout=30_000)
@@ -264,6 +302,8 @@ class Session:
             self.capture("After the click")
         elif action == "type":
             target, ref = self.element(request.get("element"))
+            if not target.evaluate(EDITABLE_JS):
+                raise ValueError("That is not a text field; give the number of the field itself")
             if target.evaluate(SECRET_FIELD_JS):
                 raise ValueError("That field takes a password, card or key. The agent never types secrets")
             text = str(request.get("text", ""))
@@ -293,35 +333,52 @@ class Session:
             raise ValueError("Unknown action")
         return self.describe()
 
-    def video(self, path: Path) -> dict:
-        frames = sorted(self.folder.glob("frame-*.jpg"))
-        if not frames:
-            raise ValueError("Nothing to show yet: open a page first")
-        listing = self.folder / "frames.txt"
-        # The last frame is named twice, or the player cuts it short.
-        listing.write_text("".join(f"file '{frame}'\nduration {FRAME_SECONDS}\n" for frame in frames) + f"file '{frames[-1]}'\n")
-        done = subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-             "-vf", "fps=10,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
-             "-movflags", "+faststart", str(path)],
-            capture_output=True, timeout=90)
-        if done.returncode:
-            raise ValueError("Could not make the video: " + done.stderr.decode("utf-8", "replace")[-300:])
-        return {"path": path.relative_to(HOME).as_posix(), "bytes": path.stat().st_size, "steps": len(frames)}
-
     def close(self) -> None:
-        try:
-            self.context.close()
-        finally:
-            shutil.rmtree(self.folder, ignore_errors=True)
+        self.context.close()
+
+
+def make_video(folder: Path, path: Path) -> dict:
+    frames = sorted(folder.glob("frame-*.jpg"))
+    if not frames:
+        raise ValueError("Nothing to show yet: open a page first")
+    listing = folder / "frames.txt"
+    # The last frame is named twice, or the player cuts it short.
+    listing.write_text("".join(f"file '{frame}'\nduration {FRAME_SECONDS}\n" for frame in frames) + f"file '{frames[-1]}'\n")
+    done = subprocess.run(
+        ["ffmpeg", "-n", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
+         "-vf", "fps=10,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
+         "-movflags", "+faststart", str(path)],
+        capture_output=True, timeout=90)
+    if done.returncode:
+        raise ValueError("Could not make the video: " + done.stderr.decode("utf-8", "replace")[-300:])
+    size = path.stat().st_size
+    if size > MAX_VIDEO:
+        path.unlink()
+        raise ValueError("The video came out too large to send")
+    return {"path": path.relative_to(HOME).as_posix(), "bytes": size, "steps": len(frames)}
+
+
+def sweep(folder: Path, seconds: float, keep: set[str]) -> None:
+    """Drop the captures of conversations that stopped browsing a while ago."""
+    for item in folder.glob("*"):
+        if item.name not in keep and time.time() - item.stat().st_mtime > seconds:
+            shutil.rmtree(item, ignore_errors=True)
 
 
 def inside_home(path, suffix: str) -> Path:
+    """A new file in the home. Never an existing one: it could be the user's, or another chat's."""
     if not isinstance(path, str) or not path.strip() or not path.strip().endswith(suffix):
         raise ValueError(f"path must be a {suffix} file in the sandbox home")
-    target = (HOME / path.strip()).resolve()
+    path = path.strip()
+    # The same spellings the chat accepts when it copies the file.
+    for prefix in ("/home/phos/", "~/", "./"):
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+    target = (HOME / path).resolve()
     if HOME not in target.parents:
         raise ValueError("path must be inside the sandbox home")
+    if target.exists():
+        raise ValueError(f"{path} already exists; choose another name")
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -331,6 +388,13 @@ def inside_home(path, suffix: str) -> Path:
 def serve() -> None:
     from playwright.sync_api import sync_playwright
 
+    STATE.mkdir(parents=True, exist_ok=True)
+    # Held for as long as this process lives, so two first requests cannot start two browsers.
+    lock = open(f"{SOCKET}.lock", "w")  # noqa: SIM115
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return
     listener = socket.socket(socket.AF_UNIX)
     Path(SOCKET).unlink(missing_ok=True)
     listener.bind(SOCKET)
@@ -348,12 +412,13 @@ def serve() -> None:
                   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         idle_since = time.monotonic()
         while True:
+            sweep(FRAMES, FRAMES_SECONDS, set(sessions))
+            for name, session in list(sessions.items()):
+                if time.monotonic() - session.used > IDLE_SECONDS:
+                    sessions.pop(name).close()
             try:
                 client, _ = listener.accept()
             except TimeoutError:
-                for name, session in list(sessions.items()):
-                    if time.monotonic() - session.used > IDLE_SECONDS:
-                        sessions.pop(name).close()
                 if not sessions and time.monotonic() - idle_since > IDLE_SECONDS:
                     break
                 continue
@@ -364,18 +429,18 @@ def serve() -> None:
                     name = str(request.get("session", ""))
                     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name):
                         raise ValueError("Bad session")
-                    if name not in sessions:
-                        if request.get("action") not in ("open",):
-                            raise ValueError("No page is open: open one first")
-                        while len(sessions) >= MAX_SESSIONS:
-                            oldest = min(sessions, key=lambda key: sessions[key].used)
-                            sessions.pop(oldest).close()
-                        sessions[name] = Session(browser, name)
-                    session = sessions[name]
-                    session.used = idle_since = time.monotonic()
                     if request.get("action") == "video":
-                        answer = session.video(inside_home(request.get("path"), ".mp4"))
+                        answer = make_video(FRAMES / name, inside_home(request.get("path"), ".mp4"))
                     else:
+                        if name not in sessions:
+                            if request.get("action") != "open":
+                                raise ValueError("No page is open: open one first")
+                            while len(sessions) >= MAX_SESSIONS:
+                                oldest = min(sessions, key=lambda key: sessions[key].used)
+                                sessions.pop(oldest).close()
+                            sessions[name] = Session(browser, name)
+                        session = sessions[name]
+                        session.used = idle_since = time.monotonic()
                         answer = session.act(request)
                 except Exception as exc:  # noqa: BLE001 - told to the agent
                     answer = {"error": str(exc).split("\nCall log:")[0][:500]}
@@ -413,15 +478,20 @@ def ask(request: dict) -> dict:
                 continue
         else:
             return {"error": "The browser did not start"}
-    with client:
-        client.settimeout(115)
-        client.sendall(json.dumps(request).encode() + b"\n")
-        answer = client.makefile("rb").readline()
-    return json.loads(answer) if answer else {"error": "The browser stopped unexpectedly"}
+    try:
+        with client:
+            client.settimeout(115)
+            client.sendall(json.dumps(request).encode() + b"\n")
+            answer = client.makefile("rb").readline()
+        return json.loads(answer) if answer else {"error": "The browser stopped unexpectedly"}
+    except (OSError, ValueError):
+        return {"error": "The browser stopped answering"}
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright")
+    # Where the image installs Chromium.
+    if os.path.isdir("/ms-playwright"):
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright")
     if sys.argv[1:] == ["serve"]:
         serve()
     else:

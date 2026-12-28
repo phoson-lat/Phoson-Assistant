@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -36,6 +37,15 @@ class PathTests(unittest.TestCase):
         for path in ("../out.mp4", "/etc/x.mp4", "a.txt", "", None):
             with self.assertRaises(ValueError, msg=str(path)):
                 browser.inside_home(path, ".mp4")
+
+    def test_a_path_means_the_same_as_in_the_chat_and_nothing_is_overwritten(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(browser, "HOME", Path(folder).resolve()):
+            home = browser.HOME
+            for path in ("~/a.mp4", "./a.mp4", "/home/phos/a.mp4"):
+                self.assertEqual(browser.inside_home(path, ".mp4"), home / "a.mp4")
+            (home / "a.mp4").write_bytes(b"mine")
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                browser.inside_home("a.mp4", ".mp4")
 
 
 if __name__ == "__main__":

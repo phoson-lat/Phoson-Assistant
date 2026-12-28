@@ -42,7 +42,7 @@ def browser_tools(sandbox: SandboxClient, script: str, session: str) -> list[Age
     def video(args, context=None):
         result = run({"action": "video", "path": args.get("path")})
         # The worker copies the file into the chat once this call succeeds.
-        return f"Made the video and sent it to the user: {result}"
+        return f"Made the video for the user; it appears in the chat: {result}"
 
     def schema(properties: dict, required: tuple[str, ...]) -> dict:
         return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
@@ -63,7 +63,7 @@ def browser_tools(sandbox: SandboxClient, script: str, session: str) -> list[Age
                 ("action", "element")), interact),
         (BROWSER_VIDEO, "Make a short MP4 of the browsing done in this conversation and send it to the user, when they "
                         "ask to see what you did or a recording helps them check it.",
-         schema({"path": {"type": "string", "description": "A .mp4 file name in the sandbox."}}, ("path",)), video),
+         schema({"path": {"type": "string", "description": "A new .mp4 file name in the sandbox."}}, ("path",)), video),
     ]
     tools = []
     for name, description, parameters, handler in specs:

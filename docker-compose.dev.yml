@@ -126,7 +126,7 @@ services:
     user: "${SANDBOX_USER:-10001:10001}"
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
+      - /tmp:rw,noexec,nosuid,size=256m
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]

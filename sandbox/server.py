@@ -253,8 +253,9 @@ def list_files(path):
 
 def status_payload():
     script = Path(__file__).resolve().with_name("browser.py")
-    # Offered only where it can work: it needs Playwright and the internet.
-    browser = str(script) if not OFFLINE and script.is_file() and importlib.util.find_spec("playwright") else None
+    # Offered only in the container: web pages are untrusted and Chromium runs without its own sandbox.
+    offered = not (OFFLINE or HOST_MODE) and script.is_file() and importlib.util.find_spec("playwright")
+    browser = str(script) if offered else None
     return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE,
             "browser": browser}
 
