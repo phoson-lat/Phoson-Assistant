@@ -10,6 +10,7 @@ read or write anything ``phos`` could not.
 import base64
 import binascii
 import hmac
+import importlib.util
 import json
 import os
 import pwd
@@ -251,7 +252,11 @@ def list_files(path):
 
 
 def status_payload():
-    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE}
+    script = Path(__file__).resolve().with_name("browser.py")
+    # Offered only where it can work: it needs Playwright and the internet.
+    browser = str(script) if not OFFLINE and script.is_file() and importlib.util.find_spec("playwright") else None
+    return {"allow_root": root_available(), "internet": not OFFLINE, "home": str(HOME), "host_mode": HOST_MODE,
+            "browser": browser}
 
 
 class Handler(BaseHTTPRequestHandler):

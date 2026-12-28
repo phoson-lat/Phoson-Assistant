@@ -128,6 +128,10 @@ class BotApi:
         return self.call("sendPhoto", http_timeout=120, files={"photo": (filename, data, mime_type)},
                          chat_id=str(chat_id), caption=caption)
 
+    def send_video(self, chat_id: int, filename: str, data: bytes, mime_type: str, caption: str | None = None) -> dict:
+        return self.call("sendVideo", http_timeout=120, files={"video": (filename, data, mime_type)},
+                         chat_id=str(chat_id), caption=caption)
+
     def send_document(self, chat_id: int, filename: str, data: bytes, mime_type: str, caption: str | None = None) -> dict:
         return self.call("sendDocument", http_timeout=120, files={"document": (filename, data, mime_type)},
                          chat_id=str(chat_id), caption=caption)

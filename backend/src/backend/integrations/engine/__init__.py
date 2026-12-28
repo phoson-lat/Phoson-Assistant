@@ -24,6 +24,7 @@ from phoson_llm import build_chat
 from phoson_llm.schemas.inputs import REASONING_EFFORTS, Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
+from backend.integrations.engine.browser_tools import browser_tools
 from backend.integrations.engine.sandbox_tools import (
     ROOT_PROMPT, SANDBOX_OFFLINE_PROMPT, SANDBOX_ONLINE_PROMPT, SANDBOX_PROMPT, SANDBOX_TOOL_NAMES, SandboxClient, build_sandbox_tools, new_client, sandbox_settings, web_tools,
 )
@@ -252,6 +253,20 @@ def _workspace_tools() -> tuple[list[AgentTool], bool, bool]:
     return tools + build_sandbox_tools(settings, client, root=root), root, internet
 
 
+def _browser_tools(config) -> list[AgentTool]:
+    """The browser, when the sandbox offers one."""
+    settings = sandbox_settings()
+    if settings is None or config.conversation_id is None:
+        return []
+    client = new_client()
+    sandbox = SandboxClient(settings, client)
+    script = sandbox.status().get("browser")
+    if not isinstance(script, str):
+        client.close()
+        return []
+    return browser_tools(sandbox, script, f"c{config.conversation_id}")
+
+
 class EngineRuntime:
     """Async, headless runtime for a single Phoson chat engine."""
 
@@ -294,6 +309,7 @@ class EngineRuntime:
         api_key = None if config.provider == "ollama" else (config.api_key or "EMPTY" if config.provider == "vllm" else config.api_key)
         chat = build_chat(config.provider, api_key, config.base_url, **kwargs)
         tools, root, internet = _workspace_tools()
+        tools.extend(_browser_tools(config))
         task_tool = create_task_tool(
             user_id=config.user_id, conversation_id=config.conversation_id
         ) if config.allow_task_creation else None

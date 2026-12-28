@@ -65,7 +65,7 @@ export function AttachmentPreview({ attachment }: { attachment: Attachment }) {
       </a>
     )
   }
-  return (
+  const chip = (
     <FileChip
       name={attachment.filename}
       size={attachment.size_bytes}
@@ -81,6 +81,13 @@ export function AttachmentPreview({ attachment }: { attachment: Attachment }) {
         ) : null
       }
     />
+  )
+  if (kind !== 'video' || !url) return chip
+  return (
+    <span className="flex max-w-full flex-col items-start gap-1.5">
+      <video src={url} controls preload="metadata" aria-label={attachment.filename} className="max-h-72 max-w-full rounded-lg border border-[var(--dashboard-border)]" />
+      {chip}
+    </span>
   )
 }
 

@@ -165,4 +165,10 @@ def send_file(api: BotApi, chat_id: int, attachment: MessageAttachment) -> None:
     if len(data) > MAX_DOCUMENT_BYTES:
         api.send_message(chat_id, f"📎 {attachment.filename} is too large for Telegram. Open it in the web app.")
         return
+    if attachment.mime_type == "video/mp4":
+        try:
+            api.send_video(chat_id, attachment.filename, data, attachment.mime_type, caption=attachment.filename)
+            return
+        except TelegramError as exc:
+            logger.warning("Telegram refused a video, sending it as a file: %s", exc)
     api.send_document(chat_id, attachment.filename, data, attachment.mime_type)
