@@ -228,6 +228,14 @@ class PostgreSQLOAuthTests(unittest.TestCase):
         # The saved app is reused.
         self.assertEqual(self.start("google").status_code, 200)
 
+    def test_reconnecting_moves_a_server_to_the_current_address(self):
+        self.connect("google", client_id="mine", client_secret="s", servers=["calendar"])
+        with self.sessions.begin() as session:
+            session.scalars(select(McpServer)).one().url = "https://calendarmcp.googleapis.com/mcp/v1"
+        self.connect("google", servers=["calendar"])
+        with self.sessions() as session:
+            self.assertEqual(session.scalars(select(McpServer)).one().url, "https://calendarmcp.googleapis.com/mcp/v1self")
+
     def test_a_server_that_does_not_answer_does_not_lose_the_sign_in(self):
         def discover(target):
             if "drive" in target.url:
