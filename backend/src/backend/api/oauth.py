@@ -5,12 +5,14 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from backend.api.mcp import MAX_SERVERS, OWN, _admin, _discover, count_own, remove_server
 from backend.github import app as secrets_box
 from backend.infrastructure.database.session import SessionLocal
 from backend.mcp_servers import client
+from backend.mcp_servers import tools as mcp_tools
+from backend.models.approval import ToolPolicy
 from backend.models.mcp import McpServer
 from backend.models.oauth import OAuthConnection
 from backend.models.user import User
@@ -203,6 +205,11 @@ def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, co
         if item is None:
             item = McpServer(user_id=user_id, name=name, url=pending["url"], oauth_connection_id=record.id)
             session.add(item)
+        else:
+            # Another account or more permissions may be behind this sign-in: what was allowed asks again.
+            session.execute(delete(ToolPolicy).where(
+                ToolPolicy.user_id == user_id, ToolPolicy.policy == "allow",
+                ToolPolicy.tool_name.startswith(f"{mcp_tools.PREFIX}{name}_", autoescape=True)))
         item.transport, item.tools = pending["transport"], tools
         session.flush()
         return ConnectionView(provider=record.provider, connected=True, client_id="",

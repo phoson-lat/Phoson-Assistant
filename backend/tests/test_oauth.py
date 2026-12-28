@@ -274,7 +274,16 @@ class PostgreSQLOAuthTests(unittest.TestCase):
             flow.access_token(connection_id, session_factory=self.sessions)
             self.assertEqual(self.requests[-1][1]["resource"], SERVER)
             # Signing in again is for the same address only.
-            self.assertEqual(self.client.post("/integrations/oauth/mcp/start", json=body).status_code, 200)
+            with self.sessions.begin() as session:
+                session.add_all(ToolPolicy(user_id=self.user_id, tool_name=f"mcp_dokploy_{tool}", policy=policy)
+                                for tool, policy in (("search", "allow"), ("delete", "deny")))
+            again = self.client.post("/integrations/oauth/mcp/start", json=body)
+            self.assertEqual(again.status_code, 200)
+            state = parse_qs(urlsplit(again.json()["authorize_url"]).query)["state"][0]
+            self.client.post("/integrations/oauth/complete", json={"state": state, "code": "c"})
+            # A new sign-in asks again for what was allowed; a refusal stays.
+            with self.sessions() as session:
+                self.assertEqual([item.policy for item in session.scalars(select(ToolPolicy))], ["deny"])
             other = self.client.post("/integrations/oauth/mcp/start", json=body | {"url": "https://other.example.com/mcp"})
             self.assertEqual(other.status_code, 409)
             self.assertEqual(self.client.delete(f"/mcp/servers/{server['id']}").status_code, 204)
