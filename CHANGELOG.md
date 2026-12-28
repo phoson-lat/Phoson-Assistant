@@ -4,6 +4,9 @@ All notable changes to Phoson Assistant are documented in this file.
 
 ## [0.1.19] - 2026-12-28
 
+### Security
+- In the production setup the sandbox shared a network with the database and the server, so the agent's commands could reach them. It now has its own networks, shared only with the worker, and runs locked down like in development (read-only system, no capabilities, 2 GB of memory). `SANDBOX_OFFLINE=true` now really cuts its internet.
+
 ### Added
 - A browser for agents, in the sandbox: they open sites that need JavaScript, click and fill in forms, and send you a video of what they did. It is not signed in anywhere, never types passwords or card numbers, and only reaches public addresses. The sandbox image is larger.
 - Skills: procedures your agents follow, in the SKILL.md format. Ask the agent to write one, or import one from a public GitHub repository, from the chat or the new Skills page.

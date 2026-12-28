@@ -7,8 +7,9 @@ container escapes.
 
 ## Network
 
-In development the sandbox is also on `sandbox_egress`, a network no other service joins, so
-the agent's commands reach the internet but not the database, server or worker. Set
+In both Compose files the sandbox is on `sandbox_internal`, shared only with the worker, and
+on `sandbox_egress`, which no other service joins, so the agent's commands reach the internet
+but not the database or server. Set
 `SANDBOX_OFFLINE=true` to make that network internal: the sandbox then has no internet, and
 `GET /v1/status` reports `"internet": false` so the agent is told. Commands still reach
 whatever the host or its local network exposes; production needs an egress policy (block
