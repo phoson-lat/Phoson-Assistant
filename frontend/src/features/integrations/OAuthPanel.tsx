@@ -17,6 +17,18 @@ const toolCount = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}
 
 type Service = (typeof SERVICES)[number]
 
+/* The products last asked for, so one that did not answer is still ticked on the next try. */
+const productsKey = (id: string) => `phoson.oauth.products.${id}`
+
+function askedFor(id: string): string[] | null {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(productsKey(id)) ?? 'null')
+    return Array.isArray(value) ? value.filter(item => typeof item === 'string') : null
+  } catch {
+    return null
+  }
+}
+
 function ServiceCard({ service, connection, onChange, onNotice }: {
   service: Service
   connection?: OAuthConnection
@@ -26,7 +38,8 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
   const [open, setOpen] = useState(false)
   const [clientId, setClientId] = useState('')
   const [secret, setSecret] = useState('')
-  const [chosen, setChosen] = useState(() => service.products?.map(item => item.id) ?? [])
+  // Untouched, it is what was last asked for, so reconnecting does not drop a product.
+  const [picked, setChosen] = useState<string[] | null>(null)
   const [pasting, setPasting] = useState('')
   const [address, setAddress] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -34,6 +47,9 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
   const [error, setError] = useState('')
   const back = returnAddress(window.location)
   const connected = connection?.connected === true
+  const chosen = picked ?? (connected && connection.servers.length
+    ? (askedFor(service.id) ?? connection.servers.map(server => server.name))
+    : (service.products?.filter(item => !item.optional).map(item => item.id) ?? []))
 
   async function run(action: () => Promise<void>, fallback: string) {
     setBusy(true)
@@ -55,6 +71,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
         client_secret: secret.trim() || null,
         servers: chosen,
       })
+      if (service.products) localStorage.setItem(productsKey(service.id), JSON.stringify(chosen))
       if (back.paste) setPasting(authorize_url)
       else window.location.assign(authorize_url)
     }, `Could not start the ${service.name} sign-in.`)
@@ -138,7 +155,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
                 <div className="flex flex-wrap gap-3" role="group" aria-label="Products">
                   {service.products.map(product => (
                     <label key={product.id} className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={chosen.includes(product.id)} onChange={event => setChosen(current => (event.target.checked ? [...current, product.id] : current.filter(id => id !== product.id)))} />
+                      <input type="checkbox" checked={chosen.includes(product.id)} onChange={event => setChosen(event.target.checked ? [...chosen, product.id] : chosen.filter(id => id !== product.id))} />
                       {product.label}
                     </label>
                   ))}
