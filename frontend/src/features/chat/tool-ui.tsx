@@ -8,11 +8,12 @@ import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
+import { ActionView, DataView } from './action-view'
 import { AttachmentPreview } from './attachments'
 import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { approvalDetails, errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { errorHeadline, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -48,6 +49,29 @@ function OutputLines({ text, tone }: { text: string; tone?: 'error' }) {
   )
 }
 
+/** A result that is a JSON object or list, as most connected services answer. */
+function parseData(text: string): object | null {
+  try {
+    const value = JSON.parse(text) as unknown
+    return value && typeof value === 'object' && Object.keys(value).length > 0 ? value : null
+  } catch {
+    return null
+  }
+}
+
+function DataOutput({ data, raw, error }: { data: object; raw: string; error?: string }) {
+  const [asText, setAsText] = useState(false)
+  return (
+    <div className={cn(PANEL, !asText && 'font-sans text-xs text-foreground')}>
+      {asText ? <pre className="break-all whitespace-pre-wrap">{raw}</pre> : <DataView value={data} />}
+      {error && <p className="mt-2 text-danger">{error}</p>}
+      <button type="button" onClick={() => setAsText(value => !value)} className="mt-2 font-mono text-[0.7rem] text-muted-foreground hover:text-foreground">
+        {asText ? 'Show formatted' : 'Show raw'}
+      </button>
+    </div>
+  )
+}
+
 /** What a finished call produced: parsed command output when possible, else the raw text. */
 function ToolOutput({ tool }: { tool: ToolCall }) {
   const command = parseCommandResult(tool.result, tool.resultTruncated)
@@ -79,6 +103,8 @@ function ToolOutput({ tool }: { tool: ToolCall }) {
     )
   }
   if (!tool.result) return null
+  const data = tool.resultTruncated ? null : parseData(tool.result)
+  if (data) return <DataOutput data={data} raw={tool.result} error={tool.error} />
   return (
     <div className={PANEL}>
       <OutputLines text={tool.result} />
@@ -123,7 +149,7 @@ function PlainToolRow({ tool }: { tool: ToolCall }) {
   const failed = tool.status === 'failed'
   const StatusIcon = running ? Loader2 : failed ? AlertTriangle : Check
   // The row already shows a complete command; other arguments (or a clipped command) show when expanded.
-  const showArgs = Boolean(tool.args) && !(isCommandTool(tool.tool) && detail && !detail.endsWith('…') && !tool.argsTruncated)
+  const showArgs = Boolean(tool.args) && tool.args !== '{}' && !(isCommandTool(tool.tool) && detail && !detail.endsWith('…') && !tool.argsTruncated)
   const canOpen = !running && Boolean(tool.result || tool.error || showArgs)
 
   return (
@@ -258,8 +284,6 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
   const [decided, setDecided] = useState<'approved' | 'rejected' | null>(null)
   const status = approval.status === 'pending' ? (decided ?? 'pending') : approval.status
   const { verb, icon } = toolPresentation(approval.tool)
-  const detail = toolDetail(approval.tool, approval.args, approval.argsTruncated)
-  const details = approvalDetails(approval.tool, approval.args, approval.argsTruncated)
   // A sandbox command as root: always asked, whatever the tool's policy.
   const asRoot = parseArgs(approval.args, approval.argsTruncated)?.as_root === true
 
@@ -297,23 +321,13 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
             <ToolGlyph name={approval.tool} icon={icon} size={14} />
             <span className="first-letter:uppercase">{verb}</span>
             {asRoot && (
-              <span data-slot="badge" className="border-danger/40 py-0.5 text-[0.65rem] text-danger">
+              <span className="rounded-full border border-danger/40 px-2 py-0.5 text-[0.65rem] font-medium text-danger">
                 as root
               </span>
             )}
           </p>
           {asRoot && <p className="mt-1 text-xs text-muted-foreground">Runs with full control of the sandbox. Approve only if you expect it.</p>}
-          {detail && <p className="mt-1 break-words rounded-md bg-[var(--phoson-surface-2)] px-2 py-1 font-mono text-[0.72rem] text-muted-foreground">{detail}</p>}
-          {details.length > 0 && (
-            <dl aria-label="What it will do" tabIndex={0} className="mt-2 max-h-72 space-y-2 overflow-y-auto text-xs">
-              {details.map(({ label, text }) => (
-                <div key={label}>
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="mt-0.5 whitespace-pre-wrap break-words">{text}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          <ActionView tool={approval.tool} args={approval.args} truncated={approval.argsTruncated} />
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

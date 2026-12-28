@@ -107,7 +107,7 @@ const argText = (value: unknown): string => {
 }
 
 /** argv as a shell-like line: quote only the parts that need it. */
-const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
+export const shellLine = (argv: unknown[]) => argv.map(part => (typeof part === 'string' && /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(' ')
 
 /**
  * Parsed tool arguments, or null. The server sends them as a JSON string capped at
@@ -176,7 +176,9 @@ export function approvalDetails(name: string, args: string | undefined, truncate
     .filter(({ text }) => text !== '' && text !== detail)
 }
 
-const sentence = (key: string) => {
+export const sentence = (key: string) => {
+  // Text that is already a sentence is kept as written.
+  if (key.includes(' ')) return key
   const words = humanize(key)
   return words.charAt(0).toUpperCase() + words.slice(1)
 }

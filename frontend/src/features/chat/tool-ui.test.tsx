@@ -18,7 +18,7 @@ describe('ApprovalCard', () => {
   it('shows plain commands without the root warning', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: 'ls' }) }]} />)
     expect(screen.queryByText('as root')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('What it will do')).not.toBeInTheDocument()
+    expect(screen.getByText('ls')).toBeInTheDocument()
   })
 
   it('shows the verdict and the whole review before asking', () => {
@@ -37,6 +37,24 @@ describe('ApprovalCard', () => {
   it('shows the part of a long command its summary cuts off', () => {
     render(<ReplyParts parts={[{ kind: 'approval', approval: ask({ command: `echo ${'x'.repeat(100)} && rm -rf out` }) }]} />)
     expect(within(screen.getByLabelText('What it will do')).getByText(/rm -rf out$/)).toBeInTheDocument()
+  })
+})
+
+describe('ActionView', () => {
+  const approval = (tool: string, args: Record<string, unknown>): ApprovalAsk => ({ id: 9, tool, callId: 'c', status: 'pending', args: JSON.stringify(args) })
+  const show = (tool: string, args: Record<string, unknown>) => render(<ReplyParts parts={[{ kind: 'approval', approval: approval(tool, args) }]} />)
+
+  it('lays out a review with its comments on lines, keeping what it does not know', () => {
+    show('github_review', { repository: 'octo/api', number: 4, body: 'Looks **risky**', comments: [{ path: 'a.py', line: 3, body: 'Leaks', side: 'LEFT' }], extra: { force: true } })
+    expect(screen.getByRole('link', { name: /octo\/api#4/ })).toHaveAttribute('href', 'https://github.com/octo/api/pull/4')
+    expect(screen.getByText('Looks **risky**')).toBeInTheDocument()
+    for (const text of ['a.py:3', 'Leaks', 'LEFT', 'Force', 'true']) expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('lays out a message and lists its other arguments', () => {
+    show('mcp_gmail_send', { to: ['ana@example.com', 'bo@example.com'], subject: 'Hi', body: 'See you', send_at: 'now' })
+    expect(screen.getByText('ana@example.com, bo@example.com')).toBeInTheDocument()
+    for (const text of ['See you', 'Send at', 'now']) expect(screen.getByText(text)).toBeInTheDocument()
   })
 })
 
