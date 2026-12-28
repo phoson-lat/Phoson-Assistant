@@ -20,10 +20,12 @@ from backend.models.delegated_task import DelegatedTask
 from backend.models.mcp import McpServer
 from backend.models.proactivity import Proactivity
 from backend.models.user import User
+from backend.models.worker_task import WorkerTask
 from backend.proactivity import proactivity_record
 from backend.schemas.agent import AgentUpdate
 from backend.schemas.proactivity import ProactivitySettings
 from backend.tasks.service import change_schedule, find_owned_task, set_task_enabled
+from backend.worker_status import PENDING
 
 VIEW_SETUP = "view_setup"
 UPDATE_TASK = "update_task"
@@ -104,6 +106,7 @@ def configuration_tools(*, user_id: int | None, conversation_id: int | None, ses
                  "title": {"type": "string", "minLength": 1, "maxLength": 200},
                  "instructions": INSTRUCTIONS,
                  "agent": {"type": "string", "maxLength": 100, "description": "Name of the agent that takes it over."},
+                 "agent_id": {"type": "integer", "description": "That agent's id; required with `agent`."},
                  "schedule_cron": {"type": "string", "maxLength": 120},
                  "schedule_timezone": {"type": "string", "maxLength": 64},
                  "run_at": {"type": "string", "format": "date-time"},
@@ -112,12 +115,13 @@ def configuration_tools(*, user_id: int | None, conversation_id: int | None, ses
              lambda session, args: _update_task(session, user_id, args)),
         tool(UPDATE_AGENT, "Edit one of the user's agents: name, role, instructions or goals. Send only what changes.",
              _object({
+                 "agent_id": {"type": "integer"},
                  "agent": {"type": "string", "maxLength": 100, "description": "The agent's name now."},
                  "name": {"type": "string", "minLength": 1, "maxLength": 100},
                  "role": {"type": "string", "maxLength": 200},
                  "instructions": INSTRUCTIONS,
                  "goals": {"type": "string", "maxLength": 5000},
-             }, ("agent",)),
+             }, ("agent_id", "agent")),
              lambda session, args: _update_agent(session, user_id, args)),
         tool(UPDATE_CHECKS, "Change the background checks: whether the agent looks at what is new on its own, what it "
              "watches for, how often and between which hours. The daily budget is the user's to set in Settings.",
@@ -130,8 +134,9 @@ def configuration_tools(*, user_id: int | None, conversation_id: int | None, ses
                  "end_hour": {"type": "integer", "minimum": 1, "maximum": 24},
              }),
              lambda session, args: _update_checks(session, user_id, args)),
-        tool(SET_CONNECTION, "Turn a connected service (MCP server or integration) on or off, by its name.",
-             _object({"name": {"type": "string", "maxLength": 100}, "enabled": {"type": "boolean"}}, ("name", "enabled")),
+        tool(SET_CONNECTION, "Turn a connected service (MCP server or integration) on or off.",
+             _object({"connection_id": {"type": "integer"}, "name": {"type": "string", "maxLength": 100},
+                      "enabled": {"type": "boolean"}}, ("connection_id", "name", "enabled")),
              lambda session, args: _set_connection(session, user_id, args)),
         tool(CONNECT_SERVICE, "Get the link where the user connects a service themselves. For an MCP server over HTTP "
              "or SSE, its name and URL fill the form in. Connects nothing.",
@@ -163,7 +168,7 @@ def _view(session, user_id: int, args: dict) -> dict:
         agent = find_agent_by_name(session, user_id, args["agent"])
         if agent is None:
             raise ValueError("No agent with that name")
-        return {"name": agent.name, "role": agent.role, "instructions": agent.instructions, "goals": agent.goals}
+        return {"agent_id": agent.id, "name": agent.name, "role": agent.role, "instructions": agent.instructions, "goals": agent.goals}
     tasks = session.scalars(select(DelegatedTask).where(DelegatedTask.user_id == user_id).order_by(DelegatedTask.id)).all()
     record = session.get(Proactivity, user_id)
     checks = ProactivitySettings(**({} if record is None else {
@@ -171,12 +176,20 @@ def _view(session, user_id: int, args: dict) -> dict:
     # Names only: a server's URL or command can carry a credential.
     servers = session.scalars(select(McpServer).where(McpServer.user_id == user_id).order_by(McpServer.name)).all()
     return {
-        "agents": [{"name": agent.name, "role": agent.role, "primary": agent.is_primary}
+        "agents": [{"agent_id": agent.id, "name": agent.name, "role": agent.role, "primary": agent.is_primary}
                    for agent in list_agents(session, user_id)],
         "tasks": [_task(task) for task in tasks],
         "background_checks": checks.model_dump(exclude={"daily_budget_usd"}),
-        "connections": [{"name": server.name, "enabled": server.enabled, "tools": len(server.tools)} for server in servers],
+        "connections": [{"connection_id": server.id, "name": server.name, "enabled": server.enabled, "tools": len(server.tools)} for server in servers],
     }
+
+
+def _named_agent(session, user_id: int, agent_id, name):
+    """The agent with that id and name: both, so an approval cannot land on another one given the name since."""
+    agent = find_agent_by_name(session, user_id, str(name or ""))
+    if agent is None or agent.id != agent_id:
+        raise ValueError("No agent with that id and name; read them with view_setup")
+    return agent
 
 
 def _update_task(session, user_id: int, args: dict) -> dict:
@@ -195,10 +208,13 @@ def _update_task(session, user_id: int, args: dict) -> dict:
             setattr(task, field, value)
     if "title" in changes:
         session.get(Conversation, task.conversation_id).title = task.title
-    if "agent" in changes:
-        agent = find_agent_by_name(session, user_id, str(changes["agent"]))
-        if agent is None:
-            raise ValueError("No agent with that name")
+    if {"agent", "agent_id"} & changes.keys():
+        agent = _named_agent(session, user_id, changes.get("agent_id"), changes.get("agent"))
+        # A call still waiting was made by the old agent: resumed, it would act as the new one.
+        busy = session.scalar(select(WorkerTask.id).where(
+            WorkerTask.conversation_id == task.conversation_id, WorkerTask.status.in_(PENDING)).limit(1))
+        if agent.id != task.agent_id and busy is not None:
+            raise ValueError("That task has a run in progress or waiting; hand it over once it ends")
         task.agent = agent
     if {"schedule_cron", "schedule_timezone", "run_at"} & changes.keys():
         run_at = changes.get("run_at")
@@ -214,10 +230,8 @@ def _update_task(session, user_id: int, args: dict) -> dict:
 
 
 def _update_agent(session, user_id: int, args: dict) -> dict:
-    current = find_agent_by_name(session, user_id, str(args.get("agent", "")))
-    if current is None:
-        raise ValueError("No agent with that name")
-    sent = {key: value for key, value in args.items() if key != "agent" and value is not None}
+    current = _named_agent(session, user_id, args.get("agent_id"), args.get("agent"))
+    sent = {key: value for key, value in args.items() if key not in ("agent", "agent_id") and value is not None}
     if not sent:
         raise ValueError("Say what to change")
     if {"provider_connection_id", "model"} & sent.keys():
@@ -259,11 +273,12 @@ def _set_connection(session, user_id: int, args: dict) -> dict:
     if not isinstance(args.get("enabled"), bool):
         raise ValueError("enabled must be true or false")
     server = session.scalar(select(McpServer).where(
-        McpServer.user_id == user_id, McpServer.name == args.get("name")).with_for_update())
-    if server is None:
-        raise ValueError("No connected service with that name")
+        McpServer.user_id == user_id, McpServer.id == args.get("connection_id")).with_for_update())
+    if server is None or server.name != args.get("name"):
+        raise ValueError("No connected service with that id and name; read them with view_setup")
     server.enabled = args["enabled"]
-    return {"name": server.name, "enabled": server.enabled}
+    return {"name": server.name, "enabled": server.enabled,
+            "next": "Its tools are available from the next message." if server.enabled else "Its tools stop working now."}
 
 
 def _connect(session, user_id: int, args: dict) -> dict:

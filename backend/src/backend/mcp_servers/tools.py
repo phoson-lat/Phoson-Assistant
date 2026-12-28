@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from dataclasses import replace
+from functools import partial
 from typing import Callable
 
 from phoson_agent import AgentTool
@@ -74,10 +75,14 @@ def enabled_servers(session: Session, user_id: int) -> list[McpServer]:
                                 .order_by(McpServer.name)))
 
 
-def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int | None = None) -> AgentTool:
+def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int | None = None,
+                switched_on: Callable[[], bool] | None = None) -> AgentTool:
     remote = tool["name"]
 
     async def handler(args, context=None):
+        # The run keeps its tools, but a server turned off or removed meanwhile is not called.
+        if switched_on is not None and not await asyncio.to_thread(switched_on):
+            raise RuntimeError("That connection was turned off")
         current = target
         if oauth_id is not None:
             # Asked for now: a run can outlast the token.
@@ -88,6 +93,11 @@ def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int 
     return AgentTool(name=name, description=tool["description"],
                      parameters=parameters(tool.get("input_schema")), handler=handler,
                      metadata={"read_only": bool(tool.get("read_only"))})
+
+
+def _switched_on(session_factory: Callable, server_id: int) -> bool:
+    with session_factory() as session:
+        return bool(session.scalar(select(McpServer.enabled).where(McpServer.id == server_id)))
 
 
 def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -> list[AgentTool]:
@@ -106,7 +116,8 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
                 continue  # The credential key changed: the server must be connected again.
             for name, tool in server_tools(record):
                 try:
-                    tools.append(_agent_tool(name, tool, target, record.oauth_connection_id))
+                    tools.append(_agent_tool(name, tool, target, record.oauth_connection_id,
+                                             partial(_switched_on, session_factory, record.id)))
                 except Exception:  # noqa: BLE001 - one bad definition must not take the others away
                     logger.warning("Skipping the MCP tool %s", name, exc_info=True)
     return tools

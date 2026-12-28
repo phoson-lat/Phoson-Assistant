@@ -281,7 +281,11 @@ export function McpPanel({ onNotice }: { onNotice: (message: string) => void }) 
     const controller = new AbortController()
     listMcpServers(controller.signal)
       // Servers added by signing in are shown on their own cards.
-      .then(found => setServers(found.filter(server => !server.integration)))
+      .then(found => setServers(current => [
+        ...found.filter(server => !server.integration),
+        // One connected from a link before this answered is not in it.
+        ...(current ?? []).filter(server => !found.some(item => item.id === server.id)),
+      ]))
       .catch(caught => {
         if (!controller.signal.aborted) setError(errorText(caught, 'Could not load MCP servers.'))
       })

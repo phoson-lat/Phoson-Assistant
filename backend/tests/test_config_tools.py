@@ -4,15 +4,18 @@ import secrets
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from phoson_agent.permissions import ToolBlockedError
 
 from backend.agents.config_tools import CONFIG_TOOL_NAMES, configuration_tools
 from backend.approvals.catalog import CATALOG, effective_policy
+from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddleware
 from backend.models.agent import Agent
 from backend.models.conversation import Conversation, Message
 from backend.models.delegated_task import DelegatedTask
@@ -24,6 +27,17 @@ from backend.schemas.delegated_task import DelegatedTaskCreate
 from backend.tasks.service import create_delegated_task
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+class ReviewSizeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_change_too_long_to_read_is_refused_instead_of_asked(self):
+        policies = PolicyMiddleware({name: "ask" for name in CONFIG_TOOL_NAMES})
+        call = SimpleNamespace(tool_name="update_agent", tool_call_id="c", args={"instructions": "x" * 20_000})
+        with self.assertRaises(ToolBlockedError):
+            await policies.on_before_tool(call)
+        call.args = {"instructions": "short"}
+        with self.assertRaises(ApprovalNeeded):
+            await policies.on_before_tool(call)
 
 
 class CatalogTests(unittest.TestCase):
@@ -85,7 +99,8 @@ class ConfigurationToolTests(unittest.TestCase):
     def test_shows_the_setup_without_addresses_or_budget(self):
         view = self.tools["view_setup"]({})
         self.assertEqual(view["tasks"][0]["title"], "Review PRs")
-        self.assertEqual(view["connections"], [{"name": "linear", "enabled": True, "tools": 1}])
+        [linear] = view["connections"]
+        self.assertEqual((linear["name"], linear["enabled"], linear["tools"]), ("linear", True, 1))
         self.assertNotIn("s3cret", str(view))
         self.assertNotIn("daily_budget_usd", view["background_checks"])
 
@@ -101,6 +116,18 @@ class ConfigurationToolTests(unittest.TestCase):
         self.tools["update_task"]({"task_id": self.task_id, "current_title": "Morning review", "enabled": False})
         self.assertIsNone(self.task().next_run_at)
 
+    def test_a_task_with_a_waiting_run_is_not_handed_over(self):
+        with self.sessions.begin() as session:
+            agent = Agent(user_id=self.user_id, name="Support", role="Answers")
+            message = Message(conversation_id=self.task_chat, role="user", content="go")
+            session.add_all([agent, message])
+            session.flush()
+            session.add(WorkerTask(conversation_id=self.task_chat, message_id=message.id, status="waiting", attempts=1, payload={}))
+            agent_id = agent.id
+        with self.assertRaisesRegex(ValueError, "in progress or waiting"):
+            self.tools["update_task"]({"task_id": self.task_id, "current_title": "Review PRs",
+                                       "agent_id": agent_id, "agent": "Support"})
+
     def test_a_rejected_change_leaves_nothing_behind(self):
         with self.assertRaisesRegex(ValueError, "Invalid schedule"):
             self.tools["update_task"]({"task_id": self.task_id, "current_title": "Review PRs", "title": "New",
@@ -110,10 +137,13 @@ class ConfigurationToolTests(unittest.TestCase):
     def test_edits_an_agent_but_not_its_model(self):
         with self.sessions.begin() as session:
             session.add(Agent(user_id=self.user_id, name="Support", role="Answers"))
-        self.tools["update_agent"]({"agent": "support", "instructions": "Be brief."})
+        support = self.tools["view_setup"]({"agent": "Support"})["agent_id"]
+        with self.assertRaisesRegex(ValueError, "id and name"):
+            self.tools["update_agent"]({"agent_id": support + 1, "agent": "Support", "instructions": "x"})
+        self.tools["update_agent"]({"agent_id": support, "agent": "support", "instructions": "Be brief."})
         self.assertEqual(self.tools["view_setup"]({"agent": "Support"})["instructions"], "Be brief.")
         with self.assertRaisesRegex(ValueError, "model"):
-            self.tools["update_agent"]({"agent": "Support", "model": "x"})
+            self.tools["update_agent"]({"agent_id": support, "agent": "Support", "model": "x"})
 
     def test_changes_background_checks_but_not_the_budget(self):
         self.tools["update_background_checks"]({"enabled": True, "watch": "Failed builds", "start_hour": 9})
@@ -126,7 +156,8 @@ class ConfigurationToolTests(unittest.TestCase):
             self.tools["update_background_checks"]({"end_hour": 3})
 
     def test_turns_a_connection_off_and_links_to_connect_one(self):
-        self.tools["set_connection_enabled"]({"name": "linear", "enabled": False})
+        [linear] = self.tools["view_setup"]({})["connections"]
+        self.tools["set_connection_enabled"]({"connection_id": linear["connection_id"], "name": "linear", "enabled": False})
         with self.sessions() as session:
             self.assertFalse(session.scalar(select(McpServer.enabled)))
         link = self.tools["connect_service"]({"name": "sentry", "url": "https://mcp.sentry.dev/mcp"})["link"]
