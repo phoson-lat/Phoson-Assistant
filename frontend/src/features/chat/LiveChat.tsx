@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Hammer, RotateCw, Trash2, X } from 'lucide-react'
 
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
+import { Spinner } from '@/components/ui/spinner'
 import { BrowserLive, browserSteps } from './BrowserLive'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
@@ -216,7 +217,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
       <div className="flex shrink-0 items-center gap-1 text-xs" role="group" aria-label="Confirm deletion">
         <span className="hidden text-muted-foreground sm:inline">Delete this conversation?</span>
         <Button type="button" variant="ghost" size="sm" className="h-7 text-danger hover:bg-danger/10 hover:text-danger" onClick={() => void confirm()} disabled={deleting}>
-          {deleting && <Loader2 className="animate-spin" />}
+          {deleting && <Spinner />}
           Delete
         </Button>
         <Button type="button" variant="ghost" size="sm" className="h-7" onClick={cancel} disabled={deleting}>
@@ -228,7 +229,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
   return (
     <div className="flex shrink-0 items-center gap-2">
       {error && (
-        <p role="alert" className="max-w-56 truncate text-[0.68rem] text-danger" title={error}>
+        <p role="alert" className="max-w-56 truncate text-2xs text-danger" title={error}>
           {error}
         </p>
       )}

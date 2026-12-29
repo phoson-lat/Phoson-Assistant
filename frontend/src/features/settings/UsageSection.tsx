@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Loader2 } from 'lucide-react'
 
 import { getUsage, getUsageRuns, type RunUsage, type UsageSummary } from '@/lib/api'
 import { BILLING_LABELS, costLabel, formatCost, formatTokens } from '@/lib/usage'
 import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/ui/spinner'
+import { EmptyState } from '@/components/ui/empty-state'
 import { SectionTitle } from './controls'
 
 const PERIODS = [7, 30, 90] as const
@@ -36,7 +37,7 @@ export function UsageSection() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <SectionTitle title="Usage" hint="Tokens and estimated cost of your agents' model calls. Costs use list prices; your provider's bill is the final word." />
-        <div role="radiogroup" aria-label="Period" className="flex shrink-0 rounded-lg border border-[var(--phoson-hairline)] p-0.5">
+        <div role="radiogroup" aria-label="Period" className="flex shrink-0 rounded-lg border border-hairline p-0.5">
           {PERIODS.map(value => (
             <button
               key={value}
@@ -45,7 +46,7 @@ export function UsageSection() {
               aria-checked={days === value}
               onClick={() => setDays(value)}
               className={cn(
-                'rounded-md px-2.5 py-1 text-[0.7rem] tabular-nums transition-colors',
+                'rounded-md px-2.5 py-1 text-2xs tabular-nums transition-colors',
                 days === value ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -58,7 +59,7 @@ export function UsageSection() {
       {error && <p className="text-xs text-danger">{error}</p>}
       {!summary && !error && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" /> Loading usage…
+          <Spinner /> Loading usage…
         </p>
       )}
       {summary && <Summary summary={summary} />}
@@ -70,7 +71,7 @@ export function UsageSection() {
 function Summary({ summary }: { summary: UsageSummary }) {
   const { totals } = summary
   if (totals.calls === 0) {
-    return <p className="rounded-lg border border-dashed border-[var(--phoson-hairline)] px-3 py-6 text-center text-xs text-muted-foreground">No model calls in the last {summary.days} days.</p>
+    return <EmptyState className="rounded-lg px-3 py-6">No model calls in the last {summary.days} days.</EmptyState>
   }
   const maxAgent = Math.max(...summary.agents.map(item => item.tokens), 1)
   return (
@@ -105,7 +106,7 @@ function Summary({ summary }: { summary: UsageSummary }) {
       <section aria-labelledby="usage-models" className="space-y-2">
         <h3 id="usage-models" className="text-xs font-medium">By model</h3>
         <table className="w-full text-xs">
-          <thead className="text-[0.68rem] text-muted-foreground">
+          <thead className="text-2xs text-muted-foreground">
             <tr className="text-left">
               <th className="pb-1 font-normal">Model</th>
               <th className="pb-1 font-normal">Billing</th>
@@ -116,7 +117,7 @@ function Summary({ summary }: { summary: UsageSummary }) {
           </thead>
           <tbody>
             {summary.models.map(item => (
-              <tr key={`${item.provider}/${item.model}`} className="border-t border-[var(--phoson-hairline)]">
+              <tr key={`${item.provider}/${item.model}`} className="border-t border-hairline">
                 <td className="max-w-0 truncate py-1.5 pr-2" title={`${item.provider} · ${item.model}`}>{item.model.split('/').pop()}</td>
                 <td className="py-1.5 pr-2 text-muted-foreground">{BILLING_LABELS[item.billing] ?? item.billing}</td>
                 <td className="py-1.5 text-right tabular-nums">{item.calls}</td>
@@ -133,10 +134,10 @@ function Summary({ summary }: { summary: UsageSummary }) {
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-lg border border-[var(--phoson-hairline)] px-3 py-2.5">
-      <p className="text-[0.68rem] text-muted-foreground">{label}</p>
+    <div className="rounded-lg border border-hairline px-3 py-2.5">
+      <p className="text-2xs text-muted-foreground">{label}</p>
       <p className="mt-0.5 text-lg font-medium tabular-nums">{value}</p>
-      {hint && <p className="truncate text-[0.65rem] text-muted-foreground" title={hint}>{hint}</p>}
+      {hint && <p className="truncate text-2xs text-muted-foreground" title={hint}>{hint}</p>}
     </div>
   )
 }
@@ -167,13 +168,13 @@ function DailyChart({ summary }: { summary: UsageSummary }) {
     <section aria-labelledby="usage-daily" className="space-y-2">
       <div className="flex items-baseline justify-between gap-2">
         <h3 id="usage-daily" className="text-xs font-medium">{byCost ? 'Estimated cost per day' : 'Tokens per day'}</h3>
-        <span className="text-[0.68rem] tabular-nums text-muted-foreground" aria-live="polite">
+        <span className="text-2xs tabular-nums text-muted-foreground" aria-live="polite">
           {shown ? `${dayLabel(shown.day)} · ${formatCost(shown.cost)} · ${formatTokens(shown.tokens)} tokens` : `Peak ${format(max)}`}
         </span>
       </div>
       <div className="relative">
-        <div className="absolute inset-x-0 top-0 border-t border-dashed border-[var(--phoson-hairline)]" aria-hidden />
-        <div className="flex h-28 items-end gap-[2px] border-b border-[var(--phoson-hairline)]" aria-hidden onMouseLeave={() => setActive(null)}>
+        <div className="absolute inset-x-0 top-0 border-t border-dashed border-hairline" aria-hidden />
+        <div className="flex h-28 items-end gap-[2px] border-b border-hairline" aria-hidden onMouseLeave={() => setActive(null)}>
           {points.map((point, i) => {
             const height = max > 0 ? (value(point) / max) * 100 : 0
             return (
@@ -186,7 +187,7 @@ function DailyChart({ summary }: { summary: UsageSummary }) {
             )
           })}
         </div>
-        <div className="mt-1 flex justify-between text-[0.65rem] text-muted-foreground" aria-hidden>
+        <div className="mt-1 flex justify-between text-2xs text-muted-foreground" aria-hidden>
           <span>{dayLabel(points[0].day)}</span>
           <span>{dayLabel(points[points.length - 1].day)}</span>
         </div>
@@ -221,12 +222,12 @@ function RecentRuns({ runs }: { runs: RunUsage[] | null }) {
   return (
     <section aria-labelledby="usage-runs" className="space-y-2">
       <h3 id="usage-runs" className="text-xs font-medium">Recent runs</h3>
-      <ul className="divide-y divide-[var(--phoson-hairline)]">
+      <ul className="divide-y divide-hairline">
         {runs.map(run => (
           <li key={run.worker_task_id} className="flex items-center gap-3 py-2 text-xs">
             <div className="min-w-0 flex-1">
               <p className="truncate">{run.task_title ?? run.title ?? 'Deleted conversation'}</p>
-              <p className="truncate text-[0.68rem] text-muted-foreground">
+              <p className="truncate text-2xs text-muted-foreground">
                 {[run.agent_name ?? 'Deleted agent', run.model.split('/').pop(), when(run.started_at)].join(' · ')}
               </p>
             </div>

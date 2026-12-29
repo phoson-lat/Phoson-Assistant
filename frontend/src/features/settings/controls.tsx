@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, Loader2 } from 'lucide-react'
+import { Check } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { ApiError } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/ui/spinner'
+import { EmptyState } from '@/components/ui/empty-state'
+
+export { Field } from '@/components/ui/field'
+export { ToggleRow } from '@/components/ui/toggle-row'
 
 /* Building blocks shared by the settings sections; styling follows Phoson-Desktop's settings dialog. */
 
@@ -17,25 +19,7 @@ export function SectionTitle({ title, hint, badge }: { title: string; hint?: str
         {title}
         {badge}
       </h2>
-      {hint && <p className="mt-0.5 text-[0.7rem] text-muted-foreground">{hint}</p>}
-    </div>
-  )
-}
-
-export function Field({ label, htmlFor, hint, error, children }: { label: string; htmlFor?: string; hint?: ReactNode; error?: string; children: ReactNode }) {
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={htmlFor} className="text-xs">
-        {label}
-      </Label>
-      {children}
-      {error ? (
-        <p id={htmlFor ? `${htmlFor}-error` : undefined} className="text-[0.68rem] text-danger">
-          {error}
-        </p>
-      ) : (
-        hint && <p className="text-[0.68rem] text-muted-foreground">{hint}</p>
-      )}
+      {hint && <p className="mt-0.5 text-2xs text-muted-foreground">{hint}</p>}
     </div>
   )
 }
@@ -46,20 +30,6 @@ export const invalidProps = (id: string, error?: string) => ({
   'aria-invalid': Boolean(error),
   'aria-describedby': error ? `${id}-error` : undefined,
 })
-
-export function ToggleRow({ id, label, hint, checked, onChange, disabled }: { id: string; label: string; hint: string; checked: boolean; onChange?: (value: boolean) => void; disabled?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <Label htmlFor={id} className="text-xs">
-          {label}
-        </Label>
-        <p className="mt-0.5 text-[0.68rem] text-muted-foreground">{hint}</p>
-      </div>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} />
-    </div>
-  )
-}
 
 export function SimpleSelect({
   id,
@@ -125,7 +95,7 @@ export function useSave() {
 
 /** Stacks settings groups with hairline separators. */
 export function SettingsGroups({ children }: { children: ReactNode }) {
-  return <div className="divide-y divide-[var(--phoson-hairline)]">{children}</div>
+  return <div className="divide-y divide-hairline">{children}</div>
 }
 
 /** A settings group with its own form and save button. */
@@ -158,7 +128,7 @@ export function SettingsCard({
       </div>
       {onSubmit && (
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-h-4 text-[0.68rem]" aria-live="polite">
+          <div className="min-h-4 text-2xs" aria-live="polite">
             {error ? (
               <span role="alert" className="text-danger">
                 {error}
@@ -173,7 +143,7 @@ export function SettingsCard({
             )}
           </div>
           <Button type="submit" size="sm" disabled={!dirty || status === 'saving'} className="self-end sm:self-auto">
-            {status === 'saving' && <Loader2 className="animate-spin" />}
+            {status === 'saving' && <Spinner />}
             {status === 'saving' ? 'Saving…' : submitLabel}
           </Button>
         </div>
@@ -202,8 +172,8 @@ export function SettingsCard({
 /** Shown in account sections when the development preview has no signed-in user. */
 export function SignInRequired() {
   return (
-    <div className={cn('rounded-xl border border-dashed border-[var(--phoson-hairline)] p-6 text-center text-xs text-muted-foreground')}>
+    <EmptyState>
       Sign in to manage your account. The development preview has no signed-in user.
-    </div>
+    </EmptyState>
   )
 }

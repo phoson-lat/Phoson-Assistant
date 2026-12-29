@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
 import { useServerIcons } from '@/lib/mcp-icons'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { TextBlock } from './chat-ui'
 import { ActionView, DataView } from './action-view'
 import { AttachmentPreview } from './attachments'
@@ -24,7 +26,7 @@ const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bas
  * they are done, and a "preparing" row while the model is still writing a call.
  */
 
-const PANEL = 'mt-1 max-h-72 overflow-auto rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-[0.72rem] text-muted-foreground'
+const PANEL = 'mt-1 max-h-72 overflow-auto rounded-lg border border-hairline bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-2xs text-muted-foreground'
 
 const ServerIcon = ({ src, size }: { src: string; size: number }) => (
   <img src={src} alt="" aria-hidden className="shrink-0 rounded-[3px] object-contain" style={{ width: size, height: size }} />
@@ -49,7 +51,7 @@ function OutputLines({ text, tone }: { text: string; tone?: 'error' }) {
     <>
       <pre className={cn('whitespace-pre-wrap break-words', tone === 'error' && 'text-danger')}>{(all ? output.all : output.preview).join('\n')}</pre>
       {output.hidden > 0 && (
-        <button type="button" onClick={() => setAll(value => !value)} className="mt-1 font-mono text-[0.7rem] text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={() => setAll(value => !value)} className="mt-1 font-mono text-2xs text-muted-foreground hover:text-foreground">
           {all ? 'Show less' : `… +${output.hidden} more ${output.hidden === 1 ? 'line' : 'lines'}`}
         </button>
       )}
@@ -74,7 +76,7 @@ function DataOutput({ data, raw, error }: { data: object; raw: string; error?: s
     <div className={cn(PANEL, !asText && 'font-sans text-xs text-foreground')}>
       {asText ? <pre className="break-all whitespace-pre-wrap">{raw}</pre> : <DataView value={data} />}
       {error && <p className="mt-2 text-danger">{error}</p>}
-      <button type="button" onClick={() => setAsText(value => !value)} className="mt-2 font-mono text-[0.7rem] text-muted-foreground hover:text-foreground">
+      <button type="button" onClick={() => setAsText(value => !value)} className="mt-2 font-mono text-2xs text-muted-foreground hover:text-foreground">
         {asText ? 'Show formatted' : 'Show raw'}
       </button>
     </div>
@@ -97,13 +99,13 @@ function ToolOutput({ tool }: { tool: ToolCall }) {
       <div className={PANEL}>
         {command.stdout.trim() && <OutputLines text={command.stdout} />}
         {command.stderr.trim() && (
-          <div className={cn(command.stdout.trim() && 'mt-2 border-t border-[var(--dashboard-border)] pt-2')}>
+          <div className={cn(command.stdout.trim() && 'mt-2 border-t border-hairline pt-2')}>
             <OutputLines text={command.stderr} tone="error" />
           </div>
         )}
         {empty && <p className="italic">No output.</p>}
         {(command.returncode !== undefined || command.timedOut || command.truncated) && (
-          <p className="mt-2 text-[0.68rem]">
+          <p className="mt-2 text-2xs">
             {[command.returncode !== undefined && `exit ${command.returncode}`, command.timedOut && 'timed out', command.truncated && 'output truncated'].filter(Boolean).join(' · ')}
           </p>
         )}
@@ -117,7 +119,7 @@ function ToolOutput({ tool }: { tool: ToolCall }) {
   return (
     <div className={PANEL}>
       <OutputLines text={tool.result} />
-      {tool.resultTruncated && <p className="mt-1 text-[0.68rem] italic">Output shortened by the server.</p>}
+      {tool.resultTruncated && <p className="mt-1 text-2xs italic">Output shortened by the server.</p>}
       {tool.error && <p className="mt-2 text-danger">{tool.error}</p>}
     </div>
   )
@@ -176,11 +178,11 @@ function PlainToolRow({ tool }: { tool: ToolCall }) {
           {verb}
         </span>
         {detail && (
-          <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground" title={detail}>
+          <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground" title={detail}>
             · {detail}
           </span>
         )}
-        {!running && tool.durationMs ? <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(tool.durationMs)}</span> : null}
+        {!running && tool.durationMs ? <span className="shrink-0 font-mono text-2xs text-muted-foreground">· {formatDurationMs(tool.durationMs)}</span> : null}
         <StatusIcon
           aria-label={running ? 'Running' : failed ? 'Failed' : 'Done'}
           className={cn('ml-auto size-3 shrink-0', running && 'animate-spin text-violet', tool.status === 'completed' && 'text-success', failed && 'text-danger')}
@@ -188,7 +190,7 @@ function PlainToolRow({ tool }: { tool: ToolCall }) {
       </button>
       {/* A failure reads without expanding: its first line under the row, like the CLI. */}
       {failed && tool.error && !open && (
-        <p className="truncate pr-2 pl-[2.6rem] font-mono text-[0.7rem] text-danger" title={tool.error}>
+        <p className="truncate pr-2 pl-[2.6rem] font-mono text-2xs text-danger" title={tool.error}>
           {errorHeadline(tool.error)}
         </p>
       )}
@@ -212,7 +214,7 @@ export function ComposingRow({ tool }: { tool: ToolCall }) {
   const { verb, icon } = toolPresentation(tool.tool)
   return (
     <div className="my-1 flex items-center gap-2 px-2 py-1 text-xs" aria-live="polite" aria-busy title={tool.tool || undefined}>
-      <Loader2 className="size-3 shrink-0 animate-spin text-violet" />
+      <Spinner className="size-3 shrink-0 text-violet" />
       <ToolGlyph name={tool.tool} icon={icon} />
       <span style={shimmerTextStyle}>{verb}</span>
       <span className="phoson-dots flex text-violet" aria-hidden>
@@ -261,27 +263,27 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
         className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs dashboard-hover"
       >
         <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Loader2 className="size-3 shrink-0 animate-spin text-violet" />}
+        {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Spinner className="size-3 shrink-0 text-violet" />}
         {marks}
         <span className="shrink-0">{settled ? `${summary.count} ${summary.count === 1 ? 'tool' : 'tools'} used` : 'Using tools'}</span>
-        <span className="min-w-0 shrink truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
+        <span className="min-w-0 shrink truncate font-mono text-2xs text-muted-foreground">· {summary.names.join(', ')}</span>
         {current && (
           <span className="flex min-w-0 shrink-[2] items-center gap-1 text-muted-foreground" aria-live="polite">
             <span className="shrink-0">·</span>
             <span className="shrink-0" style={shimmerTextStyle}>{current.verb}</span>
-            {currentDetail && <span className="min-w-0 truncate font-mono text-[0.7rem]">{currentDetail}</span>}
+            {currentDetail && <span className="min-w-0 truncate font-mono text-2xs">{currentDetail}</span>}
           </span>
         )}
         {summary.errors > 0 && (
-          <span className="shrink-0 font-mono text-[0.7rem] text-danger">
+          <span className="shrink-0 font-mono text-2xs text-danger">
             · ✗ {summary.errors} {summary.errors === 1 ? 'error' : 'errors'}
           </span>
         )}
-        {settled && summary.totalMs > 0 && <span className="shrink-0 font-mono text-[0.7rem] text-muted-foreground">· {formatDurationMs(summary.totalMs)}</span>}
+        {settled && summary.totalMs > 0 && <span className="shrink-0 font-mono text-2xs text-muted-foreground">· {formatDurationMs(summary.totalMs)}</span>}
         {settled && (summary.errors > 0 ? <AlertTriangle className="ml-auto size-3 shrink-0 text-danger" /> : <Check className="ml-auto size-3 shrink-0 text-success" />)}
       </button>
       {open && (
-        <div className="ml-3 border-l border-[var(--dashboard-border)] pl-1">
+        <div className="ml-3 border-l border-hairline pl-1">
           {tools.map((tool, i) => (tool.status === 'composing' ? <ComposingRow key={`composing-${tool.index}-${i}`} tool={tool} /> : <ToolRow key={tool.callId || i} tool={tool} />))}
         </div>
       )}
@@ -327,18 +329,18 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
       aria-label="Approval request"
       className={cn(
         'my-2 rounded-[var(--radius)] border bg-[var(--phoson-surface)] p-3',
-        status === 'pending' ? 'border-warning/40' : 'border-[var(--phoson-hairline)]',
+        status === 'pending' ? 'border-warning/40' : 'border-hairline',
       )}
     >
       <div className="flex items-start gap-2.5">
         <ShieldAlert className={cn('mt-0.5 size-4 shrink-0', status === 'pending' ? 'text-warning' : 'text-muted-foreground')} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{status === 'pending' ? 'The agent wants your approval' : 'Approval'}</p>
-          <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[0.8125rem]">
+          <p className="mt-1 flex min-w-0 items-center gap-1.5 text-compact">
             <ToolGlyph name={approval.tool} icon={icon} size={14} />
             <span className="first-letter:uppercase">{verb}</span>
             {asRoot && (
-              <span className="rounded-full border border-danger/40 px-2 py-0.5 text-[0.65rem] font-medium text-danger">
+              <span className="rounded-full border border-danger/40 px-2 py-0.5 text-2xs font-medium text-danger">
                 as root
               </span>
             )}
@@ -348,15 +350,15 @@ function ApprovalCard({ approval }: { approval: ApprovalAsk }) {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-        {error && <p role="alert" className="mr-auto text-xs text-danger">{error}</p>}
+        {error && <ErrorText className="mr-auto">{error}</ErrorText>}
         {status === 'pending' ? (
           <>
             <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void decide('reject')}>
-              {busy === 'reject' ? <Loader2 className="animate-spin" /> : <X />}
+              {busy === 'reject' ? <Spinner /> : <X />}
               Reject
             </Button>
             <Button size="sm" disabled={busy !== null} onClick={() => void decide('approve')}>
-              {busy === 'approve' ? <Loader2 className="animate-spin" /> : <Check />}
+              {busy === 'approve' ? <Spinner /> : <Check />}
               Approve
             </Button>
           </>

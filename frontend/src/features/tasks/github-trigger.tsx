@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Loader2, Lock } from 'lucide-react'
+import { Lock } from 'lucide-react'
 
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getGitHub, listGitHubRepositories, type GitHubFilter, type GitHubRepository } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 /*
  * The filters of a task woken by GitHub: which repositories it watches and which pull
@@ -92,7 +94,7 @@ export function GitHubTriggerFields({ value, onChange }: { value: GitHubFilter; 
   if (load.state === 'loading') {
     return (
       <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" /> Loading your repositories…
+        <Spinner /> Loading your repositories…
       </p>
     )
   }
@@ -109,9 +111,9 @@ export function GitHubTriggerFields({ value, onChange }: { value: GitHubFilter; 
   }
   if (load.state === 'error') {
     return (
-      <p role="alert" className="text-xs text-danger">
+      <ErrorText>
         {load.message}
-      </p>
+      </ErrorText>
     )
   }
   // Repositories saved on the task that the app no longer reaches still show, so they can be removed.
@@ -122,7 +124,7 @@ export function GitHubTriggerFields({ value, onChange }: { value: GitHubFilter; 
     <div className="space-y-3">
       <fieldset className="space-y-1.5">
         <legend className="text-xs font-medium">Repositories</legend>
-        <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-[var(--dashboard-border)] p-2">
+        <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-hairline p-2">
           {load.repositories.length === 0 && missing.length === 0 && <p className="text-xs text-muted-foreground">The app is not installed on any repository yet.</p>}
           {load.repositories.map(repository => (
             <label key={repository.full_name} className="flex items-center gap-2 font-mono text-xs">

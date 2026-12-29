@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { Loader2 } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -8,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ApiError, login } from '@/lib/api'
 import { PREVIEW_ALLOWED, useSession } from '@/lib/session'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 function errorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
@@ -60,7 +61,7 @@ export default function LoginPage() {
           </h1>
           <p className="mt-1.5 text-sm text-muted-foreground">Use the administrator account created during setup.</p>
           {signOutReason && (
-            <p role="status" className="mt-4 rounded-[var(--radius)] border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-3 py-2 text-xs">
+            <p role="status" className="mt-4 rounded-[var(--radius)] border border-hairline bg-[var(--phoson-surface-2)] px-3 py-2 text-xs">
               {signOutReason}
             </p>
           )}
@@ -79,22 +80,22 @@ export default function LoginPage() {
               <Input id="login-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
             </div>
             {error && (
-              <p role="alert" className="text-xs text-danger">
+              <ErrorText>
                 {error}
-              </p>
+              </ErrorText>
             )}
             <Button type="submit" className="w-full" disabled={busy}>
-              {busy && <Loader2 className="animate-spin" />}
+              {busy && <Spinner />}
               {busy ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
 
           {PREVIEW_ALLOWED && (
-            <div className="mt-8 border-t border-[var(--phoson-hairline)] pt-4 text-center">
+            <div className="mt-8 border-t border-hairline pt-4 text-center">
               <Button variant="ghost" size="sm" className="text-xs text-muted-foreground" onClick={openPreview}>
                 Open the preview without signing in
               </Button>
-              <p className="text-[0.7rem] text-muted-foreground">Development builds only.</p>
+              <p className="text-2xs text-muted-foreground">Development builds only.</p>
             </div>
           )}
         </section>

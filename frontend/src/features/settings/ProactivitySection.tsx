@@ -98,7 +98,7 @@ export function ProactivitySection() {
           value={draft.watch}
           onChange={event => change({ watch: event.target.value })}
           placeholder="Pull requests waiting for my review, failing builds, anything urgent from customers…"
-          className="w-full rounded-md border border-[var(--dashboard-border)] bg-transparent px-3 py-2 text-xs"
+          className="w-full rounded-md border border-hairline bg-transparent px-3 py-2 text-xs"
         />
       </Field>
       <ToggleRow id="proactive-suggestions" label="Suggest new things" hint="Once a day, up to three ideas from your conversations, events and connected services. Nothing is done until you accept one." checked={draft.suggestions} onChange={suggestions => change({ suggestions })} />
@@ -128,7 +128,7 @@ export function ProactivitySection() {
       {!!saved.sources?.length && (
         <fieldset className="space-y-2">
           <legend className="text-xs font-medium">What checks and briefs can read</legend>
-          <p className="text-[0.68rem] text-muted-foreground">Turned on, their read-only tools run in the background without asking. Tools set to Deny stay off.</p>
+          <p className="text-2xs text-muted-foreground">Turned on, their read-only tools run in the background without asking. Tools set to Deny stay off.</p>
           {saved.sources.map(source => (
             <ToggleRow key={source.id} id={`proactive-source-${source.id}`} label={source.name} hint={source.read_tools ? `${source.read_tools} read-only ${source.read_tools === 1 ? 'tool' : 'tools'}` : 'No read-only tools; reconnect it if it should have some.'} checked={reads.includes(source.id)} onChange={on => toggleSource(source.id, on)} />
           ))}
@@ -139,7 +139,7 @@ export function ProactivitySection() {
           <p className="text-xs font-medium">Your agent's pending notes</p>
           <ul className="space-y-1">
             {saved.notes.map(note => (
-              <li key={note.id} className="flex items-start justify-between gap-3 text-[0.68rem]">
+              <li key={note.id} className="flex items-start justify-between gap-3 text-2xs">
                 <span>{note.content}</span>
                 <button type="button" onClick={() => void forget(note.id)} className="shrink-0 text-violet-soft underline-offset-2 hover:underline" aria-label={`Delete note: ${note.content}`}>Delete</button>
               </li>
@@ -147,7 +147,7 @@ export function ProactivitySection() {
           </ul>
         </div>
       )}
-      <p className="text-[0.68rem] text-muted-foreground">
+      <p className="text-2xs text-muted-foreground">
         Quiet hours in Notifications also apply to checks, not to the brief. Only tools a service marks as read-only are used in the background.
         The daily limit needs a model with a known price.
         {!saved.telegram && ' Link Telegram in Channels to be told there.'}
@@ -155,11 +155,11 @@ export function ProactivitySection() {
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" size="sm" variant="outline" onClick={() => void check()} disabled={dirty}>Check now</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => void check(true)} disabled={dirty}>Brief me now</Button>
-        <span className="text-[0.68rem] text-muted-foreground" aria-live="polite">
+        <span className="text-2xs text-muted-foreground" aria-live="polite">
           {checked || (saved.last_check_at ? `Last check ${relativeTime(saved.last_check_at)}` : 'No checks yet')}
         </span>
         {saved.conversation_id !== null && (
-          <Link to={`/chat/${saved.conversation_id}`} className="text-[0.68rem] text-violet-soft underline-offset-2 hover:underline">See the checks</Link>
+          <Link to={`/chat/${saved.conversation_id}`} className="text-2xs text-violet-soft underline-offset-2 hover:underline">See the checks</Link>
         )}
       </div>
     </SettingsCard>

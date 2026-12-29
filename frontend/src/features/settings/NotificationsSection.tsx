@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Loader2, RotateCw } from 'lucide-react'
+import { RotateCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ApiError } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { Field, SettingsCard, ToggleRow, useSave } from './controls'
 import { toMinutes, type PreferencesState } from './preferences'
 
@@ -43,7 +45,7 @@ export function NotificationsSection({ prefs }: { prefs: PreferencesState }) {
           </div>
         ) : (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" />
+            <Spinner />
             Loading preferences…
           </p>
         )}
@@ -85,7 +87,7 @@ export function NotificationsSection({ prefs }: { prefs: PreferencesState }) {
       }
     >
       <ToggleRow id="notify-enabled" label="Allow notifications" hint="Turn off to hear from agents only when you open a conversation." checked={enabled} onChange={setEnabled} />
-      <div className="space-y-4 border-t border-[var(--phoson-hairline)] pt-4">
+      <div className="space-y-4 border-t border-hairline pt-4">
         <ToggleRow
           id="notify-quiet"
           label="Quiet hours"
@@ -108,11 +110,11 @@ export function NotificationsSection({ prefs }: { prefs: PreferencesState }) {
               </Field>
             </div>
             {timeError ? (
-              <p role="alert" className="text-[0.68rem] text-danger">
+              <ErrorText className="text-2xs">
                 {timeError}
-              </p>
+              </ErrorText>
             ) : (
-              start > end && <p className="text-[0.68rem] text-muted-foreground">Spans midnight, ending the next morning.</p>
+              start > end && <p className="text-2xs text-muted-foreground">Spans midnight, ending the next morning.</p>
             )}
           </div>
         )}

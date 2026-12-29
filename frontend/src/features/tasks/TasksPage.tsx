@@ -16,6 +16,7 @@ import {
 } from '@/lib/api'
 import { useConversations, relativeTime } from '@/lib/conversations'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
 import { AgentAvatar, AgentPulse, InstructAgent, RunTimeline } from './task-ui'
 import { DEFAULT_GITHUB_FILTER, GitHubTriggerFields, githubTriggerLabel } from './github-trigger'
 
@@ -159,7 +160,7 @@ function TaskRow({
   return (
     <li
       className={cn(
-        'relative border-b border-[var(--phoson-hairline)] last:border-b-0',
+        'relative border-b border-hairline last:border-b-0',
         // A violet edge marks agents that are working right now.
         working && 'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-violet',
       )}
@@ -174,7 +175,7 @@ function TaskRow({
         <AgentAvatar status={task.status} enabled={task.enabled} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-[0.8125rem] font-medium">{task.title}</span>
+            <span className="truncate text-compact font-medium">{task.title}</span>
             <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
@@ -198,10 +199,10 @@ function TaskRow({
       </button>
 
       {open && (
-        <div id={detailsId} className="phoson-step-in border-t border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-4 py-4 sm:pl-16">
+        <div id={detailsId} className="phoson-step-in border-t border-hairline bg-[var(--phoson-surface-2)] px-4 py-4 sm:pl-16">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+              <p className="flex items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                 <Target className="size-3" />
                 Mission
               </p>
@@ -246,7 +247,7 @@ function TaskRow({
           {task.trigger_kind === 'github' && task.github_filter && (
             <div className="mt-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+                <p className="flex items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                   <GitPullRequest className="size-3" />
                   Watching
                 </p>
@@ -272,11 +273,11 @@ function TaskRow({
             </div>
           )}
 
-          <p className="mt-4 flex items-center gap-1.5 text-[0.7rem] font-medium tracking-wide text-muted-foreground uppercase">
+          <p className="mt-4 flex items-center gap-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
             <Activity className="size-3" />
             Runs
           </p>
-          {detailError && <p role="alert" className="mt-2 text-xs text-danger">{detailError}</p>}
+          {detailError && <ErrorText className="mt-2">{detailError}</ErrorText>}
           {!detail && !detailError && <p className="mt-2 text-xs text-muted-foreground">Loading executions…</p>}
           {detail && detail.executions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">No executions yet.</p>}
           {detail && detail.executions.length > 0 && (
@@ -315,9 +316,9 @@ function GitHubFilterEditor({ task, onCancel, onSaved }: { task: DelegatedTask; 
   }
 
   return (
-    <div className="mt-2 space-y-3 rounded-md border border-[var(--dashboard-border)] bg-background/40 p-3">
+    <div className="mt-2 space-y-3 rounded-md border border-hairline bg-background/40 p-3">
       <GitHubTriggerFields value={filter} onChange={setFilter} />
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <div className="flex justify-end gap-1.5">
         <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onCancel} disabled={saving}>
           Cancel
@@ -490,7 +491,7 @@ function CreateTaskDialog({
             <p className="text-xs text-muted-foreground">A webhook URL will be generated and shown once after creation.</p>
           )}
           {trigger === 'github' && <GitHubTriggerFields value={githubFilter} onChange={setGitHubFilter} />}
-          {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+          {error && <ErrorText>{error}</ErrorText>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
               Cancel
@@ -659,7 +660,7 @@ export default function TasksPage() {
       <div className="mt-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 className="text-base font-medium">All tasks</h2>
-          <p className="text-[0.8125rem] text-muted-foreground">Expand a task to watch its runs live, steer its agent, or open the full conversation.</p>
+          <p className="text-compact text-muted-foreground">Expand a task to watch its runs live, steer its agent, or open the full conversation.</p>
         </div>
         <Segmented<Filter>
           label="Filter tasks"
@@ -702,7 +703,7 @@ export default function TasksPage() {
         )}
         {load === 'error' && (
           <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-center">
-            <p role="alert" className="text-sm text-danger">{loadError}</p>
+            <ErrorText className="text-sm">{loadError}</ErrorText>
             <Button variant="outline" size="sm" onClick={() => setReloadKey(key => key + 1)}>Try again</Button>
           </div>
         )}

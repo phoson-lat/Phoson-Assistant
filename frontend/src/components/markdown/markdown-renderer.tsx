@@ -112,7 +112,7 @@ function SafeImage({ src, alt }: { src?: string; alt?: string }) {
       <button
         type="button"
         onClick={() => setLoad(true)}
-        className="my-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--dashboard-border)] px-3 py-2 text-left text-xs text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
+        className="my-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-hairline px-3 py-2 text-left text-xs text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
         title={src}
       >
         <ImageOff className="size-3.5 shrink-0" />
@@ -128,7 +128,7 @@ function SafeImage({ src, alt }: { src?: string; alt?: string }) {
 /** A sandbox path nothing can show, e.g. a file the agent never shared. */
 function MissingFile({ label, path }: { label: string; path: string }) {
   return (
-    <span title={`${path} was not shared to the chat`} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-[var(--dashboard-border)] px-2 py-0.5 align-middle text-xs text-muted-foreground">
+    <span title={`${path} was not shared to the chat`} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-hairline px-2 py-0.5 align-middle text-xs text-muted-foreground">
       <FileX className="size-3 shrink-0" />
       <span className="min-w-0 truncate">{label}</span>
     </span>
@@ -170,7 +170,7 @@ function MarkdownRendererBase({ content, className, streaming = false }: { conte
         // Fenced blocks have a language class or span lines; the rest is inline code.
         if (codeClass != null || code.includes('\n')) return <CodeBlock code={code} language={language || undefined} streaming={streaming} />
         return (
-          <code className="rounded border border-border/50 bg-muted/60 px-1.5 py-0.5 font-mono text-[13px] text-foreground dark:border-white/[0.06] dark:bg-white/[0.04]" {...props}>
+          <code className="rounded border border-border/50 bg-muted/60 px-1.5 py-0.5 font-mono text-compact text-foreground dark:border-white/[0.06] dark:bg-white/[0.04]" {...props}>
             {children}
           </code>
         )

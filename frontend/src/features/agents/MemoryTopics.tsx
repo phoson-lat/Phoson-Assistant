@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { getMemoryHistory, getMemoryTopics, saveMemoryTopic, undoMemoryChange, type MemoryChange, type MemoryTopic } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
+import { ErrorText } from '@/components/ui/error-text'
 
 /* The agent's memory by subject, and what changed lately in all of it. */
 
@@ -67,7 +68,7 @@ export function MemoryTopics({ agentId, onUndone }: { agentId: number; onUndone:
     }, 'Could not undo the change.')
 
   return (
-    <section aria-label="Memory topics" className="space-y-2 border-t border-[var(--phoson-hairline)] pt-3 text-xs">
+    <section aria-label="Memory topics" className="space-y-2 border-t border-hairline pt-3 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 font-medium">Topics</span>
         {topics.map(topic => (
@@ -106,7 +107,7 @@ export function MemoryTopics({ agentId, onUndone }: { agentId: number; onUndone:
         <ul aria-label="Memory history" className="max-h-56 space-y-1.5 overflow-y-auto">
           {history.length === 0 && <li className="text-muted-foreground">No changes yet.</li>}
           {history.map(change => (
-            <li key={change.id} className="rounded-md border border-[var(--phoson-hairline)] p-2">
+            <li key={change.id} className="rounded-md border border-hairline p-2">
               <div className="flex items-center gap-2">
                 <span className="font-medium">{change.topic ?? 'General'}</span>
                 <span className="text-muted-foreground">{change.author === 'user' ? 'You' : 'Agent'} · {relativeTime(change.created_at).toLowerCase()}</span>
@@ -124,7 +125,7 @@ export function MemoryTopics({ agentId, onUndone }: { agentId: number; onUndone:
         </ul>
       )}
       {unavailable && <p className="text-muted-foreground">Could not load the topics.</p>}
-      {error && <p role="alert" className="text-danger">{error}</p>}
+      {error && <ErrorText className="text-[length:inherit]">{error}</ErrorText>}
     </section>
   )
 }

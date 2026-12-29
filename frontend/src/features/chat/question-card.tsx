@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Check, Loader2, MessageCircleQuestion, SkipForward } from 'lucide-react'
+import { Check, MessageCircleQuestion, SkipForward } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { ApiError, answerQuestions, decideApproval } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import type { ApprovalAsk } from './reply-parts'
 import { parseArgs } from './tool-labels'
 
@@ -79,7 +81,7 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
     <div
       role="group"
       aria-label="Questions from the agent"
-      className={cn('my-2 rounded-[var(--radius)] border bg-[var(--phoson-surface)] p-3', pending ? 'border-violet/40' : 'border-[var(--phoson-hairline)]')}
+      className={cn('my-2 rounded-[var(--radius)] border bg-[var(--phoson-surface)] p-3', pending ? 'border-violet/40' : 'border-hairline')}
     >
       <div className="flex items-start gap-2.5">
         <MessageCircleQuestion className={cn('mt-0.5 size-4 shrink-0', pending ? 'text-violet' : 'text-muted-foreground')} />
@@ -93,7 +95,7 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
             const answer = answerOf(question.id)
             return (
               <fieldset key={question.id} disabled={!pending || busy !== null} className="min-w-0">
-                <legend className="text-[0.8125rem]">
+                <legend className="text-compact">
                   <span className="mr-1.5 text-xs font-medium text-muted-foreground">{question.header}</span>
                   {question.question}
                 </legend>
@@ -109,7 +111,7 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
                         onClick={() => choose(question, option.id)}
                         className={cn(
                           'flex w-full flex-col items-start rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-default',
-                          on ? 'border-violet bg-[var(--dashboard-active)]' : 'border-[var(--phoson-hairline)] dashboard-hover',
+                          on ? 'border-violet bg-[var(--dashboard-active)]' : 'border-hairline dashboard-hover',
                         )}
                       >
                         <span className="font-medium">{option.label}</span>
@@ -124,7 +126,7 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
                       maxLength={2000}
                       placeholder="Something else…"
                       aria-label={`Other answer to: ${question.question}`}
-                      className="h-8 rounded-md border border-[var(--phoson-hairline)] bg-transparent px-2.5 text-xs outline-none focus-visible:border-violet"
+                      className="h-8 rounded-md border border-hairline bg-transparent px-2.5 text-xs outline-none focus-visible:border-violet"
                     />
                   )}
                 </div>
@@ -135,18 +137,18 @@ export function QuestionCard({ approval }: { approval: ApprovalAsk }) {
       )}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
         {error && (
-          <p role="alert" className="mr-auto text-xs text-danger">
+          <ErrorText className="mr-auto">
             {error}
-          </p>
+          </ErrorText>
         )}
         {pending ? (
           <>
             <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void send('skip')}>
-              {busy === 'skip' ? <Loader2 className="animate-spin" /> : <SkipForward />}
+              {busy === 'skip' ? <Spinner /> : <SkipForward />}
               Skip
             </Button>
             <Button size="sm" disabled={busy !== null || !answeredAny} onClick={() => void send('answer')}>
-              {busy === 'answer' ? <Loader2 className="animate-spin" /> : <Check />}
+              {busy === 'answer' ? <Spinner /> : <Check />}
               Send answers
             </Button>
           </>

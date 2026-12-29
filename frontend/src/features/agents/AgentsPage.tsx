@@ -18,6 +18,7 @@ import { relativeTime } from '@/lib/conversations'
 import { costLabel, formatTokens } from '@/lib/usage'
 import { cn } from '@/lib/utils'
 import { AgentAvatar, AgentPulse } from '@/features/tasks/task-ui'
+import { ErrorText } from '@/components/ui/error-text'
 
 const POLL_MS = 4000
 
@@ -69,7 +70,7 @@ function AgentCard({
       aria-label={agent.name}
       className={cn(
         'relative flex flex-col overflow-hidden rounded-[var(--radius)] border bg-[var(--phoson-surface)] p-4 transition-colors',
-        agent.is_primary ? 'border-[var(--dashboard-accent-border)] md:col-span-2' : 'border-[var(--phoson-hairline)]',
+        agent.is_primary ? 'border-[var(--dashboard-accent-border)] md:col-span-2' : 'border-hairline',
         working && 'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-violet',
       )}
     >
@@ -85,7 +86,7 @@ function AgentCard({
               </StatusBadge>
             )}
           </div>
-          <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{agent.role || 'No role yet'}</p>
+          <p className="mt-0.5 text-compact text-muted-foreground">{agent.role || 'No role yet'}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button variant="ghost" size="icon" className="size-8" onClick={() => onMemory(agent)} aria-label={`Memory of ${agent.name}`} title="Memory">
@@ -117,7 +118,7 @@ function AgentCard({
       )}
 
       {agent.goals && (
-        <div className="mt-3 flex gap-2 rounded-md border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-3 py-2 text-xs">
+        <div className="mt-3 flex gap-2 rounded-md border border-hairline bg-[var(--phoson-surface-2)] px-3 py-2 text-xs">
           <Flag className="mt-0.5 size-3 shrink-0 text-violet-soft" />
           <p className="line-clamp-2 text-foreground/80">{agent.goals}</p>
         </div>
@@ -248,7 +249,7 @@ function MemoryDialog({ agent, onOpenChange, onSaved }: { agent?: Agent; onOpenC
             Loading memory…
           </div>
         )}
-        {state === 'error' && !memory && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {state === 'error' && !memory && <ErrorText className="text-sm">{error}</ErrorText>}
         {memory && state !== 'loading' && (
           <form onSubmit={event => void save(event)} className="space-y-2">
             <Label htmlFor="agent-memory" className="sr-only">Memory</Label>
@@ -475,7 +476,7 @@ function AgentDialog({
               />
             )
           )}
-          {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+          {error && <ErrorText>{error}</ErrorText>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
               Cancel
@@ -584,7 +585,7 @@ export default function AgentsPage() {
       )}
       {load === 'error' && (
         <Panel className="mt-8 flex min-h-40 flex-col items-center justify-center gap-2 text-center">
-          <p role="alert" className="text-sm text-danger">{loadError}</p>
+          <ErrorText className="text-sm">{loadError}</ErrorText>
           <Button variant="outline" size="sm" onClick={() => setReloadKey(key => key + 1)}>Try again</Button>
         </Panel>
       )}
@@ -596,7 +597,7 @@ export default function AgentsPage() {
             ))}
           </ul>
           {agents.length <= 1 && (
-            <div className="mt-3 flex items-center gap-3 rounded-[var(--radius)] border border-dashed border-[var(--phoson-hairline)] px-4 py-3 text-xs text-muted-foreground">
+            <div className="mt-3 flex items-center gap-3 rounded-[var(--radius)] border border-dashed border-hairline px-4 py-3 text-xs text-muted-foreground">
               <Users className="size-4 shrink-0" />
               <p>Add agents with their own role, like a PR reviewer or a daily briefer, or ask your primary agent in chat to create one.</p>
             </div>

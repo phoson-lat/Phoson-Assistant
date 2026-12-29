@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { listTools, setToolPolicy, type AgentTool, type ToolPolicy } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
 
 /*
  * The tools agents can use and the user's rule for each: run it, ask first, or never.
@@ -48,11 +49,11 @@ function ToolRow({ tool, label, saving, onChange }: { tool: AgentTool; label: st
     <li className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[0.8125rem] font-medium">{label}</span>
+          <span className="text-compact font-medium">{label}</span>
           {/* An MCP tool's full name only repeats the server and the label. */}
-          {!tool.group.startsWith(MCP_GROUP) && <code className="text-[0.65rem] text-muted-foreground">{tool.name}</code>}
+          {!tool.group.startsWith(MCP_GROUP) && <code className="text-2xs text-muted-foreground">{tool.name}</code>}
           {tool.locked && (
-            <span className="flex items-center gap-1 text-[0.65rem] text-muted-foreground" title="Always requires approval">
+            <span className="flex items-center gap-1 text-2xs text-muted-foreground" title="Always requires approval">
               <Lock className="size-3" />
               Always asks
             </span>
@@ -65,7 +66,7 @@ function ToolRow({ tool, label, saving, onChange }: { tool: AgentTool; label: st
         </button>
       </div>
       {tool.locked ? (
-        <span className="self-start rounded-lg border border-[var(--phoson-hairline)] px-2.5 py-1 text-xs text-warning sm:self-auto">Ask</span>
+        <span className="self-start rounded-lg border border-hairline px-2.5 py-1 text-xs text-warning sm:self-auto">Ask</span>
       ) : (
         <Segmented<ToolPolicy> label={`Policy for ${label}`} value={tool.policy} onChange={onChange} options={policyOptions} size="xs" disabled={saving} />
       )}
@@ -108,7 +109,7 @@ function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onCh
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-x-2">
               <span role="heading" aria-level={2} className="text-sm font-medium">{title}</span>
-              {mcp && <span data-slot="badge" className="py-0.5 text-[0.65rem]">MCP</span>}
+              {mcp && <span data-slot="badge" className="py-0.5 text-2xs">MCP</span>}
               <span className="text-xs text-muted-foreground">{tools.length} {tools.length === 1 ? 'tool' : 'tools'}</span>
               {policyOptions.map(option => {
                 const count = tools.filter(tool => tool.policy === option.value).length
@@ -126,7 +127,7 @@ function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onCh
         )}
       </div>
       {confirming && (
-        <div role="group" aria-label={`Confirm allowing all ${title} tools`} className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--phoson-hairline)] px-4 py-2.5 text-xs">
+        <div role="group" aria-label={`Confirm allowing all ${title} tools`} className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline px-4 py-2.5 text-xs">
           <span className="mr-auto text-muted-foreground">Allow all {free.length} {title} tools to run without asking? Some may change or delete data.</span>
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setConfirming(false)}>
             Cancel
@@ -137,7 +138,7 @@ function ToolGroup({ group, tools, shown, open, saving, onToggle, onChange, onCh
         </div>
       )}
       {open && (
-        <ul className="divide-y divide-[var(--phoson-hairline)] border-t border-[var(--phoson-hairline)]">
+        <ul className="divide-y divide-hairline border-t border-hairline">
           {shown.map(tool => (
             <ToolRow key={tool.name} tool={tool} label={label(tool)} saving={saving.has(tool.name)} onChange={policy => onChange(tool, policy)} />
           ))}
@@ -282,7 +283,7 @@ export default function ToolsPage() {
       <Panel muted className="mt-8 p-4">
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-violet-soft" />
-          <div className="min-w-0 flex-1 text-[0.8125rem]">
+          <div className="min-w-0 flex-1 text-compact">
             <p className="font-medium">Checked before every tool call, for every agent</p>
             <p className="mt-0.5 text-muted-foreground">
               <span className="text-success">Allow</span> runs immediately. <span className="text-warning">Ask</span> pauses the agent until you approve or reject the call in the chat
@@ -302,7 +303,7 @@ export default function ToolsPage() {
       )}
       {load === 'error' && (
         <Panel className="mt-8 flex min-h-40 flex-col items-center justify-center gap-2 text-center">
-          <p role="alert" className="text-sm text-danger">{loadError}</p>
+          <ErrorText className="text-sm">{loadError}</ErrorText>
           <Button variant="outline" size="sm" onClick={() => setReloadKey(key => key + 1)}>
             Try again
           </Button>

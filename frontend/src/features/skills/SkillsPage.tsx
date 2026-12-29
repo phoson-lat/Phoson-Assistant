@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BookMarked, Check, Loader2, Trash2 } from 'lucide-react'
+import { BookMarked, Check, Trash2 } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 
 import { IconTile, Notice, Page, PageHeader, Panel, StatusBadge, useNotice } from '@/components/page'
@@ -7,13 +7,15 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { ApiError, approveSkill, deleteSkill, getSkill, importSkill, listSkills, rejectSkill, setSkillEnabled, type Skill, type SkillDetail } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 const errorText = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback)
 
 /** Shown as written, never rendered: what is approved is the text the agent reads. */
 function Text({ label, children }: { label: string; children: string }) {
   return (
-    <pre aria-label={label} tabIndex={0} className="max-h-[28rem] overflow-auto rounded-md border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-[0.72rem] break-words whitespace-pre-wrap">
+    <pre aria-label={label} tabIndex={0} className="max-h-[28rem] overflow-auto rounded-md border border-hairline bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-2xs break-words whitespace-pre-wrap">
       {children}
     </pre>
   )
@@ -91,7 +93,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
   if (!skill) return <p className="mt-3 text-xs text-muted-foreground">{error || 'Loading…'}</p>
 
   return (
-    <div className="mt-3 space-y-3 border-t border-[var(--phoson-hairline)] pt-3">
+    <div className="mt-3 space-y-3 border-t border-hairline pt-3">
       {skill.pending ? (
         <>
           <p className="text-xs font-medium">{skill.approved ? 'A new version waits for you. The one in use does not change until you approve.' : 'Read it all before approving: agents will follow it.'}</p>
@@ -135,7 +137,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
               onNotice(`Approved ${skill.name}.`)
               onChanged()
             }, 'Could not approve it.')}>
-              {busy ? <Loader2 className="animate-spin" /> : <Check />}
+              {busy ? <Spinner /> : <Check />}
               Approve
             </Button>
           </div>
@@ -147,7 +149,7 @@ function Detail({ id, onChanged, onRemoved, onNotice }: {
           <Files files={skill.files} />
         </>
       )}
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       {skill.approved && (
         <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
           {deleting ? (
@@ -200,12 +202,12 @@ function ImportForm({ onImported }: { onImported: (skill: SkillDetail) => void }
       <div className="flex gap-2">
         <Input value={url} onChange={event => setUrl(event.target.value)} required type="url" aria-label="GitHub address" disabled={busy} placeholder="https://github.com/owner/repo/tree/main/skills/name" className="h-8 font-mono text-xs md:text-xs" />
         <Button type="submit" size="sm" disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />}
+          {busy && <Spinner />}
           Import
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">The folder of a skill (with its SKILL.md) in a public GitHub repository. You review every file before any agent uses it.</p>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
     </form>
   )
 }
@@ -257,7 +259,7 @@ export default function SkillsPage() {
         void load()
         show(skill.id)
       }} />
-      {error && <p role="alert" className="mt-4 text-xs text-danger">{error}</p>}
+      {error && <ErrorText className="mt-4">{error}</ErrorText>}
       {skills?.length === 0 && <p className="mt-8 text-sm text-muted-foreground">No skills yet.</p>}
       <ul className="mt-6 space-y-3">
         {skills?.map(skill => (

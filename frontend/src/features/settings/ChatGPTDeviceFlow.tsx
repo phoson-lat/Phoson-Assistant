@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Check, CircleAlert, Copy, ExternalLink, Loader2, RotateCw, TimerOff } from 'lucide-react'
+import { Check, CircleAlert, Copy, ExternalLink, RotateCw, TimerOff } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ApiError, pollChatGPTDevice, startChatGPTDevice, type ChatGPTDeviceStart } from '@/lib/api'
+import { Spinner } from '@/components/ui/spinner'
 import { Field } from './controls'
 import { ENCRYPTION_NOT_CONFIGURED } from './provider-messages'
 
@@ -130,7 +131,7 @@ export function ChatGPTDeviceFlow({ onConnected }: { onConnected: (connectionId:
           <Input id="chatgpt-name" value={name} maxLength={100} onChange={event => setName(event.target.value)} className="h-9 text-xs md:text-xs" />
         </Field>
         <Button type="button" className="w-full" disabled={flow.phase === 'starting'} onClick={() => void start()}>
-          {flow.phase === 'starting' && <Loader2 className="animate-spin" />}
+          {flow.phase === 'starting' && <Spinner />}
           {flow.phase === 'starting' ? 'Getting a code…' : 'Get a sign-in code'}
         </Button>
       </div>
@@ -146,7 +147,7 @@ export function ChatGPTDeviceFlow({ onConnected }: { onConnected: (connectionId:
           <li>Enter the code below and authorize the device.</li>
           <li>Come back here; this connects automatically.</li>
         </ol>
-        <div className="flex items-center justify-between gap-3 rounded-[var(--radius)] border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-4 py-3">
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius)] border border-hairline bg-[var(--phoson-surface-2)] px-4 py-3">
           <span className="font-mono text-xl font-semibold tracking-[0.2em]" aria-label={`Code ${code.split('').join(' ')}`}>
             {code}
           </span>
@@ -162,7 +163,7 @@ export function ChatGPTDeviceFlow({ onConnected }: { onConnected: (connectionId:
           </a>
         </Button>
         <p role="status" className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" />
+          <Spinner />
           Waiting for authorization… code expires in {remaining}
         </p>
       </div>

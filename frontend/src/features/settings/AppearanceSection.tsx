@@ -26,7 +26,7 @@ export function AppearanceSection() {
               onClick={() => setTheme(value)}
               className={cn(
                 'flex flex-col items-center gap-2 rounded-xl border px-3 py-4 text-xs transition-colors',
-                active ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-foreground' : 'border-[var(--phoson-hairline)] text-muted-foreground dashboard-hover hover:text-foreground',
+                active ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-foreground' : 'border-hairline text-muted-foreground dashboard-hover hover:text-foreground',
               )}
             >
               <Icon className={cn('size-4', active && 'text-violet')} />

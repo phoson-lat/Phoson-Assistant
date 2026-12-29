@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { AlertTriangle, ExternalLink, Loader2 } from 'lucide-react'
+import { AlertTriangle, ExternalLink } from 'lucide-react'
 import { Link } from 'react-router'
 
 import { ChannelIcon } from '@/components/channel-icon'
@@ -18,6 +18,8 @@ import {
   type TelegramStatus,
 } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 /*
  * Telegram: the user's own bot from BotFather, linked to their private chat with a
@@ -31,7 +33,7 @@ const errorText = (error: unknown, fallback: string) => (error instanceof ApiErr
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2 text-[0.8125rem]">
+    <div className="flex items-center justify-between gap-4 py-2 text-compact">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 truncate text-right">{children}</dd>
     </div>
@@ -58,7 +60,7 @@ function ConnectBot({ onConnected }: { onConnected: (status: TelegramStatus) => 
   }
 
   return (
-    <form onSubmit={submit} aria-label="Connect a Telegram bot" className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4">
+    <form onSubmit={submit} aria-label="Connect a Telegram bot" className="mt-4 grid gap-3 border-t border-hairline pt-4">
       <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
         <li>
           In Telegram, open{' '}
@@ -87,13 +89,13 @@ function ConnectBot({ onConnected }: { onConnected: (status: TelegramStatus) => 
         />
       </div>
       {error && (
-        <p role="alert" className="text-xs text-danger">
+        <ErrorText>
           {error}
-        </p>
+        </ErrorText>
       )}
       <div className="flex justify-end">
         <Button type="submit" size="sm" disabled={busy || !token.trim()}>
-          {busy && <Loader2 className="animate-spin" />}
+          {busy && <Spinner />}
           Connect bot
         </Button>
       </div>
@@ -104,17 +106,17 @@ function ConnectBot({ onConnected }: { onConnected: (status: TelegramStatus) => 
 function LinkChat({ link, onStart, busy }: { link: TelegramLink | null; onStart: () => void; busy: boolean }) {
   if (!link) {
     return (
-      <div className="mt-3 flex flex-col gap-2 rounded-md border border-dashed border-[var(--dashboard-border)] p-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-3 flex flex-col gap-2 rounded-md border border-dashed border-hairline p-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">Link your Telegram account so only you can talk to this bot.</p>
         <Button size="sm" onClick={onStart} disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />}
+          {busy && <Spinner />}
           Link my Telegram
         </Button>
       </div>
     )
   }
   return (
-    <div className="mt-3 grid gap-2 rounded-md border border-[var(--dashboard-border)] p-3" aria-live="polite">
+    <div className="mt-3 grid gap-2 rounded-md border border-hairline p-3" aria-live="polite">
       <p className="text-xs">Open the bot and press Start. This link works once, for 10 minutes.</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" asChild>
@@ -124,11 +126,11 @@ function LinkChat({ link, onStart, busy }: { link: TelegramLink | null; onStart:
           </a>
         </Button>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Loader2 className="size-3 animate-spin" />
+          <Spinner className="size-3" />
           Waiting for you to press Start…
         </span>
       </div>
-      <p className="break-all font-mono text-[0.7rem] text-muted-foreground">{link.url}</p>
+      <p className="break-all font-mono text-2xs text-muted-foreground">{link.url}</p>
     </div>
   )
 }
@@ -200,19 +202,19 @@ export function TelegramPanel() {
             <h2 className="text-sm font-medium">Telegram</h2>
             {status && (bot ? status.chat ? <StatusBadge tone="success">Linked</StatusBadge> : <StatusBadge tone="warning">Not linked</StatusBadge> : <StatusBadge tone="muted">Not connected</StatusBadge>)}
           </div>
-          <p className="mt-1 text-[0.8125rem] text-muted-foreground">Talk to your agent from your own Telegram bot, and get its notifications and approvals there.</p>
+          <p className="mt-1 text-compact text-muted-foreground">Talk to your agent from your own Telegram bot, and get its notifications and approvals there.</p>
         </div>
       </div>
 
       {loadError && (
-        <p role="alert" className="mt-3 text-xs text-danger">
+        <ErrorText className="mt-3">
           {loadError}
-        </p>
+        </ErrorText>
       )}
       {status && !bot && <ConnectBot onConnected={setStatus} />}
       {bot && (
         <>
-          <dl className="mt-4 divide-y divide-[var(--phoson-hairline)] border-t border-[var(--phoson-hairline)]">
+          <dl className="mt-4 divide-y divide-hairline border-t border-hairline">
             <DetailRow label="Bot">
               <a href={bot.url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
                 @{bot.username}
@@ -234,9 +236,9 @@ export function TelegramPanel() {
           </p>
           {!status.chat && <LinkChat link={link} onStart={() => void act('link')} busy={busy === 'link'} />}
           {error && (
-            <p role="alert" className="mt-3 text-xs text-danger">
+            <ErrorText className="mt-3">
               {error}
-            </p>
+            </ErrorText>
           )}
           <div className="mt-3 flex justify-end gap-2">
             {status.chat && (

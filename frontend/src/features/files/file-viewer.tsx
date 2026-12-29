@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Code2, Download, Eye, FileQuestion, Loader2, X } from 'lucide-react'
+import { Code2, Download, Eye, FileQuestion, X } from 'lucide-react'
 
 import { CodeBlock } from '@/components/beui/code-block'
 import { Markdown } from '@/components/markdown'
 import { formatBytes, useAttachmentBlob, useObjectUrl } from './file-data'
 import type { Attachment } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { fileKind, fileLanguage, type FileKind } from './file-kind'
 import { htmlDocument, MAX_HTML_BYTES } from './html-document'
 import { SpreadsheetView } from './spreadsheet'
@@ -77,7 +79,7 @@ function TextView({ text, file, truncated }: { text: string; file: Attachment; t
       {text.length <= HIGHLIGHT_LIMIT ? (
         <CodeBlock code={text} language={fileLanguage(file.filename)} filename={file.filename} maxHeight={100_000} />
       ) : (
-        <pre className="rounded-lg border border-[var(--dashboard-border)] p-3 font-mono text-xs whitespace-pre">{text}</pre>
+        <pre className="rounded-lg border border-hairline p-3 font-mono text-xs whitespace-pre">{text}</pre>
       )}
     </div>
   )
@@ -144,7 +146,7 @@ function PdfFrame({ blob, title }: { blob: Blob; title: string }) {
 function Loading() {
   return (
     <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" /> Loading file…
+      <Spinner className="size-4" /> Loading file…
     </div>
   )
 }
@@ -157,11 +159,11 @@ function ViewerContent({ file, onClose }: { file: Attachment; onClose: () => voi
   const previewable = kind === 'html' || kind === 'markdown'
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--dashboard-border)] px-4 py-2.5">
-        <span className="rounded-full border border-[var(--dashboard-border)] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+      <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-4 py-2.5">
+        <span className="rounded-full border border-hairline px-2 py-0.5 text-3xs font-semibold tracking-wider text-muted-foreground uppercase">
           {KIND_LABEL[kind]}
         </span>
-        <h2 className="min-w-0 truncate font-mono text-[0.8125rem]">{file.filename}</h2>
+        <h2 className="min-w-0 truncate font-mono text-compact">{file.filename}</h2>
         <span className="shrink-0 text-xs text-muted-foreground">{formatBytes(file.size_bytes)}</span>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {previewable && (
@@ -182,9 +184,9 @@ function ViewerContent({ file, onClose }: { file: Attachment; onClose: () => voi
       </div>
       <div className="min-h-0 flex-1">
         {failed ? (
-          <p role="alert" className="p-6 text-sm text-danger">
+          <ErrorText className="p-6 text-sm">
             This file is no longer available.
-          </p>
+          </ErrorText>
         ) : blob && url ? (
           <Body file={file} kind={kind} blob={blob} url={url} source={source} />
         ) : (
@@ -258,7 +260,7 @@ export function FileViewerPanel() {
       className={cn(
         'phoson-step-in flex min-h-0 flex-col bg-background outline-none',
         // Beside the conversation on wide screens; over the page on narrow ones.
-        'fixed inset-0 z-50 lg:relative lg:inset-auto lg:z-auto lg:w-[var(--viewer-width)] lg:shrink-0 lg:border-l lg:border-[var(--dashboard-border)]',
+        'fixed inset-0 z-50 lg:relative lg:inset-auto lg:z-auto lg:w-[var(--viewer-width)] lg:shrink-0 lg:border-l lg:border-hairline',
       )}
     >
       <div

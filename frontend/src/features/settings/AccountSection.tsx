@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ImageUp, Loader2, RotateCw } from 'lucide-react'
+import { ImageUp, RotateCw } from 'lucide-react'
 
 import { AvatarCropDialog } from '@/components/avatar-cropper'
 import { UserAvatar } from '@/components/user-avatar'
@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input'
 import { ApiError, updateProfile, uploadAvatar, type SessionUser } from '@/lib/api'
 import { AVATAR_SOURCE_MAX_BYTES } from '@/lib/image-crop'
 import { useSession } from '@/lib/session'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { Field, SettingsCard, SettingsGroups, SimpleSelect, invalidProps, useSave } from './controls'
 import { deviceTimeZone, languageOptions, timeZoneOptions, type PreferencesState } from './preferences'
 
@@ -66,11 +68,11 @@ function PhotoCard({ user }: { user: SessionUser }) {
             {avatarUrl ? 'Change photo' : 'Upload photo'}
           </Button>
           {error ? (
-            <p role="alert" className="text-[0.68rem] text-danger">
+            <ErrorText className="text-2xs">
               {error}
-            </p>
+            </ErrorText>
           ) : (
-            <p className="text-[0.68rem] text-muted-foreground">Any image; you can crop it to a square before saving.</p>
+            <p className="text-2xs text-muted-foreground">Any image; you can crop it to a square before saving.</p>
           )}
         </div>
       </div>
@@ -189,7 +191,7 @@ function RegionCard({ prefs }: { prefs: PreferencesState }) {
           </div>
         ) : (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" />
+            <Spinner />
             Loading preferences…
           </p>
         )}

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, Square, Volume2 } from 'lucide-react'
+import { Mic, Square, Volume2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { ApiError, speakText, transcribeAudio } from '@/lib/api'
+import { Spinner } from '@/components/ui/spinner'
 
 /* Voice in the chat: dictating a message and hearing a reply. */
 
@@ -74,7 +75,7 @@ export function MicButton({ onText, onProblem, disabled }: { onText: (text: stri
       disabled={!supported || state === 'working' || (disabled && state === 'idle')}
       onClick={() => (state === 'recording' ? recorder.current?.stop() : void start())}
     >
-      {state === 'working' ? <Loader2 className="size-4 animate-spin" /> : state === 'recording' ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
+      {state === 'working' ? <Spinner className="size-4" /> : state === 'recording' ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
     </Button>
   )
 }
@@ -151,9 +152,9 @@ export function ReadAloud({ text }: { text: string }) {
         aria-label={label}
         className="grid size-6 place-items-center rounded-md text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
       >
-        {state === 'loading' ? <Loader2 className="size-3.5 animate-spin" /> : busy ? <Square className="size-3 fill-current" /> : <Volume2 className="size-3.5" />}
+        {state === 'loading' ? <Spinner /> : busy ? <Square className="size-3 fill-current" /> : <Volume2 className="size-3.5" />}
       </button>
-      {error && <span role="alert" className="text-[0.65rem] text-danger">{error}</span>}
+      {error && <span role="alert" className="text-2xs text-danger">{error}</span>}
     </>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Loader2, Plug } from 'lucide-react'
+import { Plug } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router'
 
 import { BrandLogo } from '@/components/brand-logo'
@@ -7,6 +7,8 @@ import { StatusBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ApiError, completeOAuth, disconnectOAuth, listOAuthConnections, startOAuth, type OAuthConnection } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { IntegrationCard } from './IntegrationCard'
 import { CALLBACK_PATH, readReturn, returnAddress, SERVICES } from './oauth'
 
@@ -110,7 +112,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
         !open && (
           <span className="flex gap-1">
             <Button variant={connected ? 'ghost' : 'outline'} size="sm" className="h-7 text-xs" disabled={busy} onClick={() => (needsForm ? setOpen(true) : start())}>
-              {busy && <Loader2 className="animate-spin" />}
+              {busy && <Spinner />}
               {connected ? 'Reconnect' : 'Connect'}
             </Button>
             {connected && (
@@ -132,7 +134,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
         </ul>
       )}
       {open && (
-        <div className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4 text-xs">
+        <div className="mt-4 grid gap-3 border-t border-hairline pt-4 text-xs">
           {service.setup && (
             <>
               <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
@@ -170,7 +172,7 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
               </p>
               <Input aria-label="Address you were sent to" value={address} onChange={event => setAddress(event.target.value)} placeholder="http://localhost/integrations/oauth/callback?code=…" className={field} />
               <Button type="submit" size="sm" className="justify-self-end" disabled={busy || !address.trim()}>
-                {busy && <Loader2 className="animate-spin" />}
+                {busy && <Spinner />}
                 Finish
               </Button>
             </form>
@@ -181,14 +183,14 @@ function ServiceCard({ service, connection, onChange, onNotice }: {
             </Button>
             {!pasting && (
               <Button size="sm" disabled={busy || (Boolean(service.products) && !chosen.length)} onClick={start}>
-                {busy && <Loader2 className="animate-spin" />}
+                {busy && <Spinner />}
                 Continue
               </Button>
             )}
           </div>
         </div>
       )}
-      {error && <p className="mt-3 text-xs text-danger" role="alert">{error}</p>}
+      {error && <ErrorText className="mt-3">{error}</ErrorText>}
       {confirming && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="mr-auto">Agents lose these tools. You can also revoke the access in {service.name}.</span>

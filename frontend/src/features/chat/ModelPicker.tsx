@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, CircleAlert, Loader2, PenLine, Settings2 } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, PenLine, Settings2 } from 'lucide-react'
 
 import { ProviderLogo } from '@/components/provider-logo'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
@@ -8,6 +8,8 @@ import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
 import { ApiError, listProviderConnections, listProviderModels, type ProviderConnection, type ProviderModel } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 /*
  * The composer's model picker, after Phoson-Desktop's ModelPicker: a searchable list
@@ -112,7 +114,7 @@ export function ModelPicker() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex max-w-[11rem] min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs transition-colors hover:border-[var(--dashboard-border)] sm:max-w-[16rem]"
+          className="flex max-w-[11rem] min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs transition-colors hover:border-hairline sm:max-w-[16rem]"
           title={current ? `Agent model: ${modelName ? `${modelName} (${current.model})` : current.model} via ${current.provider_connection_name}` : 'Choose the agent model'}
           aria-label={current ? `Agent model: ${label}. Change model` : 'Choose the agent model'}
         >
@@ -129,21 +131,21 @@ export function ModelPicker() {
         {/* cmdk filters by each item's value; the "use this ID" items include the query so they always match. */}
         <Command>
           <CommandInput placeholder="Search models or type an ID…" value={query} onValueChange={setQuery} />
-          <p className="border-b border-[var(--dashboard-border)] px-3 py-1.5 text-[0.65rem] text-muted-foreground">Applies to the agent's next replies in every conversation.</p>
+          <p className="border-b border-hairline px-3 py-1.5 text-2xs text-muted-foreground">Applies to the agent's next replies in every conversation.</p>
           {error && (
-            <p role="alert" className="flex items-start gap-1.5 px-3 pt-2 text-[0.7rem] text-danger">
+            <p role="alert" className="flex items-start gap-1.5 px-3 pt-2 text-2xs text-danger">
               <CircleAlert className="mt-px size-3 shrink-0" />
               {error}
             </p>
           )}
           <CommandList className="max-h-80">
             {loadError ? (
-              <p role="alert" className="p-3 text-xs text-danger">
+              <ErrorText className="p-3">
                 {loadError}
-              </p>
+              </ErrorText>
             ) : groups === null ? (
               <p role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner />
                 Loading providers…
               </p>
             ) : groups.length === 0 ? (
@@ -163,7 +165,7 @@ export function ModelPicker() {
                   >
                     {status === 'loading' && (
                       <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-                        <Loader2 className="size-3 animate-spin" />
+                        <Spinner className="size-3" />
                         Loading models…
                       </div>
                     )}
@@ -183,13 +185,13 @@ export function ModelPicker() {
                           className="flex items-center gap-2"
                         >
                           {saving === key ? (
-                            <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                            <Spinner className="shrink-0" />
                           ) : (
                             <Check className={cn('size-3.5 shrink-0', active ? 'text-violet opacity-100' : 'opacity-0')} />
                           )}
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs">{model.name}</div>
-                            {model.name !== model.id && <div className="truncate font-mono text-[0.65rem] text-muted-foreground">{model.id}</div>}
+                            {model.name !== model.id && <div className="truncate font-mono text-2xs text-muted-foreground">{model.id}</div>}
                           </div>
                         </CommandItem>
                       )
@@ -203,7 +205,7 @@ export function ModelPicker() {
                         className="flex items-center gap-2"
                       >
                         {saving === `${connection.id}/${typed}` ? (
-                          <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                          <Spinner className="shrink-0" />
                         ) : (
                           <PenLine className="size-3.5 shrink-0 text-muted-foreground" />
                         )}

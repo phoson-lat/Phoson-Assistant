@@ -63,7 +63,7 @@ function PreviewChat() {
   } else if (thread) {
     content = (
       <>
-        <div className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-4 py-2.5">
+        <div className="flex items-center gap-2 border-b border-hairline px-4 py-2.5">
           <ChannelIcon channel={thread.channel} size={18} />
           <div className="min-w-0 flex-1">
             <h1 id="page-title" className="truncate text-sm font-medium">
@@ -97,7 +97,7 @@ function PreviewChat() {
           hint={thread?.channel === 'telegram' ? 'Replies go to the original Telegram thread. Memory is shared across channels.' : 'Agents can make mistakes. Sensitive actions always ask for approval.'}
           badge={
             thread && (
-              <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-[0.7rem]">
+              <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-2xs">
                 <ChannelIcon channel={thread.channel} size={12} />
                 {channelLabel[thread.channel]}
               </span>

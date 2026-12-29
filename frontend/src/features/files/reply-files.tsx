@@ -1,8 +1,9 @@
 import { useMemo, type ReactNode } from 'react'
-import { FileText, Loader2 } from 'lucide-react'
+import { FileText } from 'lucide-react'
 
 import { LocalFilesContext, type LocalFiles } from '@/components/markdown/local-files'
 import type { Attachment } from '@/lib/api'
+import { Spinner } from '@/components/ui/spinner'
 import { useAttachmentBlob, useObjectUrl } from './file-data'
 import { fileKind } from './file-kind'
 import { useOpenFile } from './file-viewer'
@@ -30,7 +31,7 @@ function InlineImage({ file, alt }: { file: Attachment; alt?: string }) {
   if (!url) {
     return (
       <span role="status" className="my-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" /> {alt || file.filename}
+        <Spinner /> {alt || file.filename}
       </span>
     )
   }
@@ -74,9 +75,9 @@ function Unshared({ label, path, waiting }: { label: ReactNode; path: string; wa
   return (
     <span
       title={waiting ? `${path} shows once the reply is saved` : `${path} was not shared to the chat`}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-[var(--dashboard-border)] px-2 py-0.5 align-middle text-xs text-muted-foreground"
+      className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-hairline px-2 py-0.5 align-middle text-xs text-muted-foreground"
     >
-      {waiting ? <Loader2 className="size-3 shrink-0 animate-spin" /> : <FileText className="size-3 shrink-0" />}
+      {waiting ? <Spinner className="size-3 shrink-0" /> : <FileText className="size-3 shrink-0" />}
       <span className="min-w-0 truncate">{label}</span>
     </span>
   )

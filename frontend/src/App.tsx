@@ -6,7 +6,6 @@ import { AppSidebar } from '@/components/app-sidebar'
 import { PageHeaderProvider, usePageHeaderSlots } from '@/components/page-header'
 import { FileViewerPanel, FileViewerProvider } from '@/features/files/file-viewer'
 import { Button } from '@/components/ui/button'
-import { UpdateBanner } from '@/components/UpdateBanner'
 import { Gate } from '@/features/auth/gate'
 import LoginPage from '@/features/auth/LoginPage'
 import ChannelsPage from '@/features/channels/ChannelsPage'
@@ -88,7 +87,7 @@ function Layout() {
         <div className="flex h-full min-h-0 bg-background">
           <AppSidebar mobile={mobile} open={navOpen} onDismiss={() => setNavOpen(false)} collapsed={collapsed} onToggleCollapse={() => setCollapsed(value => !value)} />
           <main className="flex min-w-0 flex-1 flex-col">
-            <header className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-3 py-2.5 sm:gap-3 sm:px-4">
+            <header className="flex items-center gap-2 border-b border-hairline px-3 py-2.5 sm:gap-3 sm:px-4">
               {mobile && (
                 <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => setNavOpen(true)} aria-label="Open navigation">
                   <Menu className="size-4" />
@@ -103,13 +102,12 @@ function Layout() {
               </nav>
               <div ref={actionsRef} className="flex shrink-0 items-center gap-1 empty:hidden" />
               {PREVIEW_SECTIONS.has(pathname.split('/')[1]) && (
-                <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-[0.7rem]" title="This page is a design preview: it shows sample data and does not save changes.">
+                <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-2xs" title="This page is a design preview: it shows sample data and does not save changes.">
                   <span className="size-1.5 rounded-full bg-warning" />
                   Preview
                 </span>
               )}
             </header>
-            <UpdateBanner />
             <div className="min-h-0 flex-1 overflow-y-auto">
               <Routes>
                 <Route path="/chat" element={<ChatPage />} />

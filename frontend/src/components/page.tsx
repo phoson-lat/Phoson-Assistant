@@ -45,7 +45,7 @@ export function SectionTitle({ title, hint, action }: { title: string; hint?: st
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <h2 className="text-base font-medium">{title}</h2>
-        {hint && <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>}
+        {hint && <p className="text-compact text-muted-foreground">{hint}</p>}
       </div>
       {action}
     </div>
@@ -57,7 +57,7 @@ export function Panel({ children, className, muted }: { children: ReactNode; cla
   return (
     <div
       className={cn(
-        'rounded-[var(--radius)] border border-[var(--phoson-hairline)]',
+        'rounded-[var(--radius)] border border-hairline',
         muted ? 'bg-[var(--phoson-surface-2)]' : 'bg-[var(--phoson-surface)]',
         className,
       )}
@@ -70,7 +70,7 @@ export function Panel({ children, className, muted }: { children: ReactNode; cla
 /** Square icon tile used for agents, channels, integrations and tools. */
 export function IconTile({ icon: Icon, className, children }: { icon?: ComponentType<{ className?: string }>; className?: string; children?: ReactNode }) {
   return (
-    <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)]">
+    <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-hairline bg-[var(--phoson-surface-2)]">
       {Icon ? <Icon className={cn('size-4 text-muted-foreground', className)} /> : children}
     </div>
   )
@@ -97,7 +97,7 @@ export function StatusBadge({ tone, children, className }: { tone: Tone; childre
 }
 
 export function SoonBadge() {
-  return <span data-slot="badge" className="inline-flex shrink-0 items-center py-0.5 text-[0.65rem]">Soon</span>
+  return <span data-slot="badge" className="inline-flex shrink-0 items-center py-0.5 text-2xs">Soon</span>
 }
 
 /** Dismissible status line for preview-only actions. */
@@ -107,7 +107,7 @@ export function Notice({ message, onDismiss, className }: { message: string; onD
     <div
       role="status"
       className={cn(
-        'flex items-center gap-2 rounded-[var(--radius)] border border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] px-3 py-2 text-[0.8125rem]',
+        'flex items-center gap-2 rounded-[var(--radius)] border border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] px-3 py-2 text-compact',
         className,
       )}
     >
@@ -151,7 +151,7 @@ export function Segmented<T extends string>({
   size?: 'sm' | 'xs'
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-hairline bg-[var(--phoson-surface-2)] p-0.5">
       {options.map(option => {
         const active = option.value === value
         return (
@@ -164,7 +164,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               'rounded-md px-2.5 transition-colors',
-              size === 'sm' ? 'py-1 text-xs' : 'py-0.5 text-[0.7rem]',
+              size === 'sm' ? 'py-1 text-xs' : 'py-0.5 text-2xs',
               active ? cn('bg-[var(--phoson-surface)] text-foreground shadow-xs', option.tone) : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -180,7 +180,7 @@ export function Segmented<T extends string>({
 export function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: Tone }) {
   return (
     <Panel className="px-4 py-3">
-      <div className="flex items-center gap-1.5 text-[0.72rem] text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
         {tone && <span className={cn('size-1.5 rounded-full', dotTone[tone])} />}
         {label}
       </div>

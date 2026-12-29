@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { AlertTriangle, ExternalLink, FolderGit2, Loader2, Lock, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ExternalLink, FolderGit2, Lock, Plus, RefreshCw } from 'lucide-react'
 
 import { BrandLogo } from '@/components/brand-logo'
 import { StatusBadge } from '@/components/page'
@@ -21,6 +21,8 @@ import {
 import { IntegrationCard } from './IntegrationCard'
 import { relativeTime } from '@/lib/conversations'
 import { submitManifest } from '@/lib/github-redirect'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 const errorText = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback)
 
@@ -51,7 +53,7 @@ function RecentEvents({ deliveries }: { deliveries: GitHubStatus['deliveries'] }
               {delivery.event}
               {delivery.action ? `.${delivery.action}` : ''}
             </span>
-            {delivery.count > 1 && <span className="shrink-0 rounded-full border border-[var(--phoson-hairline)] px-1.5 text-[0.65rem] text-muted-foreground">×{delivery.count}</span>}
+            {delivery.count > 1 && <span className="shrink-0 rounded-full border border-hairline px-1.5 text-2xs text-muted-foreground">×{delivery.count}</span>}
             {delivery.repository && <span className="order-last w-full truncate text-muted-foreground sm:order-none sm:w-auto sm:min-w-0">{delivery.repository}</span>}
             <span className="ml-auto shrink-0 text-muted-foreground">{relativeTime(delivery.received_at)}</span>
           </li>
@@ -88,7 +90,7 @@ function CreateApp({ tunnelUrl }: { tunnelUrl?: string | null }) {
   }
 
   return (
-    <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Create a GitHub App">
+    <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-hairline pt-4" aria-label="Create a GitHub App">
       <p className="text-xs text-muted-foreground">
         Phoson creates a private GitHub App for this installation. It can read code and pull requests and post reviews and comments. Approving or requesting changes still asks you first.
       </p>
@@ -111,13 +113,13 @@ function CreateApp({ tunnelUrl }: { tunnelUrl?: string | null }) {
         </p>
       )}
       {error && (
-        <p className="text-xs text-danger" role="alert">
+        <ErrorText>
           {error}
-        </p>
+        </ErrorText>
       )}
       <div className="flex justify-end">
         <Button type="submit" size="sm" disabled={busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <ExternalLink />}
+          {busy ? <Spinner /> : <ExternalLink />}
           Create on GitHub
         </Button>
       </div>
@@ -160,7 +162,7 @@ function Repositories({ installation }: { installation: GitHubInstallation }) {
 function Installation({ installation }: { installation: GitHubInstallation }) {
   const [open, setOpen] = useState(false)
   return (
-    <li className="min-w-0 rounded-md border border-[var(--phoson-hairline)] px-3 py-2">
+    <li className="min-w-0 rounded-md border border-hairline px-3 py-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium">{installation.account_login}</span>
         <span className="text-muted-foreground">
@@ -212,7 +214,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
 
   return (
     <>
-      <div className="mt-4 border-t border-[var(--phoson-hairline)] pt-3">
+      <div className="mt-4 border-t border-hairline pt-3">
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-medium">Installed on</h4>
           <Button variant="outline" size="sm" className="h-7 text-xs" asChild>
@@ -233,7 +235,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
         )}
       </div>
 
-      <div className="mt-4 border-t border-[var(--phoson-hairline)] pt-3">
+      <div className="mt-4 border-t border-hairline pt-3">
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-medium">Recent events</h4>
           <Button variant="ghost" size="icon" className="size-7" onClick={() => void refresh()} aria-label="Refresh GitHub">
@@ -249,7 +251,7 @@ function ConnectedApp({ status, onChange, onNotice }: { status: GitHubStatus; on
         )}
       </div>
 
-      <div className="mt-4 flex justify-end gap-2 border-t border-[var(--phoson-hairline)] pt-3">
+      <div className="mt-4 flex justify-end gap-2 border-t border-hairline pt-3">
         {confirming ? (
           <>
             <span className="mr-auto self-center text-xs text-muted-foreground">Agents lose GitHub access. The app stays on GitHub.</span>
@@ -351,7 +353,7 @@ export function GitHubPanel({ onNotice }: { onNotice: (message: string) => void 
       {error && <p className="mt-3 text-xs text-danger">{error}</p>}
       {(returning || (!status && !error)) && (
         <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" />
+          <Spinner />
           {returning ? 'Finishing the GitHub setup…' : 'Loading…'}
         </p>
       )}

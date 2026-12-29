@@ -1,9 +1,11 @@
 import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from 'react-router'
-import { BookMarked, Bot, ListChecks, Loader2, LogOut, MessageSquare, PanelLeft, Plug, Radio, Search, Settings, SquarePen, Trash2, Wrench, X } from 'lucide-react'
+import { BookMarked, Bot, ListChecks, LogOut, MessageSquare, PanelLeft, Plug, Radio, Search, Settings, SquarePen, Trash2, Wrench, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ChannelIcon } from '@/components/channel-icon'
+import { SidebarUpdate } from '@/components/sidebar-update'
+import { IconButton } from '@/components/ui/icon-button'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { UserAvatar } from '@/components/user-avatar'
 import { useDeleteConversation } from '@/features/chat/use-delete-conversation'
@@ -13,32 +15,16 @@ import type { ChannelId } from '@/lib/sample-data'
 import { useSession } from '@/lib/session'
 import { useThreads } from '@/lib/threads'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 /* ── Building blocks (mirroring Phoson-Desktop's features/sidebar.tsx) ───── */
 
 type IconType = ComponentType<{ className?: string }>
 
-export function IconButton({ icon: Icon, label, onClick, disabled, className }: { icon: IconType; label: string; onClick?: () => void; disabled?: boolean; className?: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={label}
-      aria-label={label}
-      className={cn(
-        'grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors dashboard-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
-        className,
-      )}
-    >
-      <Icon className="size-[1.05rem]" />
-    </button>
-  )
-}
-
 const rowClass = (active?: boolean) =>
   cn(
-    'group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] transition-colors',
+    'group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-compact transition-colors',
     active ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-foreground/85 dashboard-hover',
   )
 
@@ -72,7 +58,7 @@ function DeletableConversation({ thread, onNavigate }: { thread: SidebarItem; on
           reserve={confirming ? 'pr-24' : 'pr-9'}
           trailing={
             !confirming && (
-              <span className="shrink-0 text-[0.62rem] text-muted-foreground transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:hidden">
+              <span className="shrink-0 text-3xs text-muted-foreground transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:hidden">
                 {thread.updated}
               </span>
             )
@@ -85,16 +71,16 @@ function DeletableConversation({ thread, onNavigate }: { thread: SidebarItem; on
               onClick={() => void confirm()}
               disabled={deleting}
               aria-label={`Confirm deleting ${thread.title}`}
-              className="rounded px-1.5 py-0.5 text-[0.65rem] text-danger transition-colors hover:bg-danger/10"
+              className="rounded px-1.5 py-0.5 text-2xs text-danger transition-colors hover:bg-danger/10"
             >
-              {deleting ? <Loader2 className="size-3 animate-spin" /> : 'Delete'}
+              {deleting ? <Spinner className="size-3" /> : 'Delete'}
             </button>
             <button
               type="button"
               onClick={cancel}
               disabled={deleting}
               aria-label="Keep the conversation"
-              className="rounded px-1.5 py-0.5 text-[0.65rem] text-muted-foreground transition-colors hover:text-foreground"
+              className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
             >
               No
             </button>
@@ -112,9 +98,9 @@ function DeletableConversation({ thread, onNavigate }: { thread: SidebarItem; on
         )}
       </div>
       {error && (
-        <p role="alert" className="px-2.5 pt-0.5 pb-1 text-[0.65rem] leading-snug text-danger">
+        <ErrorText className="px-2.5 pt-0.5 pb-1 text-2xs leading-snug">
           {error}
-        </p>
+        </ErrorText>
       )}
     </div>
   )
@@ -159,7 +145,7 @@ const WORKSPACE_LINKS: { to: string; icon: IconType; label: string }[] = [
 ]
 
 function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 pb-1 pt-4 text-[0.7rem] font-medium text-muted-foreground">{children}</div>
+  return <div className="px-2.5 pb-1 pt-4 text-2xs font-medium text-muted-foreground">{children}</div>
 }
 
 /* ── Sidebar ─────────────────────────────────────────────────────────────── */
@@ -239,7 +225,7 @@ export function AppSidebar({ mobile = false, open = false, onDismiss, collapsed 
             : cn('transition-[width] duration-200 ease-out', rail ? 'w-14' : 'w-64'),
         )}
       >
-        <div className="flex h-full w-full flex-col border-r border-[var(--dashboard-border)]">
+        <div className="flex h-full w-full flex-col border-r border-hairline">
           {rail ? (
             /* ── Rail: icons only, like a collapsed ChatGPT sidebar ─────────── */
             <div className="flex h-full w-14 flex-col items-center gap-1 py-3">
@@ -263,13 +249,14 @@ export function AppSidebar({ mobile = false, open = false, onDismiss, collapsed 
 
               <div className="flex-1" />
 
+              <SidebarUpdate rail />
               <ThemeToggle />
               {settingsButton}
               <div className="mt-1" title={user ? `${user.display_name} · ${user.email}` : 'Preview · not signed in'}>
                 {user ? (
                   <UserAvatar name={user.display_name} src={avatarUrl} />
                 ) : (
-                  <div className="grid size-7 shrink-0 place-items-center rounded-full border border-[var(--dashboard-border)]">
+                  <div className="grid size-7 shrink-0 place-items-center rounded-full border border-hairline">
                     <PhosonLogo size={16} showText={false} />
                   </div>
                 )}
@@ -280,7 +267,7 @@ export function AppSidebar({ mobile = false, open = false, onDismiss, collapsed 
               <div className="flex items-center gap-1 px-3 pb-1 pt-3">
                 <div className="flex min-w-0 flex-1 items-baseline gap-2 pl-1">
                   <span className="text-sm font-semibold tracking-tight">Phoson</span>
-                  <span className="truncate text-[0.7rem] text-muted-foreground">Assistant</span>
+                  <span className="truncate text-2xs text-muted-foreground">Assistant</span>
                 </div>
                 <IconButton icon={Search} label="Search (coming soon)" disabled />
                 {!mobile && onToggleCollapse && <IconButton icon={PanelLeft} label="Hide sidebar" onClick={onToggleCollapse} />}
@@ -312,25 +299,27 @@ export function AppSidebar({ mobile = false, open = false, onDismiss, collapsed 
                         key={thread.id}
                         thread={thread}
                         onNavigate={onNavigate}
-                        trailing={<span className="shrink-0 text-[0.62rem] text-muted-foreground">{thread.updated}</span>}
+                        trailing={<span className="shrink-0 text-3xs text-muted-foreground">{thread.updated}</span>}
                       />
                     ),
                   )}
                 </nav>
               </div>
 
+              <SidebarUpdate onNavigate={onNavigate} />
+
               {/* Footer: identity + theme and settings */}
-              <div className="flex items-center gap-0.5 border-t border-[var(--dashboard-border)] px-2 py-2">
+              <div className="flex items-center gap-0.5 border-t border-hairline px-2 py-2">
                 {user ? (
                   <UserAvatar name={user.display_name} src={avatarUrl} />
                 ) : (
-                  <div className="grid size-7 shrink-0 place-items-center rounded-full border border-[var(--dashboard-border)]">
+                  <div className="grid size-7 shrink-0 place-items-center rounded-full border border-hairline">
                     <PhosonLogo size={16} showText={false} />
                   </div>
                 )}
                 <div className="min-w-0 flex-1 pl-2 leading-tight">
-                  <div className="truncate text-[0.72rem]">{user?.display_name ?? 'Preview'}</div>
-                  <div className="truncate text-[0.62rem] text-muted-foreground">{user?.email ?? 'Not signed in'}</div>
+                  <div className="truncate text-2xs">{user?.display_name ?? 'Preview'}</div>
+                  <div className="truncate text-3xs text-muted-foreground">{user?.email ?? 'Not signed in'}</div>
                 </div>
                 <ThemeToggle />
                 {settingsButton}

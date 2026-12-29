@@ -13,7 +13,7 @@ import { exactNumbers, parseArgs, sentence, shellLine } from './tool-labels'
  * not know about is listed below it.
  */
 
-const BLOCK = 'rounded-md border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-2.5 py-2'
+const BLOCK = 'rounded-md border border-hairline bg-[var(--phoson-surface-2)] px-2.5 py-2'
 /** Objects nested deeper than this are shown as JSON. */
 const MAX_DEPTH = 3
 const SHORT = 60
@@ -32,7 +32,7 @@ export function DataView({ value, depth = 0 }: { value: unknown; depth?: number 
   if (value === '') return <Note>empty</Note>
   if (typeof value === 'string') return <span className="break-words whitespace-pre-wrap">{AMBIGUOUS.test(value) ? JSON.stringify(value) : value}</span>
   if (typeof value !== 'object') return <span className="font-mono">{String(value)}</span>
-  if (depth >= MAX_DEPTH) return <pre className="font-mono text-[0.7rem] break-all whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
+  if (depth >= MAX_DEPTH) return <pre className="font-mono text-2xs break-all whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
   if (Array.isArray(value)) {
     if (value.length === 0) return <Note>none</Note>
     return (
@@ -79,7 +79,7 @@ function command(args: Record<string, unknown>): Layout | null {
   const value = args.command
   if (typeof value !== 'string' && !Array.isArray(value)) return null
   return {
-    body: <pre className={cn(BLOCK, 'font-mono text-[0.72rem] break-all whitespace-pre-wrap')}><span aria-hidden className="text-muted-foreground select-none">$ </span><code>{Array.isArray(value) ? shellLine(value) : value}</code></pre>,
+    body: <pre className={cn(BLOCK, 'font-mono text-2xs break-all whitespace-pre-wrap')}><span aria-hidden className="text-muted-foreground select-none">$ </span><code>{Array.isArray(value) ? shellLine(value) : value}</code></pre>,
     shown: ['command'],
   }
 }
@@ -123,18 +123,18 @@ function github(args: Record<string, unknown>): Layout | null {
     body: (
       <div className="space-y-2">
         <p className="flex flex-wrap items-center gap-2">
-          <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-[0.72rem] underline underline-offset-2">
+          <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-2xs underline underline-offset-2">
             {where}
             <ExternalLink className="size-3" />
           </a>
-          {verdictText && <span className={cn('rounded-full border border-[var(--phoson-hairline)] px-2 py-0.5 text-[0.65rem] font-medium', verdictTone)}>{verdictText}</span>}
+          {verdictText && <span className={cn('rounded-full border border-hairline px-2 py-0.5 text-2xs font-medium', verdictTone)}>{verdictText}</span>}
         </p>
         {typeof body === 'string' && body && <Text>{body}</Text>}
         {inline && inline.length > 0 && (
           <ul aria-label="Comments on lines" className="space-y-1.5">
             {inline.map(({ path, line, body: note, ...rest }, i) => (
               <li key={i} className={BLOCK}>
-                <p className="font-mono text-[0.68rem] break-all text-muted-foreground">
+                <p className="font-mono text-2xs break-all text-muted-foreground">
                   {plain(path ?? '')}
                   {line !== undefined && `:${plain(line)}`}
                 </p>
@@ -169,7 +169,7 @@ function message(args: Record<string, unknown>): Layout | null {
             </div>
           )
         })}
-        <p className="border-t border-[var(--dashboard-border)] pt-2 break-words whitespace-pre-wrap">{args[content] as string}</p>
+        <p className="border-t border-hairline pt-2 break-words whitespace-pre-wrap">{args[content] as string}</p>
       </div>
     ),
     shown: [...addressed, content],
@@ -192,7 +192,7 @@ export function ActionView({ tool, args, truncated }: { tool: string; args?: str
     if (!args) return null
     return (
       <div aria-label="What it will do" tabIndex={0} className="mt-2 max-h-72 overflow-y-auto text-xs">
-        <pre className={cn(BLOCK, 'font-mono text-[0.72rem] break-all whitespace-pre-wrap')}>{args}</pre>
+        <pre className={cn(BLOCK, 'font-mono text-2xs break-all whitespace-pre-wrap')}>{args}</pre>
       </div>
     )
   }
@@ -205,10 +205,10 @@ export function ActionView({ tool, args, truncated }: { tool: string; args?: str
     <div aria-label="What it will do" tabIndex={0} className="mt-2 max-h-80 space-y-2 overflow-y-auto text-xs">
       {layout?.body}
       <Fields entries={rest.map(([key, value]) => [key === '_preview' ? 'Start of the call (too long to show whole)' : key, value])} />
-      <button type="button" onClick={() => setExact(value => !value)} className="font-mono text-[0.7rem] text-muted-foreground hover:text-foreground">
+      <button type="button" onClick={() => setExact(value => !value)} className="font-mono text-2xs text-muted-foreground hover:text-foreground">
         {exact ? 'Hide exact arguments' : 'Show exact arguments'}
       </button>
-      {exact && <pre className={cn(BLOCK, 'font-mono text-[0.72rem] break-all whitespace-pre-wrap')}>{args}</pre>}
+      {exact && <pre className={cn(BLOCK, 'font-mono text-2xs break-all whitespace-pre-wrap')}>{args}</pre>}
     </div>
   )
 }

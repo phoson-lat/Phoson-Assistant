@@ -23,8 +23,8 @@ export function HtmlCard({ file }: { file: Attachment }) {
     }
   }, [blob])
   return (
-    <div className="my-2 w-full max-w-xl overflow-hidden rounded-xl border border-[var(--dashboard-border)] bg-[var(--dashboard-panel)]">
-      <div className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-3 py-1.5 text-xs">
+    <div className="my-2 w-full max-w-xl overflow-hidden rounded-xl border border-hairline bg-[var(--dashboard-panel)]">
+      <div className="flex items-center gap-2 border-b border-hairline px-3 py-1.5 text-xs">
         <Globe className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate font-mono">{file.filename}</span>
         {openFile && (

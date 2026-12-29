@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 
 import { Switch } from '@/components/ui/switch'
 import { ApiError, getVoiceSettings, saveVoiceSettings, speechModels, transcriptionModels, type SpeechModel, type VoiceChange, type VoiceSettings } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
 import { SettingsCard } from './controls'
 
 const SPANISH = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5']
@@ -21,11 +22,11 @@ const REPLIES: [VoiceSettings['replies'], string][] = [
   ['never', 'Never'],
 ]
 
-const select = 'h-8 rounded-md border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] px-2 text-xs disabled:opacity-50'
+const select = 'h-8 rounded-md border border-hairline bg-[var(--phoson-surface)] px-2 text-xs disabled:opacity-50'
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-wrap items-center justify-between gap-2 py-2 text-[0.8125rem]">
+    <label className="flex flex-wrap items-center justify-between gap-2 py-2 text-compact">
       <span className="text-muted-foreground">{label}</span>
       {children}
     </label>
@@ -149,7 +150,7 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
         )}
         {voice.groq_key && (
           <div className="flex justify-end">
-            <button type="button" className="text-[0.7rem] text-muted-foreground underline" onClick={() => void save({ groq_key: '' })}>Remove Groq key</button>
+            <button type="button" className="text-2xs text-muted-foreground underline" onClick={() => void save({ groq_key: '' })}>Remove Groq key</button>
           </div>
         )}
       </SettingsCard>
@@ -193,11 +194,11 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
             {REPLIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </Row>
-        <p className="text-[0.7rem] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           Long replies, and ones that are mostly code or tables, are only written. <Link to="/channels" className="underline underline-offset-2">Connect your bot in Channels.</Link>
         </p>
       </SettingsCard>
-      <p className="text-[0.7rem] text-muted-foreground">
+      <p className="text-2xs text-muted-foreground">
         The web chat and Telegram use the same transcription and voices. OpenRouter and Groq are faster on small servers, but your audio
         or the reply text is sent to them, and they may charge you. If they fail, this server does the work.
         {!voice.openrouter && <> To use OpenRouter, <Link to="?settings=models" className="underline underline-offset-2">add its connection in Models</Link>.</>}
@@ -205,7 +206,7 @@ function VoiceForm({ voice, onSaved }: { voice: VoiceSettings; onSaved: (voice: 
         {own && ' Some voices are made for one language. Prices differ a lot between models, and these charges are not counted in your monthly limit.'}
         {' '}You can also ask your agent to change how Telegram replies.
       </p>
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
     </fieldset>
   )
 }

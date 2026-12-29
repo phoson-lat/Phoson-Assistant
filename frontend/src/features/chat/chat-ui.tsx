@@ -10,6 +10,7 @@ import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
 import { useThrottledValue } from '@/lib/use-throttled-value'
 import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
 import { AttachmentPreview, PendingFiles, addFiles } from './attachments'
 import { UsageChip } from './usage-chip'
 import { MicButton, ReadAloud } from './voice'
@@ -97,16 +98,16 @@ function ToolGroup({ tools }: { tools: ToolCall[] }) {
         <ChevronRight className={cn('size-3 text-muted-foreground transition-transform', open && 'rotate-90')} />
         <Settings2 className="size-3 shrink-0 text-muted-foreground" />
         <span className="shrink-0">{tools.length === 1 ? '1 tool call' : `${tools.length} tool calls`}</span>
-        <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground">{tools.map(tool => tool.name).join(', ')}</span>
+        <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">{tools.map(tool => tool.name).join(', ')}</span>
         {failed ? <AlertTriangle className="ml-auto size-3 text-danger" /> : <Check className="ml-auto size-3 text-success" />}
       </button>
       {open && (
-        <div className="ml-3 border-l border-[var(--dashboard-border)] pl-1">
+        <div className="ml-3 border-l border-hairline pl-1">
           {tools.map((tool, i) => (
             <div key={i} className="flex items-center gap-2 px-2 py-1 text-xs">
               <span className="shrink-0">{tool.name}</span>
-              <span className="min-w-0 truncate font-mono text-[0.7rem] text-muted-foreground">{tool.detail}</span>
-              <span className="ml-auto shrink-0 font-mono text-[0.7rem] text-muted-foreground">{tool.duration}</span>
+              <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">{tool.detail}</span>
+              <span className="ml-auto shrink-0 font-mono text-2xs text-muted-foreground">{tool.duration}</span>
             </div>
           ))}
         </div>
@@ -125,11 +126,11 @@ function ApprovalCard({ approval, decision, onDecide }: { approval: ApprovalRequ
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm font-medium">Approval required</p>
-            <span data-slot="badge" className="py-0.5 text-[0.65rem]">
+            <span data-slot="badge" className="py-0.5 text-2xs">
               {approval.risk} risk
             </span>
           </div>
-          <p className="mt-1 text-[0.8125rem]">{approval.action}</p>
+          <p className="mt-1 text-compact">{approval.action}</p>
           <p className="mt-0.5 break-words text-xs text-muted-foreground">{approval.detail}</p>
         </div>
       </div>
@@ -185,7 +186,7 @@ export function Message({
           <div className={ACTIONS_ROW}>
             <CopyAction text={message.text} label="Copy your message" />
           </div>
-          <span className="px-1 text-[0.65rem] text-muted-foreground">{message.time}</span>
+          <span className="px-1 text-2xs text-muted-foreground">{message.time}</span>
         </div>
       </div>
     )
@@ -209,10 +210,10 @@ export function Message({
       {message.approval && <ApprovalCard approval={message.approval} decision={decision} onDecide={value => onDecide(message.approval!.id, value)} />}
       {message.failure && <TurnError message={describeFailure('stopped_after_tools', message.failure)} />}
       <div className="mt-1 flex items-center gap-1.5">
-        <span className="text-[0.65rem] text-muted-foreground">{message.time}</span>
+        <span className="text-2xs text-muted-foreground">{message.time}</span>
         {message.usage && message.usage.calls > 0 && <UsageChip usage={message.usage} />}
         {message.stopped && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--dashboard-border)] px-1.5 py-px text-[0.62rem] text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded-full border border-hairline px-1.5 py-px text-3xs text-muted-foreground">
             <Square className="size-2 fill-current" aria-hidden />
             Stopped
           </span>
@@ -394,11 +395,11 @@ export function Composer({
         </div>
       </div>
       {fileProblem && (
-        <p role="alert" className="mx-auto mt-2 max-w-3xl text-center text-[0.7rem] text-danger">
+        <ErrorText className="mx-auto mt-2 max-w-3xl text-center text-2xs">
           {fileProblem}
-        </p>
+        </ErrorText>
       )}
-      <p className="mt-2 text-center text-[0.7rem] text-muted-foreground">{sending && files.length ? 'Uploading files…' : busy && busyHint ? busyHint : hint}</p>
+      <p className="mt-2 text-center text-2xs text-muted-foreground">{sending && files.length ? 'Uploading files…' : busy && busyHint ? busyHint : hint}</p>
     </div>
   )
 }

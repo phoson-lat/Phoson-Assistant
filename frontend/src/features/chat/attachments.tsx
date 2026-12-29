@@ -31,7 +31,7 @@ const isImage = (type: string) => /^image\/(png|jpe?g|gif|webp)$/.test(type)
 function FileChip({ name, size, action, onOpen, kind }: { name: string; size: number; action?: ReactNode; onOpen?: () => void; kind?: FileKind }) {
   const Icon = kind === 'html' || kind === 'code' ? FileCode2 : kind === 'video' || kind === 'audio' ? FileVideo : FileText
   return (
-    <span className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface)] px-2.5 py-1.5 text-xs">
+    <span className="inline-flex max-w-full items-center gap-2 rounded-lg border border-hairline bg-[var(--phoson-surface)] px-2.5 py-1.5 text-xs">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       {onOpen ? (
         <button type="button" onClick={onOpen} title={`Open ${name}`} className="min-w-0 truncate text-left underline-offset-2 hover:text-violet-soft hover:underline">
@@ -54,7 +54,7 @@ export function AttachmentPreview({ attachment }: { attachment: Attachment }) {
   const kind = fileKind(attachment)
   if (kind === 'html') return <HtmlCard file={attachment} />
   if (kind === 'image' && url) {
-    const image = <img src={url} alt={attachment.filename} className="max-h-52 max-w-full rounded-lg border border-[var(--dashboard-border)] object-contain" />
+    const image = <img src={url} alt={attachment.filename} className="max-h-52 max-w-full rounded-lg border border-hairline object-contain" />
     return openFile ? (
       <button type="button" onClick={() => openFile(attachment)} title={`Open ${attachment.filename}`} className="block max-w-full cursor-zoom-in">
         {image}
@@ -85,7 +85,7 @@ export function AttachmentPreview({ attachment }: { attachment: Attachment }) {
   if (kind !== 'video' || !url) return chip
   return (
     <span className="flex max-w-full flex-col items-start gap-1.5">
-      <video src={url} controls preload="metadata" aria-label={attachment.filename} className="max-h-72 max-w-full rounded-lg border border-[var(--dashboard-border)]" />
+      <video src={url} controls preload="metadata" aria-label={attachment.filename} className="max-h-72 max-w-full rounded-lg border border-hairline" />
       {chip}
     </span>
   )
@@ -102,7 +102,7 @@ export function PendingFiles({ files, onRemove, disabled }: { files: File[]; onR
   return (
     <ul aria-label="Files to send" className="flex flex-wrap gap-1.5 px-1 pb-1">
       {files.map((file, index) => (
-        <li key={`${file.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] py-1 pl-1.5 pr-1 text-xs">
+        <li key={`${file.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-hairline bg-[var(--phoson-surface-2)] py-1 pl-1.5 pr-1 text-xs">
           {isImage(file.type) ? <PendingThumb file={file} /> : <FileText className="size-3.5 shrink-0 text-muted-foreground" />}
           <span className="min-w-0 max-w-48 truncate">{file.name}</span>
           <span className="shrink-0 text-muted-foreground">{formatBytes(file.size)}</span>
