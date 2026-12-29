@@ -12,7 +12,7 @@
 #
 # Optional host-sandbox mode:
 #   To run the agent directly on the host instead of the sandbox container, start sandbox/server.py
-#   on the host and override SANDBOX_URL=http://host.docker.internal:8765 (and stop the sandbox service).
+#   on the host and override SANDBOX_URL=http://host.docker.internal:8765 (recreate worker and server, and stop the sandbox service).
 
 services:
   proxy:

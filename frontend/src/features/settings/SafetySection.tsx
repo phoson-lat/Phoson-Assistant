@@ -42,6 +42,12 @@ export function SafetySection() {
   return (
     <fieldset disabled={busy} className="space-y-5">
       <legend className="sr-only">Autonomy and safety</legend>
+      {saved.commands === 'other' && (
+        <p role="note" className="rounded-lg border border-danger/40 p-3 text-xs text-muted-foreground">
+          Agents run commands on a runner set up by hand (<code>SANDBOX_URL</code>). Phoson cannot tell whether anything
+          isolates them.
+        </p>
+      )}
       {saved.commands === 'host' && (
         <div role="note" className="rounded-lg border border-danger/40 p-3 text-xs">
           <p className="font-medium text-danger">Agents run commands directly on this server</p>

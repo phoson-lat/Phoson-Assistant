@@ -61,7 +61,7 @@ installed_version() {
 
 # Whether the agent's commands run on the host, without the container sandbox.
 host_sandbox() {
-  grep -q '^SANDBOX_URL=.*host\.docker\.internal' "${REPO_DIR}/.env" 2>/dev/null
+  grep -q '^SANDBOX_URL=[^#]*host\.docker\.internal' "${REPO_DIR}/.env" 2>/dev/null
 }
 
 # Every service of the checked-out release but this one; host-sandbox installs also run

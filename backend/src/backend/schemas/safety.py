@@ -10,7 +10,7 @@ class SafetyView(BaseModel):
     # Some model calls had no known price, so more was spent than shown.
     unpriced: bool
     # Where the agent's commands run; "host" is the server itself, with nothing isolating them.
-    commands: Literal["sandbox", "host", "off"]
+    commands: Literal["sandbox", "host", "other", "off"]
 
 
 class SafetyUpdate(BaseModel):

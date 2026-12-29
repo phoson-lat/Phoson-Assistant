@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -19,8 +20,11 @@ router = APIRouter(prefix="/safety", tags=["safety"])
 def _commands_run_on() -> str:
     if os.environ.get("SANDBOX_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
         return "off"
-    # The same test the updater uses to leave the container sandbox out.
-    return "host" if "host.docker.internal" in os.environ.get("SANDBOX_URL", "") else "sandbox"
+    host = urlsplit(os.environ.get("SANDBOX_URL", "").strip()).hostname
+    if host == "sandbox":
+        return "sandbox"
+    # "host" is the same test the updater uses; elsewhere, nobody can tell what runs them.
+    return "host" if host == "host.docker.internal" else "other"
 
 
 def _view(session: Session, user_id: int) -> SafetyView:

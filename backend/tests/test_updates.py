@@ -90,7 +90,8 @@ def test_the_updater_backs_up_pulls_and_restarts(installation, tmp_path):
     assert "PHOSON_VERSION=0.2.0" in (tmp_path / "install" / ".env").read_text()
 
 
-@pytest.mark.parametrize("url,removed", [("http://host.docker.internal:8765", True), ("http://sandbox:8765", False)])
+@pytest.mark.parametrize("url,removed", [("http://host.docker.internal:8765", True), ("http://sandbox:8765", False),
+                                         ("http://sandbox:8765 # or http://host.docker.internal:8765", False)])
 def test_a_sandbox_container_left_behind_is_removed(installation, tmp_path, url, removed):
     env = tmp_path / "install" / ".env"
     env.write_text(env.read_text() + f"SANDBOX_URL={url}\n")

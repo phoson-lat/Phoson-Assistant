@@ -408,7 +408,7 @@ else
   SANDBOX_SECRET="$(grep -E '^SANDBOX_SECRET=' .env | head -n1 | cut -d= -f2- || true)"
   SANDBOX_ALLOW_ROOT="$(grep -E '^SANDBOX_ALLOW_ROOT=' .env | head -n1 | cut -d= -f2- || true)"
   SANDBOX_ALLOW_ROOT="${SANDBOX_ALLOW_ROOT:-false}"
-  case "$SANDBOX_URL" in
+  case "${SANDBOX_URL%%#*}" in
     *host.docker.internal*) HOST_SANDBOX=1 ;;
   esac
 fi
