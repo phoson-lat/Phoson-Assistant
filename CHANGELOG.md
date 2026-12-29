@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.20] - 2026-12-28
 
 ### Added
 - Google Workspace: Docs, Sheets, Slides, Tasks, Chat (it cannot send, but can mark messages as read) and Contacts, next to Gmail, Calendar and Drive. Pick them on the Google card.
