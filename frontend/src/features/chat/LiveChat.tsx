@@ -10,7 +10,7 @@ import { ApiError, createConversation, getConversation, postMessageWithFiles, ty
 import { referencedPaths } from '@/lib/local-path'
 import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
-import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { MessageScroller, MessageScrollerItem } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Spinner } from '@/components/ui/spinner'
@@ -271,16 +271,9 @@ function Conversation({ id }: { id: number }) {
   const files = useMemo(() => conversationFiles(messages, turnParts, pending), [messages, turnParts, pending])
   const messageFiles = useMemo(() => filesByMessage(messages, turnParts), [messages, turnParts])
   const noModel = useAgentModelMissing(failure)
-  const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const listed = conversations.find(item => item.id === id)
   const title = listed?.title ?? 'Conversation'
   const channel = useChannel(id, listed?.channel)
-
-  // Your own message always brings the thread to its end; the reply then follows while you stay there.
-  const lastRole = messages.at(-1)?.role
-  useEffect(() => {
-    if (lastRole === 'user') stick()
-  }, [messages.length, lastRole, stick])
 
   if (load === 'not-found') {
     return (
@@ -298,8 +291,7 @@ function Conversation({ id }: { id: number }) {
       <PageHeader titleId="page-title" title={title} actions={<DeleteConversationButton id={id} title={title} busy={pending !== null} />} />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+        <MessageScroller key={id}>
             {load === 'loading' && (
               <p role="status" className="text-center text-xs text-muted-foreground">
                 Loading conversation…
@@ -317,20 +309,29 @@ function Conversation({ id }: { id: number }) {
             {messages.map((message, i) => {
               const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
               return (
-                <ReplyFilesProvider key={message.id} files={messageFiles.get(message.id) ?? NO_FILES}>
-                  <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+                // By position: the thread only grows at its end, and a message changes id once saved,
+                // which would remount it and lose the reader's place.
+                <ReplyFilesProvider key={i} files={messageFiles.get(message.id) ?? NO_FILES}>
+                  <MessageScrollerItem id={`turn-${i}`} anchor={message.role === 'user'}>
+                    <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+                  </MessageScrollerItem>
                 </ReplyFilesProvider>
               )
             })}
             {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
             {pending && (
               <ReplyFilesProvider files={files} waiting>
-                <PendingReplyView reply={pending} />
+                <MessageScrollerItem id="pending">
+                  <PendingReplyView reply={pending} />
+                </MessageScrollerItem>
               </ReplyFilesProvider>
             )}
-            {failure && <TurnError message={failure} />}
-          </div>
-        </div>
+            {failure && (
+              <MessageScrollerItem id="failure">
+                <TurnError message={failure} />
+              </MessageScrollerItem>
+            )}
+        </MessageScroller>
         <BrowserLive conversationId={id} steps={browserSteps(pending?.parts)} />
       </div>
 

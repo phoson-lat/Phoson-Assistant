@@ -5,10 +5,11 @@ import { ChannelIcon } from '@/components/channel-icon'
 import { agentName, channelLabel, type ChatMessage, type Thread } from '@/lib/sample-data'
 import { useSession } from '@/lib/session'
 import { useThreads } from '@/lib/threads'
-import { useStickToBottom } from '@/lib/use-stick-to-bottom'
-import { Composer, Message, Welcome, type Decision } from './chat-ui'
+import { MessageScroller, MessageScrollerItem } from '@/components/ui/message-scroller'
+import { Composer, Message, TextBlock, Welcome, type Decision } from './chat-ui'
 import { LiveChat } from './LiveChat'
 import { TelegramReadOnly } from './TelegramReadOnly'
+import { ToolGroup } from './tool-ui'
 
 /** Signed-in people talk to the real agent; the development preview keeps the sample conversations. */
 export default function ChatPage() {
@@ -31,11 +32,6 @@ function PreviewChat() {
   const { threads, append, create, markRead } = useThreads()
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
   const thread = threads.find(item => item.id === threadId)
-  const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(thread?.id)
-
-  useEffect(() => {
-    stick()
-  }, [thread?.messages.length, threadId, stick])
 
   useEffect(() => {
     if (threadId) markRead(threadId)
@@ -75,13 +71,25 @@ function PreviewChat() {
             </p>
           </div>
         </div>
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div key={thread.id} ref={contentRef} className="phoson-stagger mx-auto max-w-3xl space-y-6 px-4 py-6">
-            {thread.messages.map(message => (
-              <Message key={message.id} message={message} decision={message.role === 'agent' && message.approval ? decisions[message.approval.id] : undefined} onDecide={(id, value) => setDecisions(map => ({ ...map, [id]: value }))} />
-            ))}
-          </div>
-        </div>
+        <MessageScroller key={thread.id} contentClassName="phoson-stagger">
+          {thread.messages.map(message => (
+            <MessageScrollerItem key={message.id} id={message.id} anchor={message.role === 'user'}>
+              <Message
+                message={message}
+                decision={message.role === 'agent' && message.approval ? decisions[message.approval.id] : undefined}
+                onDecide={(id, value) => setDecisions(map => ({ ...map, [id]: value }))}
+                body={
+                  message.role === 'agent' && (
+                    <>
+                      {message.tools && <ToolGroup tools={message.tools} />}
+                      {message.text && <TextBlock text={message.text} />}
+                    </>
+                  )
+                }
+              />
+            </MessageScrollerItem>
+          ))}
+        </MessageScroller>
       </>
     )
   } else {

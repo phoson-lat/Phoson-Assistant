@@ -17,8 +17,8 @@ describe('ChatPage (development preview)', () => {
   it('shows tool calls and lets people decide on an approval without sending anything', () => {
     renderAt('/chat/pr-review', '/chat/:threadId?', <ChatPage />, PREVIEW)
     expect(screen.getByRole('heading', { name: 'Review open pull requests' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /3 tool calls/ }))
-    expect(screen.getByText('pytest tests/test_scheduler.py')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /3 tools used/ }))
+    expect(screen.getByRole('button', { name: /pytest tests\/test_scheduler\.py/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(screen.getByRole('status')).toHaveTextContent(/nothing was sent/i)
   })

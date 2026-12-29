@@ -430,7 +430,7 @@ describe('LiveChat', () => {
       // Folded while the agent works: one line counting calls by tool and naming the one in progress.
       const group = screen.getByRole('button', { name: /Using tools/ })
       expect(group).toHaveAttribute('aria-expanded', 'false')
-      expect(group).toHaveTextContent('sandbox_exec ×1')
+      expect(group).toHaveTextContent('command ×1')
       expect(within(group).getByText('ls -la')).toBeInTheDocument()
       expect(screen.queryByText('preparing a tool call')).not.toBeInTheDocument()
 
@@ -439,7 +439,7 @@ describe('LiveChat', () => {
         stream.push(sse(5, 'assistant.delta', { attempt: 1, content: 'Here are your files.' }))
       })
       expect(await screen.findByText('· 412ms')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /1 tool used/ })).toHaveTextContent('sandbox_exec ×1')
+      expect(screen.getByRole('button', { name: /1 tool used/ })).toHaveTextContent('command ×1')
       // Text is arriving: no visible indicator, only the announcement.
       expect(screen.getByRole('status')).toHaveClass('sr-only')
 
@@ -476,7 +476,7 @@ describe('LiveChat', () => {
       })
       renderChat('/chat/7')
       const summary = await screen.findByRole('button', { name: /2 tools used/ })
-      expect(summary).toHaveTextContent('sandbox_exec ×2')
+      expect(summary).toHaveTextContent('command ×2')
       expect(summary).toHaveTextContent('✗ 1 error')
       expect(summary).toHaveTextContent('1.2s')
       // Folded by default; a click shows each call and its failure.

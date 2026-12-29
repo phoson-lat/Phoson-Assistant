@@ -247,14 +247,23 @@ export function parseCommandResult(result: string | undefined, truncated: boolea
   }
 }
 
+/** A call's name as people read it: "Linear: list issues" for mcp_linear_list_issues. */
+export function toolName(name: string): string {
+  if (name === 'bash' || name === 'sandbox_exec') return 'command'
+  const [, server, tool] = name.match(SERVER_TOOL) ?? []
+  if (server) return `${sentence(server)}: ${humanize(tool)}`
+  if (name.startsWith('github_')) return `GitHub ${humanize(name.slice(7))}`
+  return humanize(name)
+}
+
 const SUMMARY_MAX_NAMES = 4
 
-/** Summary of consecutive tool calls: "4 tools used · sandbox_exec ×3, web_fetch · ✗ 1 error · 3.2s". */
+/** Summary of consecutive tool calls: "4 tools used · command ×3, web fetch ×1 · ✗ 1 error · 3.2s". */
 export function toolGroupSummary(tools: { tool: string; status: string; durationMs?: number }[]) {
   const counts = new Map<string, number>()
   for (const tool of tools) counts.set(tool.tool, (counts.get(tool.tool) ?? 0) + 1)
   const entries = [...counts.entries()]
-  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => `${name} ×${count}`)
+  const names = entries.slice(0, SUMMARY_MAX_NAMES).map(([name, count]) => `${toolName(name)} ×${count}`)
   if (entries.length > SUMMARY_MAX_NAMES) names.push('…')
   return {
     count: tools.length,

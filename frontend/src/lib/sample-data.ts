@@ -1,3 +1,4 @@
+import type { ToolCall } from '@/features/chat/reply-parts'
 /*
  * Local sample content for the frontend preview. Nothing here comes from or is
  * sent to the backend. Shapes loosely follow the entities in docs/proposal.md
@@ -36,7 +37,6 @@ export const channelLabel: Record<ChannelKind, string> = {
 
 /* ── Chat threads ────────────────────────────────────────────────────────── */
 
-export type ToolCall = { name: string; detail: string; status: 'done' | 'error'; duration: string }
 export type ApprovalRequest = { id: string; action: string; detail: string; risk: 'Medium' | 'High' }
 
 export type ChatMessage =
@@ -67,9 +67,9 @@ export const threads: Thread[] = [
         role: 'agent',
         time: '09:13',
         tools: [
-          { name: 'GitHub', detail: 'list_pull_requests · phoson-engine', status: 'done', duration: '1.2s' },
-          { name: 'GitHub', detail: 'get_pull_request_diff · #142', status: 'done', duration: '2.4s' },
-          { name: 'Sandbox', detail: 'pytest tests/test_scheduler.py', status: 'done', duration: '18s' },
+          { callId: 'sample-1', tool: 'github_pull_requests', args: '{"repository":"phoson-engine"}', status: 'completed', durationMs: 1200 },
+          { callId: 'sample-2', tool: 'github_pull_request', args: '{"repository":"phoson-engine","number":142}', status: 'completed', durationMs: 2400 },
+          { callId: 'sample-3', tool: 'bash', args: '{"command":"pytest tests/test_scheduler.py"}', status: 'completed', durationMs: 18000 },
         ],
         text: 'There are 3 open pull requests. **#142 (scheduler retries)** should go first: it changes retry backoff and the tests pass, but it is missing a migration for the new `retry_after` column. #139 and #137 are small documentation fixes and can wait.',
       },
@@ -96,8 +96,8 @@ export const threads: Thread[] = [
         role: 'agent',
         time: '08:00',
         tools: [
-          { name: 'Google Calendar', detail: 'list_events · today', status: 'done', duration: '0.8s' },
-          { name: 'Gmail', detail: 'search · is:unread label:important', status: 'done', duration: '1.1s' },
+          { callId: 'sample-4', tool: 'mcp_calendar_list_events', args: '{"query":"today"}', status: 'completed', durationMs: 800 },
+          { callId: 'sample-5', tool: 'mcp_gmail_search', args: '{"query":"is:unread label:important"}', status: 'completed', durationMs: 1100 },
         ],
         text: 'Good morning. You have 2 meetings today (10:00 design review, 15:30 vendor call) and 4 important unread emails. The vendor sent a revised quote that is 8% lower than last week.',
       },
@@ -123,7 +123,7 @@ export const threads: Thread[] = [
         id: 's2',
         role: 'agent',
         time: '17:41',
-        tools: [{ name: 'Sandbox', detail: 'edit docs/faq.md', status: 'done', duration: '0.4s' }],
+        tools: [{ callId: 'sample-6', tool: 'patch_file', args: '{"path":"docs/faq.md"}', status: 'completed', durationMs: 400 }],
         text: 'Added a "Resetting two-factor authentication" section to `docs/faq.md` with the recovery-code flow and a link to the support form.',
       },
     ],
