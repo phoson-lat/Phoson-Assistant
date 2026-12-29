@@ -82,6 +82,33 @@ describe('LiveChat', () => {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
   })
 
+  it('keeps the reply in its row when it is saved, and anchors no earlier message', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    mockServer({
+      'GET /api/conversations/7/messages': [ok([userMessage(9, 'Hello'), agentMessage(10, 'Hi!')]), ok([userMessage(9, 'Hello'), agentMessage(10, 'Hi!'), userMessage(11, 'Tell me a joke'), agentMessage(12, 'A joke.')])],
+      'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Tell me a joke') },
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/worker-tasks/5/events': () => stream.response,
+    })
+    const { container } = renderChat('/chat/7')
+    await screen.findByText('Hi!')
+    typeAndSend('Tell me a joke')
+    await act(async () => stream.push(sse(1, 'attempt.started', { attempt: 1 }) + sse(2, 'assistant.delta', { attempt: 1, content: 'A joke.' })))
+    await screen.findByText('A joke.')
+    const row = () => container.querySelector('[data-message-id="turn-3"]')
+    const writing = row()
+
+    await act(async () => {
+      stream.push(sse(3, 'assistant.completed', { attempt: 1, content: 'A joke.' }))
+      stream.close()
+    })
+
+    await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).toBeNull())
+    expect(row()).toBe(writing)
+    expect([...container.querySelectorAll('[data-scroll-anchor="true"]')].map(item => item.getAttribute('data-message-id'))).toEqual(['turn-2'])
+  })
+
   it('shows partial text while streaming and blocks sending until the reply finishes', async () => {
     rememberConversation()
     const stream = openSseResponse()
@@ -430,7 +457,7 @@ describe('LiveChat', () => {
       // Folded while the agent works: one line counting calls by tool and naming the one in progress.
       const group = screen.getByRole('button', { name: /Using tools/ })
       expect(group).toHaveAttribute('aria-expanded', 'false')
-      expect(group).toHaveTextContent('sandbox_exec ×1')
+      expect(group).toHaveTextContent('command ×1')
       expect(within(group).getByText('ls -la')).toBeInTheDocument()
       expect(screen.queryByText('preparing a tool call')).not.toBeInTheDocument()
 
@@ -439,7 +466,7 @@ describe('LiveChat', () => {
         stream.push(sse(5, 'assistant.delta', { attempt: 1, content: 'Here are your files.' }))
       })
       expect(await screen.findByText('· 412ms')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /1 tool used/ })).toHaveTextContent('sandbox_exec ×1')
+      expect(screen.getByRole('button', { name: /1 tool used/ })).toHaveTextContent('command ×1')
       // Text is arriving: no visible indicator, only the announcement.
       expect(screen.getByRole('status')).toHaveClass('sr-only')
 
@@ -476,7 +503,7 @@ describe('LiveChat', () => {
       })
       renderChat('/chat/7')
       const summary = await screen.findByRole('button', { name: /2 tools used/ })
-      expect(summary).toHaveTextContent('sandbox_exec ×2')
+      expect(summary).toHaveTextContent('command ×2')
       expect(summary).toHaveTextContent('✗ 1 error')
       expect(summary).toHaveTextContent('1.2s')
       // Folded by default; a click shows each call and its failure.

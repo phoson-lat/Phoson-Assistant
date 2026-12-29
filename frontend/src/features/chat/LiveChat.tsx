@@ -10,7 +10,7 @@ import { ApiError, createConversation, getConversation, postMessageWithFiles, ty
 import { referencedPaths } from '@/lib/local-path'
 import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
-import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { MessageScroller, MessageScrollerItem } from '@/components/ui/message-scroller'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
 import { Spinner } from '@/components/ui/spinner'
@@ -271,16 +271,15 @@ function Conversation({ id }: { id: number }) {
   const files = useMemo(() => conversationFiles(messages, turnParts, pending), [messages, turnParts, pending])
   const messageFiles = useMemo(() => filesByMessage(messages, turnParts), [messages, turnParts])
   const noModel = useAgentModelMissing(failure)
-  const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const listed = conversations.find(item => item.id === id)
   const title = listed?.title ?? 'Conversation'
   const channel = useChannel(id, listed?.channel)
 
-  // Your own message always brings the thread to its end; the reply then follows while you stay there.
-  const lastRole = messages.at(-1)?.role
-  useEffect(() => {
-    if (lastRole === 'user') stick()
-  }, [messages.length, lastRole, stick])
+  // How many messages were already there: only one sent from now on moves the view. An anchor in the
+  // history would be jumped to whenever rows are swapped.
+  const loaded = useRef<number | null>(null)
+  if (load !== 'ready') loaded.current = null
+  else loaded.current ??= messages.length
 
   if (load === 'not-found') {
     return (
@@ -293,13 +292,38 @@ function Conversation({ id }: { id: number }) {
     )
   }
 
+  const error = failure && <TurnError message={failure} />
+  // One list, keyed by position: the reply being written and the saved one are then the same row, and
+  // a message that gets its server id is not remounted. Either would lose the reader's place.
+  const rows = messages.map((message, i) => {
+    const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+    return (
+      <ReplyFilesProvider key={i} files={messageFiles.get(message.id) ?? NO_FILES}>
+        <MessageScrollerItem id={`turn-${i}`} anchor={message.role === 'user' && loaded.current !== null && i >= loaded.current}>
+          <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+          {!pending && i === messages.length - 1 && error}
+        </MessageScrollerItem>
+      </ReplyFilesProvider>
+    )
+  })
+  if (pending) {
+    // Files a reply names are copied when it is saved: until then they show as on their way.
+    rows.push(
+      <ReplyFilesProvider key={messages.length} files={files} waiting>
+        <MessageScrollerItem id={`turn-${messages.length}`}>
+          <PendingReplyView reply={pending} />
+          {error}
+        </MessageScrollerItem>
+      </ReplyFilesProvider>,
+    )
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
       <PageHeader titleId="page-title" title={title} actions={<DeleteConversationButton id={id} title={title} busy={pending !== null} />} />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+        <MessageScroller key={id}>
             {load === 'loading' && (
               <p role="status" className="text-center text-xs text-muted-foreground">
                 Loading conversation…
@@ -314,23 +338,8 @@ function Conversation({ id }: { id: number }) {
                 </Button>
               </div>
             )}
-            {messages.map((message, i) => {
-              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-              return (
-                <ReplyFilesProvider key={message.id} files={messageFiles.get(message.id) ?? NO_FILES}>
-                  <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
-                </ReplyFilesProvider>
-              )
-            })}
-            {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
-            {pending && (
-              <ReplyFilesProvider files={files} waiting>
-                <PendingReplyView reply={pending} />
-              </ReplyFilesProvider>
-            )}
-            {failure && <TurnError message={failure} />}
-          </div>
-        </div>
+            {rows}
+        </MessageScroller>
         <BrowserLive conversationId={id} steps={browserSteps(pending?.parts)} />
       </div>
 

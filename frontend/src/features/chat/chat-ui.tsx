@@ -1,12 +1,12 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Copy, Paperclip, Settings2, ShieldAlert, Square, X } from 'lucide-react'
+import { AlertCircle, ArrowUp, Check, Copy, Paperclip, ShieldAlert, Square, X } from 'lucide-react'
 
 import { Markdown } from '@/components/markdown'
 import { PhosonLogo } from '@/components/phoson-logo'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Attachment } from '@/lib/api'
-import type { ApprovalRequest, ChatMessage, ToolCall } from '@/lib/sample-data'
+import type { ApprovalRequest, ChatMessage } from '@/lib/sample-data'
 import { useThrottledValue } from '@/lib/use-throttled-value'
 import { describeFailure } from '@/lib/task-stream'
 import { cn } from '@/lib/utils'
@@ -79,39 +79,6 @@ export function TurnError({ message }: { message: string }) {
         <p className="font-medium text-danger">The reply failed</p>
         <p className="mt-0.5 break-words text-muted-foreground">{message}</p>
       </div>
-    </div>
-  )
-}
-
-/** Collapsible tool-call group, following Desktop's message.tsx rows. */
-function ToolGroup({ tools }: { tools: ToolCall[] }) {
-  const [open, setOpen] = useState(false)
-  const failed = tools.some(tool => tool.status === 'error')
-  return (
-    <div className="my-1">
-      <button
-        type="button"
-        onClick={() => setOpen(value => !value)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs dashboard-hover"
-      >
-        <ChevronRight className={cn('size-3 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        <Settings2 className="size-3 shrink-0 text-muted-foreground" />
-        <span className="shrink-0">{tools.length === 1 ? '1 tool call' : `${tools.length} tool calls`}</span>
-        <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">{tools.map(tool => tool.name).join(', ')}</span>
-        {failed ? <AlertTriangle className="ml-auto size-3 text-danger" /> : <Check className="ml-auto size-3 text-success" />}
-      </button>
-      {open && (
-        <div className="ml-3 border-l border-hairline pl-1">
-          {tools.map((tool, i) => (
-            <div key={i} className="flex items-center gap-2 px-2 py-1 text-xs">
-              <span className="shrink-0">{tool.name}</span>
-              <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">{tool.detail}</span>
-              <span className="ml-auto shrink-0 font-mono text-2xs text-muted-foreground">{tool.duration}</span>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }
@@ -191,12 +158,11 @@ export function Message({
       </div>
     )
   }
-  // Agent turns have no bubble: tool calls, then the reply as Markdown.
+  // Agent turns have no bubble: the given parts, or the reply as Markdown.
   return (
     <div className="group/msg flex flex-col">
       {body ?? (
         <>
-          {message.tools && <ToolGroup tools={message.tools} />}
           {message.text && <TextBlock text={message.text} />}
         </>
       )}

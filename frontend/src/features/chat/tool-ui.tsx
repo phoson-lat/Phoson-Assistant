@@ -266,7 +266,7 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
         {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Spinner className="size-3 shrink-0 text-violet" />}
         {marks}
         <span className="shrink-0">{settled ? `${summary.count} ${summary.count === 1 ? 'tool' : 'tools'} used` : 'Using tools'}</span>
-        <span className="min-w-0 shrink truncate font-mono text-2xs text-muted-foreground">· {summary.names.join(', ')}</span>
+        <span className="min-w-0 shrink truncate text-muted-foreground">· {summary.names.join(', ')}</span>
         {current && (
           <span className="flex min-w-0 shrink-[2] items-center gap-1 text-muted-foreground" aria-live="polite">
             <span className="shrink-0">·</span>
