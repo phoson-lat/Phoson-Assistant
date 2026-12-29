@@ -24,6 +24,8 @@ class McpServer(Base):
     command: Mapped[list | None] = mapped_column(JSONB)
     # JSON encrypted with PHOSON_CREDENTIAL_KEY: request headers, or a command's environment variables.
     secrets_encrypted: Mapped[str | None] = mapped_column(Text)
+    # A data URL: the site's favicon or the user's own image.
+    icon: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     # What the server offered the last time it was asked: name, description, input_schema.
     tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))

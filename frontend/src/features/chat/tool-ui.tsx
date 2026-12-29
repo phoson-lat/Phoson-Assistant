@@ -6,6 +6,7 @@ import { FileDiff } from '@/components/beui/file-diff'
 import { shimmerTextStyle } from '@/components/thinking-indicator'
 import { Button } from '@/components/ui/button'
 import { ApiError, decideApproval } from '@/lib/api'
+import { useServerIcons } from '@/lib/mcp-icons'
 import { cn } from '@/lib/utils'
 import { TextBlock } from './chat-ui'
 import { ActionView, DataView } from './action-view'
@@ -13,7 +14,7 @@ import { AttachmentPreview } from './attachments'
 import { fileEdit, type FileEdit } from './file-edit'
 import { QuestionCard } from './question-card'
 import { segmentParts, type ApprovalAsk, type ReplyPart, type ToolCall } from './reply-parts'
-import { errorHeadline, exactNumbers, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation } from './tool-labels'
+import { errorHeadline, exactNumbers, formatDurationMs, outputLines, parseArgs, parseCommandResult, toolBrand, toolDetail, toolGroupSummary, toolPresentation, toolServer } from './tool-labels'
 
 const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bash'
 
@@ -25,8 +26,15 @@ const isCommandTool = (name: string) => name === 'sandbox_exec' || name === 'bas
 
 const PANEL = 'mt-1 max-h-72 overflow-auto rounded-lg border border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] px-3 py-2 font-mono text-[0.72rem] text-muted-foreground'
 
-/** The service's logo when the tool belongs to one, else the icon for what it does. */
+const ServerIcon = ({ src, size }: { src: string; size: number }) => (
+  <img src={src} alt="" aria-hidden className="shrink-0 rounded-[3px] object-contain" style={{ width: size, height: size }} />
+)
+
+/** The server's own icon or the service's logo when the tool belongs to one, else what it does. */
 function ToolGlyph({ name, icon: Icon, size = 12 }: { name: string; icon: ReturnType<typeof toolPresentation>['icon']; size?: number }) {
+  const server = toolServer(name)
+  const icons = useServerIcons(server !== undefined)
+  if (server && icons[server]) return <ServerIcon src={icons[server]} size={size} />
   const brand = toolBrand(name)
   if (brand) return <BrandLogo id={brand} size={size} />
   return <Icon className="shrink-0 text-muted-foreground" style={{ width: size, height: size }} />
@@ -232,7 +240,15 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
   const active = [...tools].reverse().find(tool => tool.status === 'running' || tool.status === 'composing')
   const settled = active === undefined
   // Folded is how a group is usually read, so the services it used show on its line.
-  const brands = [...new Set(tools.map(tool => toolBrand(tool.tool)).filter(brand => brand !== undefined))].slice(0, 4)
+  const icons = useServerIcons(tools.some(tool => toolServer(tool.tool) !== undefined))
+  // One mark per service: its server's icon when it has one, else its logo.
+  const marks = [...new Map(tools.flatMap(tool => {
+    const server = toolServer(tool.tool)
+    const src = server ? icons[server] : undefined
+    const brand = toolBrand(tool.tool)
+    if (src) return [[`icon:${server}`, <ServerIcon key={`icon:${server}`} src={src} size={12} />] as const]
+    return brand ? [[brand, <BrandLogo key={brand} id={brand} size={12} />] as const] : []
+  })).values()].slice(0, 4)
   const current = active ? toolPresentation(active.tool) : null
   const currentDetail = active && active.status === 'running' ? toolDetail(active.tool, active.args, active.argsTruncated) : ''
   return (
@@ -246,7 +262,7 @@ export function ToolGroup({ tools }: { tools: ToolCall[] }) {
       >
         <ChevronRight className={cn('size-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
         {settled ? <Settings2 className="size-3 shrink-0 text-muted-foreground" /> : <Loader2 className="size-3 shrink-0 animate-spin text-violet" />}
-        {brands.map(brand => <BrandLogo key={brand} id={brand} size={12} />)}
+        {marks}
         <span className="shrink-0">{settled ? `${summary.count} ${summary.count === 1 ? 'tool' : 'tools'} used` : 'Using tools'}</span>
         <span className="min-w-0 shrink truncate font-mono text-[0.7rem] text-muted-foreground">· {summary.names.join(', ')}</span>
         {current && (

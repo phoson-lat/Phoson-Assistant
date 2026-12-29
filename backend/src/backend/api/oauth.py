@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from backend.api.mcp import MAX_SERVERS, OWN, _admin, _discover, count_own, refuse_waiting, remove_server
 from backend.github import app as secrets_box
 from backend.infrastructure.database.session import SessionLocal
-from backend.mcp_servers import client
+from backend.mcp_servers import client, icons
 from backend.mcp_servers import tools as mcp_tools
 from backend.models.approval import ToolPolicy
 from backend.models.mcp import McpServer
@@ -194,6 +194,7 @@ def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, co
         raise HTTPException(status_code=422, detail=str(exc)) from None
     tools = _discover(client.Connection(pending["transport"], pending["url"],
                                         secrets={"Authorization": f"Bearer {tokens['access_token']}"}))
+    icon = icons.find(pending["url"])
     with SessionLocal.begin() as session:
         session.execute(select(User.id).where(User.id == user_id).with_for_update())
         record = session.get(OAuthConnection, connection_id, with_for_update=True)
@@ -206,7 +207,7 @@ def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, co
         record.tokens_encrypted, record.expires_at = flow.seal(tokens), expires_at
         enabled = True
         if item is not None:
-            enabled = item.enabled
+            enabled, icon = item.enabled, item.icon
             # Another account or more permissions may be behind this sign-in. What was allowed asks
             # again, and runs already under way, which hold the old row, can no longer call it.
             session.execute(delete(ToolPolicy).where(
@@ -215,7 +216,7 @@ def _complete_own(user_id: int, connection_id: int, name: str, pending: dict, co
             session.delete(item)
             session.flush()
         item = McpServer(user_id=user_id, name=name, transport=pending["transport"], url=pending["url"],
-                         oauth_connection_id=record.id, enabled=enabled, tools=tools)
+                         oauth_connection_id=record.id, enabled=enabled, tools=tools, icon=icon)
         session.add(item)
         session.flush()
         return ConnectionView(provider=record.provider, connected=True, client_id="",

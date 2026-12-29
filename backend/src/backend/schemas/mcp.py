@@ -28,6 +28,12 @@ class McpSignInStart(BaseModel):
     redirect_uri: str = Field(max_length=500)
 
 
+class McpServerIcon(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # A data URL; null removes the icon.
+    icon: str | None = Field(default=None, max_length=140_000)
+
+
 class McpServerUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
@@ -45,5 +51,6 @@ class McpServerView(BaseModel):
     integration: bool = False
     # Added by hand and signed in to; it can be signed in to again.
     signed_in: bool = False
+    icon: str | None = None
     tools: list[str]
     created_at: datetime

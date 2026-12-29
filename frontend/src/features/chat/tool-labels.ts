@@ -66,6 +66,9 @@ const SERVER_BRANDS: Record<string, string> = {
   postgres: 'postgres',
 }
 
+/** The connected MCP server a tool belongs to. */
+export const toolServer = (name: string): string | undefined => name.match(SERVER_TOOL)?.[1]
+
 /** The brand whose logo stands for a tool, if it belongs to a known service. */
 export function toolBrand(name: string): string | undefined {
   if (name.startsWith('github_')) return 'github'

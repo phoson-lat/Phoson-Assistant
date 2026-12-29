@@ -7,6 +7,7 @@ All notable changes to Phoson Assistant are documented in this file.
 ### Added
 - Google Workspace: Docs, Sheets, Slides, Tasks, Chat (it cannot send, but can mark messages as read) and Contacts, next to Gmail, Calendar and Drive. Pick them on the Google card.
 - Google Classroom, for accounts enrolled in Google's developer preview.
+- Each MCP server has an icon, taken from its site or an image you upload, and the chat shows it when an agent uses its tools.
 
 ### Changed
 - Calendar and Drive now use Google's variant for assistants, which cannot delete events or share files. Reconnect Google to move to it.
