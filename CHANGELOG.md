@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.22] - 2026-12-29
 
 ### Added
 - Agent memory by topics: agents keep the details of a project or a person apart and open them when needed. Read, edit and delete them from the agent's memory.
