@@ -36,6 +36,7 @@ from backend.integrations.engine.approval import ApprovalNeeded, PolicyMiddlewar
 from backend.integrations.engine.questions import ASK_USER, ASK_USER_PROMPT, ask_user_tool
 from backend.github.tools import GITHUB_PROMPT, GITHUB_TOOL_NAMES
 from backend.mcp_servers import tools as mcp
+from backend.integrations.engine import deferred
 from backend.integrations.engine.turns import conversation as stored_conversation, serialize_turn
 from backend.agents.config_tools import CONFIGURATION_PROMPT, CONFIG_TOOL_NAMES, configuration_tools
 from backend.agents.memory_tool import MEMORY_PROMPT, update_memory_tool
@@ -280,7 +281,8 @@ class EngineRuntime:
                  task_tool_enabled: bool = False,
                  memory_enabled: bool = False, mcp_enabled: bool = False, policies: Mapping[str, str] | None = None,
                  reasoning_effort: str | None = None, conversation_id: int | None = None, clock_enabled: bool = False,
-                 configuration_enabled: bool = False, skills_prompt: str = "") -> None:
+                 configuration_enabled: bool = False, skills_prompt: str = "", deferred_prompt: str = "") -> None:
+        self._deferred_prompt, self._restored = deferred_prompt, False
         self._engine, self._chat, self._model, self._closed = engine, chat, model, False
         self._reasoning_effort = reasoning_effort if reasoning_effort in REASONING_EFFORTS else None
         self._tools = tools or []
@@ -341,8 +343,12 @@ class EngineRuntime:
         if config.read_only:
             tools = _read_only(tools, policies)
         names = {tool.name for tool in tools}
-        return cls(AgentEngine(chat=chat, tools=tools, middlewares=[PolicyMiddleware(policies)],
-                               max_iterations=max_iterations()), chat, config.model, tools,
+        served = [tool for tool in tools if tool.name.startswith(mcp.PREFIX)]
+        loading = {"plugins": [deferred.Deferred(served)], "tool_budget_tokens": deferred.budget()} if served else {}
+        engine = AgentEngine(chat=chat, tools=[tool for tool in tools if not tool.name.startswith(mcp.PREFIX)],
+                             middlewares=[PolicyMiddleware(policies)], max_iterations=max_iterations(), **loading)
+        return cls(engine, chat, config.model, tools,
+                   deferred_prompt=deferred.prompt(served) if served and engine.masked_tool_count() else "",
                    agent=config.agent, task_instructions=config.task_instructions, team=config.team,
                    sandbox_enabled=any(name in names for name in SANDBOX_TOOL_NAMES), root_enabled=root and "bash" in names,
                    internet_enabled=internet,
@@ -361,7 +367,7 @@ class EngineRuntime:
                        now: datetime | None = None, memory_enabled: bool = False, root_enabled: bool = False,
                        questions_enabled: bool = False, github_enabled: bool = False, internet_enabled: bool = False,
                        mcp_enabled: bool = False, clock_enabled: bool = False,
-                       configuration_enabled: bool = False, skills_prompt: str = "") -> str:
+                       configuration_enabled: bool = False, skills_prompt: str = "", deferred_prompt: str = "") -> str:
         base_prompt = SYSTEM_PROMPT
         if sandbox_enabled:
             base_prompt += "\n\n" + SANDBOX_PROMPT
@@ -376,6 +382,8 @@ class EngineRuntime:
             base_prompt += "\n\n" + CLOCK_PROMPT
         if mcp_enabled:
             base_prompt += "\n\n" + mcp.MCP_PROMPT
+        if deferred_prompt:
+            base_prompt += "\n\n" + deferred_prompt
         if task_tool_enabled:
             base_prompt += "\n\n" + TASK_CREATION_PROMPT + "\n\n" + AGENT_CREATION_PROMPT
         if configuration_enabled:
@@ -405,6 +413,11 @@ class EngineRuntime:
                 f"<user_context>\nDisplay name: {name}\nTimezone: {timezone}\nToday: {today}\n</user_context>"
                 "\nA message sent a day or more after the one before it ends with its local time.")
 
+    def _restore_tools(self, conversation: list) -> None:
+        if self._deferred_prompt and not self._restored:
+            self._restored = True
+            deferred.restore(self._engine._tool_catalog, conversation)
+
     def turn_messages(self) -> list[dict]:
         """What the current or last stream added to the conversation, serialized for storage.
 
@@ -428,12 +441,13 @@ class EngineRuntime:
                                    github_enabled=self._github_enabled, mcp_enabled=self._mcp_enabled,
                                    clock_enabled=self._clock_enabled,
                                    configuration_enabled=self._configuration_enabled,
-                                   skills_prompt=self._skills_prompt)
+                                   skills_prompt=self._skills_prompt, deferred_prompt=self._deferred_prompt)
 
     async def run(self, messages: list[Mapping[str, str]], context: Mapping[str, str] | None = None) -> Any:
         if self._closed:
             raise RuntimeError("engine runtime is closed")
         conversation = stored_conversation(_timestamped(messages, context))
+        self._restore_tools(conversation)
         try:
             result = await self._engine.run(conversation, self._request(context))
         except ApprovalNeeded as pending:
@@ -459,6 +473,7 @@ class EngineRuntime:
             raise RuntimeError("engine runtime is closed")
         conversation = stored_conversation(_timestamped(messages, context))
         self._input_count = len(conversation)
+        self._restore_tools(conversation)
         emitted = False
         # Composing deltas are throttled heartbeats; forward only state changes
         # (a new call index, or its tool name becoming known). Indexes restart
