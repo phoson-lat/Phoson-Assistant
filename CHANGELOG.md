@@ -4,8 +4,15 @@ All notable changes to Phoson Assistant are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Settings → Autonomy & safety warns when agents run commands directly on the server instead of in the sandbox.
+- Watch the agent's browser while it works: a view beside the chat shows each step, with what it is about to click or type marked.
+
 ### Changed
 - Tools of connected MCP servers are loaded on demand when they would take much of the model's context: the agent finds them with `discover`, so each request is far smaller.
+
+### Fixed
+- Installations that run commands on the server no longer keep an old sandbox container running, with the network access it was created with.
 
 ## [0.1.20] - 2026-12-28
 

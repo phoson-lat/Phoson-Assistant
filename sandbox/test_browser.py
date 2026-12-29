@@ -47,6 +47,19 @@ class PathTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already exists"):
                 browser.inside_home("a.mp4", ".mp4")
 
+class LiveTests(unittest.TestCase):
+    def test_sends_the_newest_captures_that_fit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            frames = [Path(folder) / name for name in ("a", "b", "c")]
+            for frame, size in zip(frames, (90, 30, 60)):
+                frame.write_bytes(frame.name.encode() * size)
+            session = browser.Session.__new__(browser.Session)
+            session.new = frames
+            with patch.object(browser, "MAX_LIVE", 130):
+                self.assertEqual(len(session.live()), 2)
+            with patch.object(browser, "MAX_LIVE", 10):
+                self.assertEqual(session.live(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

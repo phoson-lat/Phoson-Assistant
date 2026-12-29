@@ -42,6 +42,22 @@ export function SafetySection() {
   return (
     <fieldset disabled={busy} className="space-y-5">
       <legend className="sr-only">Autonomy and safety</legend>
+      {saved.commands === 'other' && (
+        <p role="note" className="rounded-lg border border-danger/40 p-3 text-xs text-muted-foreground">
+          Agents run commands on a runner set up by hand (<code>SANDBOX_URL</code>). Phoson cannot tell whether anything
+          isolates them.
+        </p>
+      )}
+      {saved.commands === 'host' && (
+        <div role="note" className="rounded-lg border border-danger/40 p-3 text-xs">
+          <p className="font-medium text-danger">Agents run commands directly on this server</p>
+          <p className="mt-1 text-muted-foreground">
+            Nothing isolates them from its files, including Phoson’s own secrets, and there is no browser. Updates do not
+            restart the host runner. To use the sandbox container, set <code>SANDBOX_URL=http://sandbox:8765</code> in <code>.env</code> and
+            follow the deployment guide.
+          </p>
+        </div>
+      )}
       <SettingsCard title="Autonomy & safety">
         <ToggleRow
           id="safety-pause"

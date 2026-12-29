@@ -304,6 +304,12 @@ export const listMessages = (conversationId: number, signal?: AbortSignal) =>
   request<ServerMessage[]>(`/conversations/${conversationId}/messages`, { signal })
 
 /** Deletes a conversation with its messages; 409 while a reply is still being generated. */
+/** The last thing the agent's browser showed: JPEG frames in base64, oldest first. */
+export type BrowserView = { url: string; title: string; frames: string[] }
+
+export const getBrowserView = (conversationId: number, signal?: AbortSignal) =>
+  request<BrowserView | null>(`/conversations/${conversationId}/browser`, { signal })
+
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
 
 /** Queues the agent's reply as a task; 409 while an earlier reply is still pending. */
@@ -746,7 +752,7 @@ export type TelegramStatus = {
 
 /* ── Safety ──────────────────────────────────────────────────────────────── */
 
-export type Safety = { paused: boolean; monthly_limit_usd: number | null; spent_usd: number; unpriced: boolean }
+export type Safety = { paused: boolean; monthly_limit_usd: number | null; spent_usd: number; unpriced: boolean; commands?: 'sandbox' | 'host' | 'other' | 'off' }
 
 export const getSafety = () => request<Safety>('/safety')
 export const saveSafety = (change: { paused?: boolean; monthly_limit_usd?: number | null }) => request<Safety>('/safety', { method: 'PATCH', body: JSON.stringify(change) })

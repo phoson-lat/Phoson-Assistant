@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select
 
+from backend import browser_live
 from backend.api.auth import current_user
 from backend.infrastructure.database.session import SessionLocal
 from backend.api.attachments import remove_conversation_files
@@ -49,6 +51,20 @@ def delete_conversation(conversation_id: int, user: CurrentUser = Depends(curren
             raise HTTPException(status_code=409, detail="Conversation has a pending response")
         session.execute(delete(Conversation).where(Conversation.id == conversation_id))
     remove_conversation_files(conversation_id)
+
+
+@router.get("/{conversation_id}/browser")
+def browser_view(conversation_id: int, user: CurrentUser = Depends(current_user)):
+    """The last thing the agent's browser showed in this conversation; 204 when there is nothing."""
+    with SessionLocal() as session:
+        owned = session.scalar(select(Conversation.id).where(
+            Conversation.id == conversation_id, Conversation.user_id == user.id))
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    view = browser_live.load(conversation_id)
+    if view is None:
+        return Response(status_code=204)
+    return JSONResponse(view, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{conversation_id}/messages", status_code=202, response_model=MessageResult)
