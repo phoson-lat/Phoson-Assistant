@@ -23,7 +23,7 @@ from backend.models.user import User
 from backend.models.worker_task import WorkerTask
 from backend.proactivity import proactivity_record
 from backend.schemas.agent import AgentUpdate
-from backend.schemas.proactivity import ProactivitySettings
+from backend.schemas.proactivity import STORED, ProactivitySettings
 from backend.tasks.service import change_schedule, find_owned_task, set_task_enabled
 from backend.worker_status import PENDING
 
@@ -46,7 +46,8 @@ You cannot change tool permissions, approvals, pausing, spending limits or model
 PREVIEW = 200
 INSTRUCTIONS = {"type": "string", "maxLength": 20000}
 # Name -> fields that may be sent with the background checks.
-CHECK_FIELDS = ("enabled", "watch", "suggestions", "interval_minutes", "start_hour", "end_hour")
+CHECK_FIELDS = ("enabled", "watch", "suggestions", "interval_minutes", "start_hour", "end_hour",
+                "brief_enabled", "brief_hour", "brief_voice")
 
 
 def _object(properties: dict, required: tuple[str, ...] = ()) -> dict:
@@ -132,6 +133,9 @@ def configuration_tools(*, user_id: int | None, conversation_id: int | None, ses
                  "interval_minutes": {"type": "integer", "minimum": 15, "maximum": 1440},
                  "start_hour": {"type": "integer", "minimum": 0, "maximum": 23},
                  "end_hour": {"type": "integer", "minimum": 1, "maximum": 24},
+                 "brief_enabled": {"type": "boolean", "description": "A morning brief each day."},
+                 "brief_hour": {"type": "integer", "minimum": 0, "maximum": 23},
+                 "brief_voice": {"type": "boolean", "description": "Also send the brief as a voice note."},
              }),
              lambda session, args: _update_checks(session, user_id, args)),
         tool(SET_CONNECTION, "Turn a connected service (MCP server or integration) on or off.",
@@ -172,14 +176,14 @@ def _view(session, user_id: int, args: dict) -> dict:
     tasks = session.scalars(select(DelegatedTask).where(DelegatedTask.user_id == user_id).order_by(DelegatedTask.id)).all()
     record = session.get(Proactivity, user_id)
     checks = ProactivitySettings(**({} if record is None else {
-        name: getattr(record, name) for name in ProactivitySettings.model_fields}))
+        name: getattr(record, name) for name in STORED}))
     # Names only: a server's URL or command can carry a credential.
     servers = session.scalars(select(McpServer).where(McpServer.user_id == user_id).order_by(McpServer.name)).all()
     return {
         "agents": [{"agent_id": agent.id, "name": agent.name, "role": agent.role, "primary": agent.is_primary}
                    for agent in list_agents(session, user_id)],
         "tasks": [_task(task) for task in tasks],
-        "background_checks": checks.model_dump(exclude={"daily_budget_usd"}),
+        "background_checks": checks.model_dump(exclude={"daily_budget_usd", "background_sources"}),
         "connections": [{"connection_id": server.id, "name": server.name, "enabled": server.enabled, "tools": len(server.tools)} for server in servers],
     }
 
@@ -254,13 +258,13 @@ def _update_checks(session, user_id: int, args: dict) -> dict:
     if not changes or set(changes) - set(CHECK_FIELDS):
         raise ValueError(f"Send at least one of: {', '.join(CHECK_FIELDS)}")
     record = proactivity_record(session, user_id)
-    current = {name: getattr(record, name) for name in ProactivitySettings.model_fields}
+    current = {name: getattr(record, name) for name in STORED}
     checked = ProactivitySettings.model_validate(current | {"daily_budget_usd": float(record.daily_budget_usd)} | changes)
     for name in changes:
         setattr(record, name, getattr(checked, name))
     # The new interval and hours count from now.
     record.next_check_at = None
-    return checked.model_dump(exclude={"daily_budget_usd"})
+    return checked.model_dump(exclude={"daily_budget_usd", "background_sources"})
 
 
 def _is_admin(session, user_id: int) -> bool:

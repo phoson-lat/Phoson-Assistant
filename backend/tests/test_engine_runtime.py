@@ -127,6 +127,8 @@ class EngineRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ) as agent_factory, patch(
             "backend.integrations.engine.configuration_tools", return_value=[]
         ) as configuration, patch("backend.integrations.engine._skill_tools", return_value=([], [])), patch(
+            "backend.integrations.engine.note_tools", return_value=[]
+        ), patch(
             "backend.integrations.engine.AgentEngine", return_value=engine
         ) as engine_factory:
             runtime = EngineRuntime.from_config(config)

@@ -27,6 +27,8 @@ class McpServer(Base):
     # A data URL: the site's favicon or the user's own image.
     icon: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # Background checks may use its read-only tools without asking.
+    background_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     # What the server offered the last time it was asked: name, description, input_schema.
     tools: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     # Set for servers signed in to with OAuth; their token is asked for at each call.

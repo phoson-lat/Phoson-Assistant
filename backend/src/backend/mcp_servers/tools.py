@@ -109,7 +109,7 @@ def enabled_servers(session: Session, user_id: int) -> list[McpServer]:
 
 
 def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int | None = None,
-                switched_on: Callable[[], bool] | None = None) -> AgentTool:
+                switched_on: Callable[[], bool] | None = None, background: bool = False) -> AgentTool:
     remote = tool["name"]
 
     async def handler(args, context=None):
@@ -125,7 +125,7 @@ def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int 
 
     return AgentTool(name=name, description=tool["description"],
                      parameters=parameters(tool.get("input_schema")), handler=handler,
-                     metadata={"read_only": bool(tool.get("read_only"))})
+                     metadata={"read_only": bool(tool.get("read_only")), "background": background})
 
 
 def _switched_on(session_factory: Callable, server_id: int) -> bool:
@@ -150,7 +150,7 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
             for name, tool in server_tools(record):
                 try:
                     tools.append(_agent_tool(name, tool, target, record.oauth_connection_id,
-                                             partial(_switched_on, session_factory, record.id)))
+                                             partial(_switched_on, session_factory, record.id), record.background_read))
                 except Exception:  # noqa: BLE001 - one bad definition must not take the others away
                     logger.warning("Skipping the MCP tool %s", name, exc_info=True)
     return tools

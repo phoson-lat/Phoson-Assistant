@@ -25,6 +25,7 @@ from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
 from backend import browser_live, memory_learning
+from backend.agents.notes_tool import note_line, notes_of
 from backend.api.attachments import attachments_dir, safe_filename
 from backend.integrations.engine.sandbox_tools import (
     IMAGE_TYPES, MAX_SHARED_BYTES, SHARING_TOOLS, SandboxClient, new_client, sandbox_settings, shared_path,
@@ -173,6 +174,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         memory_only = trigger in memory_learning.TRIGGERS
         memory_author = memory_learning.TIDY_AUTHOR if trigger == memory_learning.TIDY else "agent"
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
+        pending = () if delegated else tuple(note_line(item.id, item.content) for item in notes_of(session, user_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
         agent = _profile(owner, memory=read_memory(session, owner.id).content,
@@ -202,7 +204,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
                             allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
-                            memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
+                            memory_author=memory_author, notes=pending, tool_policies=tool_policies,
+                            reasoning_effort=reasoning_effort)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -219,7 +222,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
                         allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
-                        memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
+                        memory_author=memory_author, notes=pending, tool_policies=tool_policies,
+                            reasoning_effort=reasoning_effort)
 
 
 def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection, str | None]:

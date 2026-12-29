@@ -2,6 +2,13 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Background checks can read the services you choose: turn on each one in Settings → Proactivity.
+- A morning brief at the hour you choose, on Telegram, optionally also as a voice note.
+- Your agent keeps pending notes that its checks follow up on; see and delete them in Settings → Proactivity.
+
 ## [0.1.22] - 2026-12-29
 
 ### Added
