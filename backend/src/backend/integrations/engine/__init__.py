@@ -399,7 +399,9 @@ class EngineRuntime:
                    configuration_enabled=any(name in names for name in CONFIG_TOOL_NAMES),
                    skills_prompt=skills.prompt(listed if skills.LOAD_SKILL in names else [], skills.PROPOSE_SKILL in names),
                    reasoning_effort=config.reasoning_effort, conversation_id=config.conversation_id,
-                   notes=config.notes, notes_enabled="close_note" in names)
+                   notes=config.notes,
+                   # Seeing the notes does not depend on being allowed to change them.
+                   notes_enabled=not config.memory_only and (bool(config.notes) or bool(names & {"keep_note", "close_note"})))
 
     @staticmethod
     def _system_prompt(context: Mapping[str, str] | None = None, sandbox_enabled: bool = False,

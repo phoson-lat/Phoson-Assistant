@@ -53,7 +53,8 @@ def proactivity_record(session: Session, user_id: int) -> Proactivity:
     """The user's settings row, locked and created when missing."""
     # Serialize first saves: two requests must not both insert the row.
     session.scalar(select(User.id).where(User.id == user_id).with_for_update())
-    record = session.get(Proactivity, user_id)
+    # Locked like the scheduler locks it, so a forced run and a due one cannot both be queued.
+    record = session.get(Proactivity, user_id, with_for_update=True)
     if record is None:
         record = Proactivity(user_id=user_id)
         session.add(record)
@@ -175,14 +176,26 @@ def start_brief(session: Session, record: Proactivity, now: datetime, *, forced:
     return True
 
 
+def _brief_due(hour: int, local: datetime, last: datetime | None) -> bool:
+    """Within the window after the chosen hour, which may run past midnight, and not already sent."""
+    start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if local < start:
+        start -= timedelta(days=1)
+    if local - start >= timedelta(hours=BRIEF_WINDOW):
+        return False
+    if last is None:
+        return True
+    # One a day, even if the hour is moved later; a window past midnight belongs to the day it began.
+    return last < start if hour + BRIEF_WINDOW > 24 else last.date() < start.date()
+
+
 def _enqueue_briefs(session: Session, now: datetime) -> int:
     count = 0
     for record in session.scalars(select(Proactivity).where(Proactivity.brief_enabled.is_(True))
                                   .with_for_update(skip_locked=True)).all():
         local = _local(session, record.user_id, now)
-        if not record.brief_hour <= local.hour < record.brief_hour + BRIEF_WINDOW:
-            continue
-        if record.last_brief_at and _local(session, record.user_id, record.last_brief_at).date() >= local.date():
+        if not _brief_due(record.brief_hour, local,
+                          record.last_brief_at and _local(session, record.user_id, record.last_brief_at)):
             continue
         saved = session.get(UserPreferencesRecord, record.user_id)
         # The user chose the hour, so quiet hours do not apply; turning notifications off does.

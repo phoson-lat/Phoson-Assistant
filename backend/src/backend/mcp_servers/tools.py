@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend.github import app as secrets_box
 from backend.mcp_servers import client
+from backend.models.approval import ToolPolicy
 from backend.models.mcp import McpServer
 from backend.oauth import flow
 
@@ -134,9 +135,12 @@ def _switched_on(session_factory: Callable, server_id: int) -> bool:
         return bool(session.scalar(select(McpServer.enabled).where(McpServer.id == server_id)))
 
 
-def _reads_in_background(session_factory: Callable, server_id: int) -> bool:
+def _reads_in_background(session_factory: Callable, server_id: int, user_id: int, name: str) -> bool:
+    """Whether the permission still holds, and the tool was not denied meanwhile."""
     with session_factory() as session:
-        return bool(session.scalar(select(McpServer.background_read).where(McpServer.id == server_id)))
+        denied = session.scalar(select(ToolPolicy.policy).where(
+            ToolPolicy.user_id == user_id, ToolPolicy.tool_name == name)) == "deny"
+        return not denied and bool(session.scalar(select(McpServer.background_read).where(McpServer.id == server_id)))
 
 
 def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -> list[AgentTool]:
@@ -157,7 +161,7 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
                 try:
                     tools.append(_agent_tool(name, tool, target, record.oauth_connection_id,
                                              partial(_switched_on, session_factory, record.id),
-                                             partial(_reads_in_background, session_factory, record.id)
+                                             partial(_reads_in_background, session_factory, record.id, user_id, name)
                                              if record.background_read else None))
                 except Exception:  # noqa: BLE001 - one bad definition must not take the others away
                     logger.warning("Skipping the MCP tool %s", name, exc_info=True)

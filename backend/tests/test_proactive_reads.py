@@ -13,6 +13,8 @@ from sqlalchemy.orm import sessionmaker
 
 from backend import proactivity
 from backend.agents.notes_tool import note_tools
+from backend.mcp_servers import tools as mcp_tools
+from backend.models.approval import ToolPolicy
 from backend.api import proactivity as proactivity_api
 from backend.integrations import engine
 from backend.models.agent import Agent
@@ -139,3 +141,37 @@ def test_briefs_once_a_day_at_the_chosen_hour(world):
     assert proactivity.enqueue_due_checks(sessions, morning + timedelta(days=1, hours=6)) == 0  # too late in the day
     assert proactivity.enqueue_due_checks(sessions, morning + timedelta(days=2)) == 1
     assert "Morning brief" in prompts(sessions, "brief")[0]
+
+
+def test_the_brief_window_runs_past_midnight_once():
+    day = datetime(2027, 1, 4, tzinfo=timezone.utc)
+    late = day.replace(hour=0, minute=30) + timedelta(days=1)
+    assert proactivity._brief_due(23, late, None)
+    assert not proactivity._brief_due(23, late + timedelta(minutes=30), late)
+    assert proactivity._brief_due(23, day.replace(hour=23) + timedelta(days=1), late)
+    assert not proactivity._brief_due(10, day.replace(hour=10), day.replace(hour=8))  # the hour was moved
+
+
+def test_keeps_a_switched_off_servers_permission_and_obeys_a_later_deny(world):
+    sessions, user_id, _ = world
+    user = CurrentUser.model_construct(id=user_id)
+    with sessions.begin() as session:
+        server = McpServer(user_id=user_id, name="a", transport="http", url="https://a.example", enabled=False,
+                           background_read=True, tools=[])
+        session.add(server)
+        session.flush()
+        server_id = server.id
+    assert proactivity_api.get_proactivity(user).background_sources == [server_id]
+    assert mcp_tools._reads_in_background(sessions, server_id, user_id, "mcp_a_list")
+    with sessions.begin() as session:
+        session.add(ToolPolicy(user_id=user_id, tool_name="mcp_a_list", policy="deny"))
+    assert not mcp_tools._reads_in_background(sessions, server_id, user_id, "mcp_a_list")
+
+
+def test_notes_are_seen_even_when_closing_them_is_denied():
+    with patch.object(engine, "build_chat", return_value=Mock()), patch.object(engine, "_workspace_tools", return_value=([], False, False)):
+        built = engine.EngineRuntime.from_config(engine.EngineConfig(
+            model="m", api_key="k", provider="openai", user_id=1, agent_id=1, notes=("[1] call Ana",),
+            tool_policies={"close_note": "deny", "keep_note": "deny"}))
+    assert "call Ana" in built._system_prompt(notes_enabled=built._notes_enabled, notes=built._notes)
+

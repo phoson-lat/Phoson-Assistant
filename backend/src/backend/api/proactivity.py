@@ -28,7 +28,9 @@ def _view(session: Session, user_id: int, record: Proactivity | None) -> Proacti
     servers = enabled_servers(session, user_id)
     extra = {
         "telegram": telegram,
-        "background_sources": [server.id for server in servers if server.background_read],
+        # A server turned off keeps its permission, so saving other settings must not drop it.
+        "background_sources": list(session.scalars(select(McpServer.id).where(
+            McpServer.user_id == user_id, McpServer.background_read.is_(True)).order_by(McpServer.id))),
         "sources": [SourceView(id=server.id, name=server.name, icon=server.icon,
                                read_tools=sum(bool(tool.get("read_only")) for _, tool in server_tools(server)))
                     for server in servers],
