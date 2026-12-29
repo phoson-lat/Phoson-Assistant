@@ -19,6 +19,7 @@ import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningEffortPicker } from './ReasoningEffortPicker'
 import { SuggestionCards } from './Suggestions'
+import { TelegramReadOnly } from './TelegramReadOnly'
 import { useDeleteConversation } from './use-delete-conversation'
 import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
@@ -256,7 +257,8 @@ function Conversation({ id }: { id: number }) {
   const messageFiles = useMemo(() => filesByMessage(messages, turnParts), [messages, turnParts])
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
-  const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
+  const listed = conversations.find(item => item.id === id)
+  const title = listed?.title ?? 'Conversation'
 
   // Your own message always brings the thread to its end; the reply then follows while you stay there.
   const lastRole = messages.at(-1)?.role
@@ -325,20 +327,27 @@ function Conversation({ id }: { id: number }) {
           </button>
         </div>
       )}
-      {noModel && !pending && <NoModelNotice />}
-      <Composer
-        onSend={send}
-        allowFiles
-        allowVoice
-        badge={<ModelBadges />}
-        placeholder="Message your agent…"
-        hint={HINT}
-        busy={pending !== null || load !== 'ready' || noModel}
-        busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+      {listed?.channel === 'telegram' ? (
         // Stopping needs the reply's task, which exists once the message was accepted.
-        onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
-        stopping={stopping}
-      />
+        <TelegramReadOnly onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined} stopping={stopping} />
+      ) : (
+        <>
+          {noModel && !pending && <NoModelNotice />}
+          <Composer
+            onSend={send}
+            allowFiles
+            allowVoice
+            badge={<ModelBadges />}
+            placeholder="Message your agent…"
+            hint={HINT}
+            busy={pending !== null || load !== 'ready' || noModel}
+            busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+            // Stopping needs the reply's task, which exists once the message was accepted.
+            onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
+            stopping={stopping}
+          />
+        </>
+      )}
     </div>
   )
 }

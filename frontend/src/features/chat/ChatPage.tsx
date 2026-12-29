@@ -8,6 +8,7 @@ import { useThreads } from '@/lib/threads'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { Composer, Message, Welcome, type Decision } from './chat-ui'
 import { LiveChat } from './LiveChat'
+import { TelegramReadOnly } from './TelegramReadOnly'
 
 /** Signed-in people talk to the real agent; the development preview keeps the sample conversations. */
 export default function ChatPage() {
@@ -90,11 +91,13 @@ function PreviewChat() {
   return (
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
       {content}
-      {(!threadId || thread) && (
+      {thread?.channel === 'telegram' ? (
+        <TelegramReadOnly />
+      ) : (!threadId || thread) && (
         <Composer
           onSend={send}
           placeholder={thread ? `Message ${agentName(thread.agentId)}…` : 'Ask your agents anything…'}
-          hint={thread?.channel === 'telegram' ? 'Replies go to the original Telegram thread. Memory is shared across channels.' : 'Agents can make mistakes. Sensitive actions always ask for approval.'}
+          hint="Agents can make mistakes. Sensitive actions always ask for approval."
           badge={
             thread && (
               <span data-slot="badge" className="inline-flex items-center gap-1.5 py-0.5 text-2xs">

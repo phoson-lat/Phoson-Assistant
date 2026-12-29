@@ -33,6 +33,14 @@ def _attachment_view(item: MessageAttachment) -> AttachmentView:
 MAX_LISTED = 200
 
 
+def _telegram(session, user_id: int, conversation_ids: list[int]) -> set[int]:
+    """Which of these conversations happen in Telegram: the bot's current one and any it has written to."""
+    written = set(session.scalars(select(WorkerTask.conversation_id).where(
+        WorkerTask.conversation_id.in_(conversation_ids), WorkerTask.payload["channel"].as_string() == "telegram")))
+    current = set(session.scalars(select(TelegramBot.conversation_id).where(TelegramBot.user_id == user_id)))
+    return written | current.intersection(conversation_ids)
+
+
 @router.get("", response_model=list[ConversationSummary])
 def list_conversations(user: CurrentUser = Depends(current_user)):
     """The user's conversations, the most recently written first. Delegated tasks have their own page."""
@@ -46,10 +54,7 @@ def list_conversations(user: CurrentUser = Depends(current_user)):
             .group_by(Conversation.id).order_by(updated.desc(), Conversation.id.desc()).limit(MAX_LISTED)).all()
         own = {conversation_id for model in (Proactivity, MemoryLearning)
                for conversation_id in session.scalars(select(model.conversation_id).where(model.user_id == user.id))}
-        telegram = set(session.scalars(select(WorkerTask.conversation_id).where(
-            WorkerTask.conversation_id.in_([row.id for row in rows]),
-            WorkerTask.payload["channel"].as_string() == "telegram")))
-        telegram |= set(session.scalars(select(TelegramBot.conversation_id).where(TelegramBot.user_id == user.id)))
+        telegram = _telegram(session, user.id, [row.id for row in rows])
         return [ConversationSummary(id=row.id, title=row.title, created_at=row.created_at, updated_at=row.updated_at,
                                     channel="auto" if row.id in own else "telegram" if row.id in telegram else "web")
                 for row in rows]
@@ -104,6 +109,9 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
         ).with_for_update())
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
+        # A message written here would never reach the Telegram chat, so it reads only.
+        if _telegram(session, user.id, [conversation.id]):
+            raise HTTPException(status_code=409, detail="Reply in Telegram: this conversation is read-only here")
         pending = session.scalar(select(WorkerTask.id).where(
             WorkerTask.conversation_id == conversation.id, WorkerTask.status.in_(PENDING)
         ).limit(1))

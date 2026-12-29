@@ -14,6 +14,7 @@ from backend.models.conversation import Conversation, Message
 from backend.models.proactivity import Proactivity
 from backend.models.user import Base, User
 from backend.schemas.auth import CurrentUser
+from backend.schemas.conversation import MessageCreate
 from backend.schemas.user import UserPreferencesPatch
 from backend.tasks.service import enqueue_message
 
@@ -77,3 +78,18 @@ def test_remembers_that_the_time_zone_was_chosen(world):
     assert preferences.patch_preferences(UserPreferencesPatch(timezone="UTC"), user)["timezone_confirmed"] is True
     # A choice stands, even one saved while the device's zone was on its way.
     assert preferences.patch_preferences(device, user)["timezone"] == "UTC"
+
+
+def test_a_telegram_conversation_takes_no_messages_from_the_web(world):
+    sessions, user_id, _ = world
+    user = CurrentUser.model_construct(id=user_id)
+    with sessions.begin() as session:
+        chat = Conversation(user_id=user_id, title="telegram")
+        session.add(chat)
+        session.flush()
+        _, run = enqueue_message(session, chat.id, "hi", {"channel": "telegram"})
+        run.status = "done"
+    with pytest.raises(HTTPException) as refused:
+        conversations.post_message(chat.id, MessageCreate(content="from the web"), user)
+    assert refused.value.status_code == 409
+    assert [item.content for item in conversations.list_messages(chat.id, user)] == ["hi"]

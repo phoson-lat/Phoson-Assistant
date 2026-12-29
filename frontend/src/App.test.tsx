@@ -16,11 +16,11 @@ describe('App shell', () => {
   })
 
   it('moves a conversation to the top of the sidebar after sending a message', () => {
-    renderApp('/chat/launch-copy', <App />, PREVIEW)
-    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Make option 2 shorter' } })
+    renderApp('/chat/support-faq', <App />, PREVIEW)
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Add a section about passkeys' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     const links = within(screen.getByRole('navigation', { name: 'Conversations' })).getAllByRole('link')
-    expect(links[0]).toHaveTextContent('Launch announcement copy')
+    expect(links[0]).toHaveTextContent('Update support FAQ')
   })
 
   it('does not mark working sections as a preview', () => {

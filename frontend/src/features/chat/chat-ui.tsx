@@ -417,7 +417,7 @@ export function Welcome({ onPick, children }: { onPick: (text: string) => void; 
           What should your agents work on?
         </h1>
         <p className="max-w-md text-sm text-muted-foreground">
-          Start a conversation on the web or continue one from <span className="text-violet-soft">Telegram</span>. Memory is shared across channels.
+          Start a conversation here; the ones from <span className="text-violet-soft">Telegram</span> show up to read. Memory is shared across channels.
         </p>
       </div>
       <div className="phoson-stagger grid w-full max-w-lg grid-cols-1 gap-2 sm:grid-cols-2">
