@@ -109,7 +109,7 @@ export function MemoryTopics({ agentId, onUndone }: { agentId: number; onUndone:
             <li key={change.id} className="rounded-md border border-[var(--phoson-hairline)] p-2">
               <div className="flex items-center gap-2">
                 <span className="font-medium">{change.topic ?? 'General'}</span>
-                <span className="text-muted-foreground">{change.author === 'agent' ? 'Agent' : 'You'} · {relativeTime(change.created_at).toLowerCase()}</span>
+                <span className="text-muted-foreground">{change.author === 'user' ? 'You' : 'Agent'} · {relativeTime(change.created_at).toLowerCase()}</span>
                 <Button type="button" size="sm" variant="ghost" className="ml-auto h-6 text-xs" onClick={() => void undo(change)} disabled={busy}>Undo</Button>
               </div>
               <details>

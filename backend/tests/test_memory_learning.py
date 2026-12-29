@@ -134,3 +134,55 @@ def test_a_review_run_has_only_the_memory_tools():
         built = engine.EngineRuntime.from_config(engine.EngineConfig(
             model="m", api_key="k", provider="openai", user_id=1, agent_id=1, memory_only=True))
     assert [tool.name for tool in built._tools] == ["update_memory"]
+
+
+def test_turning_it_off_stops_what_is_queued_or_running(world):
+    sessions, user_id, _ = world
+    user = CurrentUser.model_construct(id=user_id)
+    say(sessions, user_id, "hello")
+    assert learning.enqueue_due(sessions) == 1
+    safety_api.set_safety(SafetyUpdate(learn=False), user)
+    with sessions() as session:
+        assert learning.blocked_reason(session, user_id)
+    safety_api.set_safety(SafetyUpdate(learn=True), user)
+    with sessions.begin() as session:
+        session.query(WorkerTask).filter_by(status="queued").one().status = "running"
+    safety_api.set_safety(SafetyUpdate(learn=False), user)
+    assert runs(sessions, learning.REVIEW)[0][0].status == "cancelling"
+
+
+def test_keeps_the_window_after_a_failure_and_waits_for_a_reply(world):
+    sessions, user_id, _ = world
+    now = datetime.now(timezone.utc)
+    say(sessions, user_id, "<" * 2000, ago=timedelta(hours=20))
+    assert learning.enqueue_due(sessions, now) == 1
+    finish(sessions, "failed")
+    say(sessions, user_id, "still thinking")
+    with sessions.begin() as session:
+        session.query(WorkerTask).order_by(WorkerTask.id.desc()).first().status = "running"
+    assert learning.enqueue_due(sessions, now + timedelta(days=2)) == 1
+    prompt = runs(sessions, learning.REVIEW)[-1][1]
+    assert "&lt;&lt;" in prompt and "still thinking" not in prompt
+
+
+def test_a_tidy_is_retried_when_it_fails_and_its_own_changes_do_not_count(world):
+    sessions, user_id, _ = world
+    night = datetime.now(timezone.utc).replace(hour=4) + timedelta(days=1)
+    with sessions.begin() as session:
+        agent_id = ensure_primary_agent(session, user_id).id
+    add = {"action": "append", "text": "x"}
+    update_memory_tool(user_id=user_id, agent_id=agent_id, session_factory=sessions).handler(add)
+    assert learning.enqueue_due(sessions, night) == 1
+    finish(sessions, "failed")
+    assert learning.enqueue_due(sessions, night + timedelta(days=1)) == 1
+    update_memory_tool(user_id=user_id, agent_id=agent_id, session_factory=sessions, author="tidy").handler(add)
+    finish(sessions)
+    assert learning.enqueue_due(sessions, night + timedelta(days=2)) == 0
+
+
+def test_a_memory_run_leaves_out_a_tool_that_needs_approval():
+    with patch.object(engine, "build_chat", return_value=Mock()), patch.object(engine, "_workspace_tools", return_value=([], False, False)):
+        built = engine.EngineRuntime.from_config(engine.EngineConfig(
+            model="m", api_key="k", provider="openai", user_id=1, agent_id=1, memory_only=True,
+            tool_policies={"update_memory": "ask"}))
+    assert [tool.name for tool in built._tools] == []

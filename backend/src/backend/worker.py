@@ -171,6 +171,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         trigger = (payload or {}).get("trigger")
         read_only = trigger in proactivity.TRIGGERS
         memory_only = trigger in memory_learning.TRIGGERS
+        memory_author = memory_learning.TIDY_AUTHOR if trigger == memory_learning.TIDY else "agent"
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
@@ -201,7 +202,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
                             allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
-                            tool_policies=tool_policies, reasoning_effort=reasoning_effort)
+                            memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -218,7 +219,7 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
                         allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
-                        tool_policies=tool_policies, reasoning_effort=reasoning_effort)
+                        memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
 
 
 def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection, str | None]:
@@ -731,10 +732,17 @@ def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "erro
 def _blocked(task_id: int, token: str) -> str | None:
     """Why this run may not start: the user paused their agents or reached their limit."""
     with SessionLocal.begin() as session:
-        user_id = session.scalar(select(Conversation.user_id).join(
+        row = session.execute(select(Conversation.user_id, WorkerTask.payload).join(
             WorkerTask, WorkerTask.conversation_id == Conversation.id
-        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
-        return None if user_id is None else safety.blocked_reason(session, user_id)
+        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token)).one_or_none()
+        if row is None:
+            return None
+        user_id, payload = row
+        if (payload or {}).get("trigger") in memory_learning.TRIGGERS:
+            learning = memory_learning.blocked_reason(session, user_id)
+            if learning:
+                return learning
+        return safety.blocked_reason(session, user_id)
 
 
 SCHEDULER_BATCH = 20

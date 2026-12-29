@@ -46,13 +46,17 @@ def get_safety(user: CurrentUser = Depends(current_user)):
 @router.patch("", response_model=SafetyView)
 def set_safety(payload: SafetyUpdate, user: CurrentUser = Depends(current_user)):
     with SessionLocal.begin() as session:
+        # Before the safety row: the scheduler locks the user first.
+        if payload.learn is not None:
+            learning = memory_learning.learning_record(session, user.id)
+            learning.enabled = payload.learn
+            if not payload.learn:
+                memory_learning.stop_runs(session, learning)
         settings = safety.settings_to_change(session, user.id)
         if payload.paused is not None:
             settings.paused = payload.paused
         if "monthly_limit_usd" in payload.model_fields_set:
             settings.monthly_limit_usd = payload.monthly_limit_usd
-        if payload.learn is not None:
-            memory_learning.learning_record(session, user.id).enabled = payload.learn
     # Stopped only once the pause is committed: a run claimed before then may not have seen it
     # (the first time there is no row to lock), and this sweep is what catches it.
     if payload.paused:

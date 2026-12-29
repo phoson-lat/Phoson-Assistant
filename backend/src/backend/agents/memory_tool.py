@@ -48,7 +48,7 @@ def memory_enabled(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def update_memory_tool(*, user_id: int | None, agent_id: int | None,
-                       environ: Mapping[str, str] | None = None, session_factory=None):
+                       environ: Mapping[str, str] | None = None, session_factory=None, author: str = "agent"):
     """Return the update_memory AgentTool for one agent, or None when disabled or unbound."""
     if not memory_enabled(environ) or user_id is None or agent_id is None:
         return None
@@ -72,7 +72,7 @@ def update_memory_tool(*, user_id: int | None, agent_id: int | None,
                 if owned is None:
                     raise ValueError("This agent no longer exists")
                 content = write(session, agent_id, topic,
-                                lambda before: edit(before, action, text, old_text, limit), author="agent")
+                                lambda before: edit(before, action, text, old_text, limit), author=author)
                 return {"saved": True, "characters": len(content), "limit": limit}
         except ValueError:
             raise

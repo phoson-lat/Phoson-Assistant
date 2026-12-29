@@ -163,6 +163,8 @@ class EngineConfig:
     read_only: bool = field(default=False, repr=False)
     # A memory review: only the memory tools.
     memory_only: bool = field(default=False, repr=False)
+    # Who the history says made the changes.
+    memory_author: str = "agent"
     # The user's tool policies by tool name ("allow", "ask" or "deny"); unlisted tools are allowed.
     tool_policies: Mapping[str, str] = field(default_factory=dict, repr=False)
     # low…max, or None for the model's own default. Adapters without the setting ignore it.
@@ -340,7 +342,7 @@ class EngineRuntime:
         tools.extend(_mcp_tools(config.user_id))
         tools.append(current_time_tool(config.context))
         tools.extend(_voice_tools(config.user_id))
-        memory_tool = update_memory_tool(user_id=config.user_id, agent_id=config.agent_id)
+        memory_tool = update_memory_tool(user_id=config.user_id, agent_id=config.agent_id, author=config.memory_author)
         if memory_tool is not None:
             tools.append(memory_tool)
         if config.agent is not None and config.agent.topics:
@@ -355,7 +357,7 @@ class EngineRuntime:
             tools = _read_only(tools, policies)
         if config.memory_only:
             from backend.memory_learning import TOOLS
-            tools = [tool for tool in tools if tool.name in TOOLS]
+            tools = [tool for tool in tools if tool.name in TOOLS and policies.get(tool.name, "allow") == "allow"]
         names = {tool.name for tool in tools}
         served = [tool for tool in tools if tool.name.startswith(mcp.PREFIX)]
         loading = {"plugins": [deferred.Deferred(served)], "tool_budget_tokens": deferred.budget()} if served else {}

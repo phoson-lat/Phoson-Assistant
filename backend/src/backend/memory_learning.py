@@ -38,6 +38,10 @@ LOOK_BACK = timedelta(days=1)
 NIGHT = range(3, 7)
 MAX_MESSAGE = 2000
 MAX_TRANSCRIPT = 24_000
+MAX_EXCHANGES = 200
+MAX_REPLIES = 10
+# Marks the tidy's own changes, which are no reason to tidy again.
+TIDY_AUTHOR = "tidy"
 TITLE = "Memory reviews"
 
 REVIEW_PROMPT = """[Memory review you run on your own; the user is not here.]
@@ -84,42 +88,54 @@ def _typed(user_id: int):
                    WorkerTask.payload["trigger"].astext.is_(None), Conversation.id.not_in(delegated)))
 
 
+def _reviews(session: Session, conversation_id: int, trigger: str, *where):
+    return session.scalars(select(WorkerTask.payload).where(
+        WorkerTask.conversation_id == conversation_id, WorkerTask.payload["trigger"].astext == trigger, *where)).all()
+
+
 def _reviewed_until(session: Session, conversation_id: int) -> int | None:
-    """The last message a finished review read; one that failed is read again."""
-    return session.scalar(select(func.max(WorkerTask.payload["through"].as_integer())).where(
-        WorkerTask.conversation_id == conversation_id, WorkerTask.status == "done",
-        WorkerTask.payload["trigger"].astext == REVIEW))
+    """The last message a finished review read. Until one finishes, where the first one began."""
+    done = _reviews(session, conversation_id, REVIEW, WorkerTask.status == "done")
+    if done:
+        return max(payload["through"] for payload in done)
+    return min((payload["since"] for payload in _reviews(session, conversation_id, REVIEW)), default=None)
 
 
-def _transcript(session: Session, user_id: int, since: int | None, now: datetime) -> tuple[str, int] | None:
-    """What was said after message `since`, and the last message included."""
+def _exchange(session: Session, message_id: int, conversation_id: int) -> str:
+    """One message of the user's and what was answered, escaped as it goes into the prompt."""
+    rows = session.execute(select(Message.id, Message.role, Message.content).where(
+        Message.conversation_id == conversation_id, Message.id >= message_id,
+    ).order_by(Message.id).limit(MAX_REPLIES + 1)).all()
+    lines = []
+    for row in rows:
+        if row.role == "user" and row.id != message_id:
+            break
+        content = row.content[:MAX_MESSAGE].replace("<", "&lt;")
+        lines.append(f"{'User' if row.role == 'user' else 'You'}: {content}")
+    return "\n".join(lines)
+
+
+def _transcript(session: Session, user_id: int, since: int | None, now: datetime) -> tuple[str, int, int] | None:
+    """What was said after message `since`: the text, where it began and the last message it has."""
     query = _typed(user_id)
     query = query.where(Message.id > since) if since is not None else query.where(Message.created_at > now - LOOK_BACK)
-    typed = session.execute(query.order_by(Message.id)).all()
+    # A message still being answered is read, with its reply, by a later review.
+    unfinished = session.scalar(query.where(WorkerTask.status.in_(("queued", "running", "cancelling")))
+                                .with_only_columns(func.min(Message.id)))
+    if unfinished is not None:
+        query = query.where(Message.id < unfinished)
+    typed = session.execute(query.order_by(Message.id).limit(MAX_EXCHANGES)).all()
     if not typed:
         return None
-    wanted = {row.id for row in typed}
-    messages = session.scalars(select(Message).where(
-        Message.conversation_id.in_({row.conversation_id for row in typed}), Message.id >= typed[0].id,
-    ).order_by(Message.conversation_id, Message.id)).all()
-    exchanges: list[list[Message]] = []
-    current: list[Message] | None = None
-    for message in messages:
-        if message.role == "user":
-            current = [message] if message.id in wanted else None
-            if current:
-                exchanges.append(current)
-        elif current and current[0].conversation_id == message.conversation_id:
-            current.append(message)
-    lines, size, through = [], 0, 0
-    for exchange in sorted(exchanges, key=lambda items: items[0].id):
-        text = "\n".join(f"{'User' if item.role == 'user' else 'You'}: {item.content[:MAX_MESSAGE]}" for item in exchange)
-        if lines and size + len(text) > MAX_TRANSCRIPT:
+    parts, size, through = [], 0, 0
+    for row in typed:
+        text = _exchange(session, row.id, row.conversation_id)
+        if parts and size + len(text) > MAX_TRANSCRIPT:
             break
-        lines.append(text.replace("<", "&lt;"))
+        parts.append(text[:MAX_TRANSCRIPT])
         size += len(text)
-        through = exchange[0].id
-    return ("\n\n".join(lines), through) if lines else None
+        through = row.id
+    return "\n\n".join(parts), since if since is not None else typed[0].id - 1, through
 
 
 def _allowed(session: Session, record: MemoryLearning, now: datetime) -> bool:
@@ -136,6 +152,20 @@ def _allowed(session: Session, record: MemoryLearning, now: datetime) -> bool:
         WorkerTask.conversation_id == record.conversation_id, WorkerTask.status.in_(tuple(PENDING))).limit(1)) is None
 
 
+def blocked_reason(session: Session, user_id: int) -> str | None:
+    """Why a review or tidy already queued may not run."""
+    record = session.get(MemoryLearning, user_id)
+    return None if record is None or record.enabled else "Learning from conversations is turned off."
+
+
+def stop_runs(session: Session, record: MemoryLearning) -> None:
+    """Stop the run in progress; a queued one is refused when its turn comes."""
+    for run in session.scalars(select(WorkerTask).where(
+            WorkerTask.conversation_id == record.conversation_id, WorkerTask.status == "running").with_for_update()):
+        if run.payload.get("trigger") in TRIGGERS:
+            run.status = "cancelling"
+
+
 def start_review(session: Session, record: MemoryLearning, now: datetime) -> bool:
     if record.last_review_at and now - record.last_review_at < BETWEEN_REVIEWS:
         return False
@@ -146,26 +176,28 @@ def start_review(session: Session, record: MemoryLearning, now: datetime) -> boo
     found = _transcript(session, record.user_id, _reviewed_until(session, conversation_id), now)
     if found is None:
         return False
-    text, through = found
+    text, since, through = found
     enqueue_message(session, conversation_id, f"{REVIEW_PROMPT}\n\n<data>\n{text}\n</data>",
-                    {"trigger": REVIEW, "through": through})
+                    {"trigger": REVIEW, "since": since, "through": through})
     record.last_review_at = now
     return True
 
 
 def start_tidy(session: Session, record: MemoryLearning, now: datetime) -> bool:
-    """Once a night, and only when something changed since the last time."""
+    """Once a night, and only when something but a tidy changed memory since the last finished one."""
     zone = ZoneInfo(user_timezone(session, record.user_id))
     local = now.astimezone(zone)
     if local.hour not in NIGHT or (record.last_tidy_at and record.last_tidy_at.astimezone(zone).date() >= local.date()):
         return False
     agent = ensure_primary_agent(session, record.user_id)
-    changed = select(MemoryRevision.id).where(MemoryRevision.agent_id == agent.id)
-    if record.last_tidy_at:
-        changed = changed.where(MemoryRevision.created_at > record.last_tidy_at)
-    if session.scalar(changed.limit(1)) is None:
+    conversation_id = _conversation(session, record)
+    seen = max((payload["through"] for payload in _reviews(session, conversation_id, TIDY, WorkerTask.status == "done")),
+               default=0)
+    latest = session.scalar(select(func.max(MemoryRevision.id)).where(
+        MemoryRevision.agent_id == agent.id, MemoryRevision.id > seen, MemoryRevision.author != TIDY_AUTHOR))
+    if latest is None:
         return False
-    enqueue_message(session, _conversation(session, record), TIDY_PROMPT, {"trigger": TIDY})
+    enqueue_message(session, conversation_id, TIDY_PROMPT, {"trigger": TIDY, "through": latest})
     record.last_tidy_at = now
     return True
 
