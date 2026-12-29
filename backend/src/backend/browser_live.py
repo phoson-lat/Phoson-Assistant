@@ -23,13 +23,18 @@ def _expired(path) -> bool:
     return time.time() - path.stat().st_mtime > SECONDS
 
 
-def save(conversation_id: int, *, frames: list[str], url: str, title: str) -> None:
+def sweep() -> None:
+    """Remove what has expired; the worker calls this even when nobody is browsing."""
     for old in attachments_dir().glob(f"*/{NAME}"):
         try:
             if _expired(old):
                 old.unlink()
         except OSError:
             pass
+
+
+def save(conversation_id: int, *, frames: list[str], url: str, title: str) -> None:
+    sweep()
     path = _path(conversation_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Replaced whole, so the server never reads half a step.
