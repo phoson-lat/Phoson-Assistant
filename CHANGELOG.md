@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.25] - 2026-12-29
 
 ### Changed
 - When you send a message it moves near the top and the reply is read from its start; the view follows while you stay at the end, and a button takes you back after scrolling up.
