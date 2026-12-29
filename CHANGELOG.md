@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Tools of connected MCP servers are loaded on demand when they would take much of the model's context: the agent finds them with `discover`, so each request is far smaller.
+
 ## [0.1.20] - 2026-12-28
 
 ### Added

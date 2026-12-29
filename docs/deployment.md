@@ -31,6 +31,7 @@ Optional variables:
 - `SANDBOX_ALLOW_ROOT=false` — allow root execution inside the sandbox (always requires user approval per call).
 - `SANDBOX_OFFLINE=false` — set to `true` when running the sandbox without internet access.
 - `PHOSON_AGENT_MAX_ITERATIONS=0` — max model calls per run (`0` = unlimited).
+- `PHOSON_TOOL_BUDGET=8000` — when the tool definitions weigh more tokens than this, connected servers' tools are left out until the agent searches for them with `discover` (`0` = always send all).
 - `PHOSON_AGENT_RUN_TIMEOUT=3600` — max seconds per run.
 
 ## 2. Start the stack
