@@ -220,12 +220,15 @@ export type QuietHours = { start: string; end: string }
 export type UserPreferences = {
   language: string
   timezone: string
+  timezone_confirmed?: boolean
   notifications: { enabled: boolean; quiet_hours: QuietHours | null }
 }
 
 export type UserPreferencesPatch = {
   language?: string
   timezone?: string
+  /** Applied by the server only while no zone has been chosen. */
+  device_timezone?: string
   notifications?: { enabled?: boolean; quiet_hours?: QuietHours | null }
 }
 
@@ -309,6 +312,9 @@ export type BrowserView = { url: string; title: string; frames: string[] }
 
 export const getBrowserView = (conversationId: number, signal?: AbortSignal) =>
   request<BrowserView | null>(`/conversations/${conversationId}/browser`, { signal })
+
+export type ConversationSummary = { id: number; title: string | null; created_at: string; updated_at: string; channel: 'web' | 'telegram' | 'auto' }
+export const listConversations = () => request<ConversationSummary[]>('/conversations')
 
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })
 

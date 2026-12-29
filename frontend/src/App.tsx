@@ -13,6 +13,7 @@ import ChannelsPage from '@/features/channels/ChannelsPage'
 import ChatPage from '@/features/chat/ChatPage'
 import IntegrationsPage from '@/features/integrations/IntegrationsPage'
 import OnboardingPage from '@/features/onboarding/OnboardingPage'
+import { useDeviceTimeZone } from '@/features/settings/device-time-zone'
 import { SettingsDialog, SettingsRedirect } from '@/features/settings/SettingsDialog'
 import AgentsPage from '@/features/agents/AgentsPage'
 import TasksPage from '@/features/tasks/TasksPage'
@@ -72,6 +73,7 @@ function useCollapsedNav() {
 const PREVIEW_SECTIONS = new Set<string>()
 
 function Layout() {
+  useDeviceTimeZone()
   const mobile = useIsMobile()
   const [navOpen, setNavOpen] = useState(false)
   const [collapsed, setCollapsed] = useCollapsedNav()

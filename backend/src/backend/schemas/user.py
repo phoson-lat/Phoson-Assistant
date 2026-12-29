@@ -96,6 +96,8 @@ class NotificationPreferencesPatch(StrictModel):
 class UserPreferences(StrictModel):
     language: str = Field(default="en", min_length=2, max_length=35)
     timezone: str = "UTC"
+    # Whether someone chose the time zone; until then the app takes the device's.
+    timezone_confirmed: bool = False
     notifications: NotificationPreferences = Field(default_factory=NotificationPreferences)
 
     @field_validator("language")
@@ -119,6 +121,8 @@ class UserPreferencesPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     language: str | None = Field(default=None, min_length=2, max_length=35)
     timezone: str | None = None
+    # The device's zone, taken only while nobody has chosen one; decided here so it cannot overwrite a choice.
+    device_timezone: str | None = None
     notifications: NotificationPreferencesPatch | None = None
 
     @field_validator("language")
@@ -137,7 +141,7 @@ class UserPreferencesPatch(BaseModel):
             raise ValueError("null is not a valid value for this field")
         return value
 
-    @field_validator("timezone")
+    @field_validator("timezone", "device_timezone")
     @classmethod
     def validate_timezone(cls, value: str | None) -> str:
         if value is None:

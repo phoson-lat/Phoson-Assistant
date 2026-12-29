@@ -1,8 +1,7 @@
-import { useCallback, useEffect, type ComponentType } from 'react'
+import { useCallback, type ComponentType } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router'
-import { AudioLines, Bell, ChartColumn, Cpu, Database, Info, KeyRound, Palette, ShieldCheck, Sparkles, User } from 'lucide-react'
+import { AudioLines, Bell, ChartColumn, Cpu, Info, KeyRound, Palette, ShieldCheck, Sparkles, User } from 'lucide-react'
 
-import { Notice, StatusBadge, useNotice } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useSession } from '@/lib/session'
@@ -14,7 +13,7 @@ import { usePreferences } from './preferences'
 import { ModelsSection } from './ModelsSection'
 import { ProactivitySection } from './ProactivitySection'
 import { AboutSection } from './AboutSection'
-import { AppearanceSection, DataSection } from './PreviewSections'
+import { AppearanceSection } from './AppearanceSection'
 import { SafetySection } from './SafetySection'
 import { SecuritySection } from './SecuritySection'
 import { UsageSection } from './UsageSection'
@@ -26,9 +25,9 @@ import { VoiceSection } from './VoiceSection'
  * behind it, so links can open a section and the browser's Back button closes it.
  */
 
-export type SectionId = 'account' | 'security' | 'notifications' | 'proactivity' | 'voice' | 'appearance' | 'models' | 'usage' | 'autonomy' | 'data' | 'about'
+export type SectionId = 'account' | 'security' | 'notifications' | 'proactivity' | 'voice' | 'appearance' | 'models' | 'usage' | 'autonomy' | 'about'
 
-const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?: string }>; preview?: boolean }[] = [
+const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: 'account', label: 'Account', icon: User },
   { id: 'security', label: 'Security', icon: KeyRound },
   { id: 'notifications', label: 'Notifications', icon: Bell },
@@ -38,7 +37,6 @@ const SECTIONS: { id: SectionId; label: string; icon: ComponentType<{ className?
   { id: 'models', label: 'Models', icon: Cpu },
   { id: 'usage', label: 'Usage', icon: ChartColumn },
   { id: 'autonomy', label: 'Autonomy & safety', icon: ShieldCheck },
-  { id: 'data', label: 'Data', icon: Database, preview: true },
   { id: 'about', label: 'About', icon: Info },
 ]
 
@@ -95,15 +93,10 @@ export function SettingsRedirect() {
 export function SettingsDialog() {
   const { section, open, close } = useSettingsDialog()
   const { user } = useSession()
-  const { notice, setNotice, clear } = useNotice()
   // Shared by Account (language, time zone) and Notifications; loaded once while the modal is open.
   const prefs = usePreferences(Boolean(user) && section !== null)
 
-  // Clear preview notices when switching sections.
-  useEffect(() => clear(), [section]) // eslint-disable-line react-hooks/exhaustive-deps
-
   const current = section ?? 'account'
-  const meta = SECTIONS.find(item => item.id === current)!
 
   return (
     <Dialog open={section !== null} onOpenChange={value => !value && close()}>
@@ -127,7 +120,7 @@ export function SettingsDialog() {
             aria-label="Settings sections"
             className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-[var(--dashboard-border)] p-2 sm:w-52 sm:flex-col sm:overflow-x-visible sm:overflow-y-auto sm:border-r sm:border-b-0"
           >
-            {SECTIONS.map(({ id, label, icon: Icon, preview }) => {
+            {SECTIONS.map(({ id, label, icon: Icon }) => {
               const active = id === current
               return (
                 <button
@@ -142,7 +135,6 @@ export function SettingsDialog() {
                 >
                   <Icon className={cn('size-4 shrink-0', active ? 'text-violet' : 'opacity-70')} />
                   <span className="truncate">{label}</span>
-                  {preview && <span className="ml-auto hidden size-1.5 shrink-0 rounded-full bg-warning/70 sm:block" aria-hidden title="Preview" />}
                 </button>
               )
             })}
@@ -151,13 +143,6 @@ export function SettingsDialog() {
           {/* ── Section content ─────────────────────────────────────────────── */}
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             <div key={current} className="phoson-step-in p-5">
-              {meta.preview && (
-                <div className="mb-4 flex items-center gap-2 text-[0.68rem] text-muted-foreground">
-                  <StatusBadge tone="muted">Preview</StatusBadge>
-                  Not connected to the server yet; changes are not saved.
-                </div>
-              )}
-
               {ACCOUNT_SECTIONS.includes(current) && !user ? (
                 <SignInRequired />
               ) : (
@@ -173,10 +158,7 @@ export function SettingsDialog() {
                 </>
               )}
               {current === 'appearance' && <AppearanceSection />}
-              {current === 'data' && <DataSection onAction={setNotice} />}
               {current === 'about' && <AboutSection canUpdate={Boolean(user?.is_admin)} />}
-
-              <Notice message={notice} onDismiss={clear} className="mt-4" />
             </div>
           </div>
         </div>

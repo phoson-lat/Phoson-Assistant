@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from backend import browser_live
 from backend.api.auth import current_user
@@ -8,7 +8,10 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.api.attachments import remove_conversation_files
 from backend.models.attachment import MessageAttachment
 from backend.models.conversation import Conversation, Message
+from backend.models.agent_memory import MemoryLearning
 from backend.models.delegated_task import DelegatedTask
+from backend.models.proactivity import Proactivity
+from backend.models.telegram import TelegramBot
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
@@ -16,7 +19,8 @@ from backend.integrations.engine.turns import display_parts
 from backend.worker_status import PENDING
 from backend.usage import by_worker_task
 from backend.schemas.usage import MessageUsage
-from backend.schemas.conversation import AttachmentView, ConversationCreate, ConversationResult, MessageCreate, MessageResult
+from backend.schemas.conversation import (AttachmentView, ConversationCreate, ConversationResult, ConversationSummary, MessageCreate,
+                                          MessageResult)
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -24,6 +28,31 @@ router = APIRouter(prefix="/conversations", tags=["conversations"])
 def _attachment_view(item: MessageAttachment) -> AttachmentView:
     return AttachmentView(id=item.id, filename=item.filename, mime_type=item.mime_type, size_bytes=item.size_bytes,
                           source_path=item.source_path)
+
+
+MAX_LISTED = 200
+
+
+@router.get("", response_model=list[ConversationSummary])
+def list_conversations(user: CurrentUser = Depends(current_user)):
+    """The user's conversations, the most recently written first. Delegated tasks have their own page."""
+    with SessionLocal() as session:
+        updated = func.max(Message.created_at)
+        rows = session.execute(
+            select(Conversation.id, Conversation.title, Conversation.created_at, updated.label("updated_at"))
+            .join(Message, Message.conversation_id == Conversation.id)
+            .where(Conversation.user_id == user.id,
+                   Conversation.id.not_in(select(DelegatedTask.conversation_id).where(DelegatedTask.user_id == user.id)))
+            .group_by(Conversation.id).order_by(updated.desc(), Conversation.id.desc()).limit(MAX_LISTED)).all()
+        own = {conversation_id for model in (Proactivity, MemoryLearning)
+               for conversation_id in session.scalars(select(model.conversation_id).where(model.user_id == user.id))}
+        telegram = set(session.scalars(select(WorkerTask.conversation_id).where(
+            WorkerTask.conversation_id.in_([row.id for row in rows]),
+            WorkerTask.payload["channel"].as_string() == "telegram")))
+        telegram |= set(session.scalars(select(TelegramBot.conversation_id).where(TelegramBot.user_id == user.id)))
+        return [ConversationSummary(id=row.id, title=row.title, created_at=row.created_at, updated_at=row.updated_at,
+                                    channel="auto" if row.id in own else "telegram" if row.id in telegram else "web")
+                for row in rows]
 
 
 @router.post("", status_code=201, response_model=ConversationResult)

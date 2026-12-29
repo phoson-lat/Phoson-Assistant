@@ -31,6 +31,23 @@ const sidebar = () => screen.getByRole('navigation', { name: 'Conversations' })
 const deleted = (fetchMock: ReturnType<typeof mockServer>, id: number) =>
   fetchMock.mock.calls.some(([input, init]) => init?.method === 'DELETE' && String(input) === `/api/conversations/${id}`)
 
+describe('the conversation list', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows what the server has, not only what this browser created', async () => {
+    remember({ id: 3, title: 'Deleted elsewhere' })
+    mockServer({
+      'GET /api/conversations': { status: 200, body: [{ id: 9, title: 'From Telegram', created_at: at, updated_at: at, channel: 'telegram' }] },
+    })
+    renderApp('/chat', <App />)
+
+    expect(await within(await screen.findByRole('navigation', { name: 'Conversations' })).findByText('From Telegram')).toBeInTheDocument()
+    expect(within(sidebar()).queryByText('Deleted elsewhere')).not.toBeInTheDocument()
+    expect(stored()).toEqual([9])
+  })
+})
+
 describe('deleting conversations', () => {
   beforeEach(() => vi.unstubAllGlobals())
   afterEach(() => vi.unstubAllGlobals())

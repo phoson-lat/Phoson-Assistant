@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.schemas.usage import MessageUsage
@@ -35,6 +37,16 @@ class ConversationResult(BaseModel):
     id: int
     title: str | None
     created_at: datetime
+
+
+class ConversationSummary(BaseModel):
+    id: int
+    title: str | None
+    created_at: datetime
+    # When the last message was written.
+    updated_at: datetime
+    # Where it happens: the web chat, Telegram, or what the agent does on its own.
+    channel: Literal["web", "telegram", "auto"]
 
 
 class MessageResult(BaseModel):
