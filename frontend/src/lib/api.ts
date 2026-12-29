@@ -752,7 +752,7 @@ export type TelegramStatus = {
 
 /* ── Safety ──────────────────────────────────────────────────────────────── */
 
-export type Safety = { paused: boolean; monthly_limit_usd: number | null; spent_usd: number; unpriced: boolean }
+export type Safety = { paused: boolean; monthly_limit_usd: number | null; spent_usd: number; unpriced: boolean; commands?: 'sandbox' | 'host' | 'other' | 'off' }
 
 export const getSafety = () => request<Safety>('/safety')
 export const saveSafety = (change: { paused?: boolean; monthly_limit_usd?: number | null }) => request<Safety>('/safety', { method: 'PATCH', body: JSON.stringify(change) })

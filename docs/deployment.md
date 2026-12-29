@@ -78,9 +78,21 @@ By default, the agent runs inside the isolated `sandbox` container. If you expli
 3. Restart only the required services (without starting the `sandbox` container):
 
    ```bash
-   docker compose up -d --no-deps worker
+   docker compose up -d --no-deps worker server
    docker compose stop sandbox
    ```
+
+**What host mode gives up.** Commands run as that user, with its files (including `.env` and the keys in it) and without the isolation or the agent's browser. Updates do not restart the host runner: restart it yourself after each one. Settings shows a warning while this mode is on.
+
+To go back to the container, first stop the host runner, however it was started. A runner left on port 8765 accepts the same secret, so commands in the container could still reach the host through it.
+
+```sh
+sudo systemctl disable --now phoson-sandbox   # installed as a service
+kill "$(cat .sandbox.pid)" && rm .sandbox.pid # started by install.sh without systemd
+ss -ltnp | grep 8765                          # must print nothing; also stop any runner you started by hand
+```
+
+Then set `SANDBOX_URL=http://sandbox:8765` and `SANDBOX_ALLOW_ROOT=false` in `.env`, copy any files you want from the host workspace into the `sandbox_home` volume, and run `docker compose up -d`.
 
 ## GitHub events without a public address
 
