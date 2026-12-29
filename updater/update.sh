@@ -59,11 +59,16 @@ installed_version() {
   sed -n 's/^version = "\(.*\)"/\1/p' "${REPO_DIR}/backend/pyproject.toml" | head -n1
 }
 
+# Whether the agent's commands run on the host, without the container sandbox.
+host_sandbox() {
+  grep -q '^SANDBOX_URL=.*host\.docker\.internal' "${REPO_DIR}/.env" 2>/dev/null
+}
+
 # Every service of the checked-out release but this one; host-sandbox installs also run
 # without the container sandbox.
 services() {
   skip="updater"
-  if grep -q '^SANDBOX_URL=.*host\.docker\.internal' "${REPO_DIR}/.env" 2>/dev/null; then
+  if host_sandbox; then
     skip="updater|sandbox"
   fi
   compose config --services | grep -Evx "$skip"
@@ -142,6 +147,11 @@ serve() {
   # An update cut short (a reboot, say) must not look like it is still running.
   if grep -q '"state":"running"' "$STATUS" 2>/dev/null; then
     report failed "The update was interrupted. See: docker compose logs"
+  fi
+  # A sandbox container left from before moving to the host would never be updated again,
+  # and keeps the network access it was created with. Its files stay in the volume.
+  if host_sandbox; then
+    compose rm --stop --force sandbox || echo "Could not remove the unused sandbox container." >&2
   fi
   # Tells the server that requests will be picked up.
   echo '{"installed":true}' > "${UPDATE_DIR}/updater.json"

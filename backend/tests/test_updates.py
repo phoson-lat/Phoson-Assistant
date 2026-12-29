@@ -90,6 +90,23 @@ def test_the_updater_backs_up_pulls_and_restarts(installation, tmp_path):
     assert "PHOSON_VERSION=0.2.0" in (tmp_path / "install" / ".env").read_text()
 
 
+@pytest.mark.parametrize("url,removed", [("http://host.docker.internal:8765", True), ("http://sandbox:8765", False)])
+def test_a_sandbox_container_left_behind_is_removed(installation, tmp_path, url, removed):
+    env = tmp_path / "install" / ".env"
+    env.write_text(env.read_text() + f"SANDBOX_URL={url}\n")
+    log = tmp_path / "docker.log"
+    environment = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "DOCKER_LOG": str(log),
+                   "DOCKER_FAILS": "nothing", "PHOSON_DIR": str(tmp_path / "install"), "UPDATE_DIR": str(tmp_path / "update")}
+    # It hands the folder to the server's user, which only root may do.
+    chown = tmp_path / "bin" / "chown"
+    chown.write_text("#!/bin/sh\n")
+    chown.chmod(0o755)
+    # The service waits for requests forever; what it does on start happens first.
+    with pytest.raises(subprocess.TimeoutExpired):
+        subprocess.run(["sh", str(SCRIPT), "serve"], env=environment, capture_output=True, timeout=3)
+    assert (log.exists() and " rm --stop --force sandbox" in log.read_text()) is removed
+
+
 def test_a_failed_download_leaves_the_previous_version(installation, tmp_path):
     status, installed, log = installation("0.2.0", fails="pull")
     assert status["state"] == "failed"

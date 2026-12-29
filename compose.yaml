@@ -62,6 +62,9 @@ services:
       PHOSON_VLLM_ALLOWLIST: ${PHOSON_VLLM_ALLOWLIST:-}
       PHOSON_VERSION_REPO: ${PHOSON_VERSION_REPO:-}
       PHOSON_UPDATE_DIR: /app/update
+      # Only to tell in Settings where the agent's commands run.
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
+      SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8765}
       # Dictation and reading aloud in the web app, with the same models as Telegram.
       PHOSON_MODELS_DIR: /app/data/models
       PHOSON_WHISPER_MODEL: ${PHOSON_WHISPER_MODEL:-small}

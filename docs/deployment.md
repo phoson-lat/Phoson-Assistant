@@ -82,6 +82,10 @@ By default, the agent runs inside the isolated `sandbox` container. If you expli
    docker compose stop sandbox
    ```
 
+**What host mode gives up.** Commands run as that user, with its files (including `.env` and the keys in it) and without the isolation or the agent's browser. Updates do not restart the host runner: restart it yourself after each one. Settings shows a warning while this mode is on.
+
+To go back to the container, stop the host runner (`sudo systemctl disable --now phoson-sandbox`), set `SANDBOX_URL=http://sandbox:8765` and `SANDBOX_ALLOW_ROOT=false` in `.env`, copy any files you want from the host workspace into the `sandbox_home` volume, and run `docker compose up -d`.
+
 ## GitHub events without a public address
 
 A server that GitHub cannot reach (a home machine, a VPS behind NAT) can receive webhooks through a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). `install.sh` offers it when no domain is configured. To enable it later, set this in `.env` and start the stack:
