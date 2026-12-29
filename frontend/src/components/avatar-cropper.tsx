@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { Loader2, Minus, Plus, RotateCcw } from 'lucide-react'
+import { Minus, Plus, RotateCcw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { clampView, coverScale, loadImage, renderCrop, zoomAt, type CropView } from '@/lib/image-crop'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 
 /** Side of the on-screen crop square, in CSS pixels; fits a 390 px phone inside the dialog. */
 const VIEWPORT = 280
@@ -165,7 +167,7 @@ export function AvatarCropDialog({ file, onCancel, onSave }: { file: File | null
             ) : (
               !error && (
                 <div role="status" className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
+                  <Spinner className="size-4" />
                   <span className="sr-only">Loading photo…</span>
                 </div>
               )
@@ -198,18 +200,18 @@ export function AvatarCropDialog({ file, onCancel, onSave }: { file: File | null
           </div>
 
           {error && (
-            <p role="alert" className="w-full text-center text-xs text-danger">
+            <ErrorText className="w-full text-center">
               {error}
-            </p>
+            </ErrorText>
           )}
         </div>
 
-        <DialogFooter className="border-t border-[var(--dashboard-border)] px-5 py-3">
+        <DialogFooter className="border-t border-hairline px-5 py-3">
           <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
             Cancel
           </Button>
           <Button type="button" size="sm" disabled={!view || saving} onClick={() => void save()}>
-            {saving && <Loader2 className="animate-spin" />}
+            {saving && <Spinner />}
             {saving ? 'Saving…' : 'Save photo'}
           </Button>
         </DialogFooter>

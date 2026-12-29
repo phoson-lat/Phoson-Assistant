@@ -33,7 +33,7 @@ const TYPE_CONFIG: Record<ArtifactType, { label: string; title: string; Icon: Co
 }
 
 const headerButton =
-  'flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.07]'
+  'flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.07]'
 
 function Dots() {
   return (
@@ -48,11 +48,11 @@ function Dots() {
 function ArtifactCard({ type, headerActions, children }: { type: ArtifactType; headerActions?: ReactNode; children: ReactNode }) {
   const { label, Icon, headerCls, badgeCls } = TYPE_CONFIG[type]
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[var(--dashboard-border)] bg-[var(--dashboard-panel)] shadow-sm backdrop-blur-sm">
-      <div className={cn('flex items-center justify-between border-b border-[var(--dashboard-border)] bg-gradient-to-r px-3.5 py-2', headerCls)}>
+    <div className="my-3 overflow-hidden rounded-xl border border-hairline bg-[var(--dashboard-panel)] shadow-sm backdrop-blur-sm">
+      <div className={cn('flex items-center justify-between border-b border-hairline bg-gradient-to-r px-3.5 py-2', headerCls)}>
         <div className="flex items-center gap-2">
           <Icon className="size-3.5 text-muted-foreground" />
-          <span className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase', badgeCls)}>{label}</span>
+          <span className={cn('rounded-full border px-2 py-0.5 text-3xs font-semibold tracking-wider uppercase', badgeCls)}>{label}</span>
         </div>
         {headerActions && <div className="flex items-center gap-1">{headerActions}</div>}
       </div>
@@ -72,15 +72,15 @@ function SidePanel({ open, onOpenChange, type, children }: { open: boolean; onOp
           aria-describedby={undefined}
           className={cn(
             'fixed top-0 right-0 z-50 flex h-full w-full max-w-3xl flex-col sm:w-[58vw] sm:min-w-[380px]',
-            'border-l border-[var(--dashboard-border)] bg-background shadow-2xl',
+            'border-l border-hairline bg-background shadow-2xl',
             'data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=open]:duration-300',
             'data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=closed]:duration-200',
           )}
         >
-          <div className={cn('flex shrink-0 items-center justify-between border-b border-[var(--dashboard-border)] bg-gradient-to-r px-4 py-3', headerCls)}>
+          <div className={cn('flex shrink-0 items-center justify-between border-b border-hairline bg-gradient-to-r px-4 py-3', headerCls)}>
             <div className="flex items-center gap-2">
               <Icon className="size-4 text-muted-foreground" />
-              <DialogPrimitive.Title className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase', badgeCls)}>{title}</DialogPrimitive.Title>
+              <DialogPrimitive.Title className={cn('rounded-full border px-2 py-0.5 text-3xs font-semibold tracking-wider uppercase', badgeCls)}>{title}</DialogPrimitive.Title>
             </div>
             <DialogPrimitive.Close
               aria-label="Close"
@@ -138,7 +138,7 @@ export function HtmlArtifact({ code, streaming = false }: { code: string; stream
       <ArtifactCard type="html">
         <div className="relative flex items-center justify-center" style={{ height: 170 }}>
           <div className="phoson-shimmer pointer-events-none absolute inset-0 opacity-70" />
-          <p className="relative text-[11px] tracking-wide text-muted-foreground">
+          <p className="relative text-2xs tracking-wide text-muted-foreground">
             Building preview
             <Dots />
           </p>
@@ -197,7 +197,7 @@ function MermaidBuilding({ label = 'Building diagram' }: { label?: string }) {
           <div className="h-8 w-20 animate-pulse rounded-lg border-2 border-emerald-400/35 bg-emerald-500/10" style={{ animationDelay: '650ms' }} />
         </div>
       </div>
-      <p className="text-[11px] tracking-wide text-muted-foreground">
+      <p className="text-2xs tracking-wide text-muted-foreground">
         {label}
         <Dots />
       </p>
@@ -257,7 +257,7 @@ export function MermaidArtifact({ code, streaming }: { code: string; streaming?:
         {streaming ? (
           <MermaidBuilding />
         ) : showCode ? (
-          <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed whitespace-pre text-foreground/80">{code}</pre>
+          <pre className="overflow-x-auto p-4 font-mono text-compact leading-relaxed whitespace-pre text-foreground/80">{code}</pre>
         ) : (
           <MermaidRenderer code={code} />
         )}

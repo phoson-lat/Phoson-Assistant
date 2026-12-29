@@ -16,7 +16,7 @@ export function initialsOf(name: string) {
 export function UserAvatar({ name, src, size = 28, className }: { name: string; src?: string | null; size?: number; className?: string }) {
   return (
     <span
-      className={cn('grid shrink-0 place-items-center overflow-hidden rounded-full border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] font-medium', className)}
+      className={cn('grid shrink-0 place-items-center overflow-hidden rounded-full border border-hairline bg-[var(--phoson-surface-2)] font-medium', className)}
       style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.36)) }}
       aria-hidden
     >

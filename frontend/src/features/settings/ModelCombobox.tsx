@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, CircleAlert, Loader2, PenLine, RotateCw } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, PenLine, RotateCw } from 'lucide-react'
 
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ApiError, listProviderModels, type ProviderModel } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/ui/spinner'
 
 /*
  * A dropdown of the provider's models, after Phoson-Desktop's ModelCombobox: the list
@@ -66,9 +67,9 @@ export function ModelCombobox({ id, connectionId, value, onChange }: { id?: stri
           >
             <span className="flex min-w-0 items-baseline gap-2">
               <span className={cn('truncate', !value && 'text-muted-foreground')}>{value ? (selected?.name ?? value) : 'Choose a model'}</span>
-              {selected && selected.name !== selected.id && <span className="truncate font-mono text-[0.65rem] text-muted-foreground">{selected.id}</span>}
+              {selected && selected.name !== selected.id && <span className="truncate font-mono text-2xs text-muted-foreground">{selected.id}</span>}
             </span>
-            {list.status === 'loading' ? <Loader2 className="size-3.5 shrink-0 animate-spin opacity-60" /> : <ChevronDown className="size-4 shrink-0 opacity-50" />}
+            {list.status === 'loading' ? <Spinner className="shrink-0 opacity-60" /> : <ChevronDown className="size-4 shrink-0 opacity-50" />}
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0">
@@ -77,7 +78,7 @@ export function ModelCombobox({ id, connectionId, value, onChange }: { id?: stri
             <CommandList className="max-h-[min(18rem,50vh)] overscroll-contain">
               {list.status === 'loading' && (
                 <div role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Spinner />
                   Loading models from the provider…
                 </div>
               )}
@@ -105,7 +106,7 @@ export function ModelCombobox({ id, connectionId, value, onChange }: { id?: stri
                       <Check className={cn('size-3.5 shrink-0', model.id === value ? 'text-violet opacity-100' : 'opacity-0')} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs">{model.name}</div>
-                        {model.name !== model.id && <div className="truncate font-mono text-[0.65rem] text-muted-foreground">{model.id}</div>}
+                        {model.name !== model.id && <div className="truncate font-mono text-2xs text-muted-foreground">{model.id}</div>}
                       </div>
                     </CommandItem>
                   ))}
@@ -127,7 +128,7 @@ export function ModelCombobox({ id, connectionId, value, onChange }: { id?: stri
         </PopoverContent>
       </Popover>
       {value && list.status === 'ready' && models.length > 0 && !selected && (
-        <p className="flex items-center gap-1.5 text-[0.68rem] text-warning">
+        <p className="flex items-center gap-1.5 text-2xs text-warning">
           <CircleAlert className="size-3.5 shrink-0" />
           Not in the provider's current list for this account.
         </p>

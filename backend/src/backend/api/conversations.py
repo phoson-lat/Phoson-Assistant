@@ -11,7 +11,6 @@ from backend.models.conversation import Conversation, Message
 from backend.models.agent_memory import MemoryLearning
 from backend.models.delegated_task import DelegatedTask
 from backend.models.proactivity import Proactivity
-from backend.models.telegram import TelegramBot
 from backend.models.worker_task import WorkerTask
 from backend.models.worker_task_event import WorkerTaskEvent
 from backend.schemas.auth import CurrentUser
@@ -33,26 +32,37 @@ def _attachment_view(item: MessageAttachment) -> AttachmentView:
 MAX_LISTED = 200
 
 
+def _summaries(session, user_id: int, *where, limit: int = MAX_LISTED) -> list[ConversationSummary]:
+    updated = func.coalesce(func.max(Message.created_at), Conversation.created_at)
+    rows = session.execute(
+        select(Conversation.id, Conversation.title, Conversation.channel, Conversation.created_at, updated.label("updated_at"))
+        .outerjoin(Message, Message.conversation_id == Conversation.id)
+        .where(Conversation.user_id == user_id, *where)
+        .group_by(Conversation.id).order_by(updated.desc(), Conversation.id.desc()).limit(limit)).all()
+    own = {conversation_id for model in (Proactivity, MemoryLearning)
+           for conversation_id in session.scalars(select(model.conversation_id).where(model.user_id == user_id))}
+    return [ConversationSummary(id=row.id, title=row.title, created_at=row.created_at, updated_at=row.updated_at,
+                                channel="auto" if row.id in own else "telegram" if row.channel == "telegram" else "web")
+            for row in rows]
+
+
 @router.get("", response_model=list[ConversationSummary])
 def list_conversations(user: CurrentUser = Depends(current_user)):
     """The user's conversations, the most recently written first. Delegated tasks have their own page."""
     with SessionLocal() as session:
-        updated = func.max(Message.created_at)
-        rows = session.execute(
-            select(Conversation.id, Conversation.title, Conversation.created_at, updated.label("updated_at"))
-            .join(Message, Message.conversation_id == Conversation.id)
-            .where(Conversation.user_id == user.id,
-                   Conversation.id.not_in(select(DelegatedTask.conversation_id).where(DelegatedTask.user_id == user.id)))
-            .group_by(Conversation.id).order_by(updated.desc(), Conversation.id.desc()).limit(MAX_LISTED)).all()
-        own = {conversation_id for model in (Proactivity, MemoryLearning)
-               for conversation_id in session.scalars(select(model.conversation_id).where(model.user_id == user.id))}
-        telegram = set(session.scalars(select(WorkerTask.conversation_id).where(
-            WorkerTask.conversation_id.in_([row.id for row in rows]),
-            WorkerTask.payload["channel"].as_string() == "telegram")))
-        telegram |= set(session.scalars(select(TelegramBot.conversation_id).where(TelegramBot.user_id == user.id)))
-        return [ConversationSummary(id=row.id, title=row.title, created_at=row.created_at, updated_at=row.updated_at,
-                                    channel="auto" if row.id in own else "telegram" if row.id in telegram else "web")
-                for row in rows]
+        return _summaries(
+            session, user.id, Conversation.id.in_(select(Message.conversation_id).correlate(None)),
+            Conversation.id.not_in(select(DelegatedTask.conversation_id).where(DelegatedTask.user_id == user.id)))
+
+
+@router.get("/{conversation_id}", response_model=ConversationSummary)
+def get_conversation(conversation_id: int, user: CurrentUser = Depends(current_user)):
+    """One conversation, also when it is too old to be listed."""
+    with SessionLocal() as session:
+        found = _summaries(session, user.id, Conversation.id == conversation_id, limit=1)
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return found[0]
 
 
 @router.post("", status_code=201, response_model=ConversationResult)
@@ -104,6 +114,9 @@ def post_message(conversation_id: int, payload: MessageCreate, user: CurrentUser
         ).with_for_update())
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
+        # A message written here would never reach the Telegram chat, so it reads only.
+        if conversation.channel == "telegram":
+            raise HTTPException(status_code=409, detail="Reply in Telegram: this conversation is read-only here")
         pending = session.scalar(select(WorkerTask.id).where(
             WorkerTask.conversation_id == conversation.id, WorkerTask.status.in_(PENDING)
         ).limit(1))

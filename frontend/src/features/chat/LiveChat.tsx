@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { AlertTriangle, Cpu, Hammer, Loader2, RotateCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Cpu, Hammer, RotateCw, Trash2, X } from 'lucide-react'
 
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessageWithFiles, type Attachment, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, getConversation, postMessageWithFiles, type Attachment, type ConversationSummary, type ServerMessage } from '@/lib/api'
 import { referencedPaths } from '@/lib/local-path'
 import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
+import { Spinner } from '@/components/ui/spinner'
 import { BrowserLive, browserSteps } from './BrowserLive'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningEffortPicker } from './ReasoningEffortPicker'
 import { SuggestionCards } from './Suggestions'
+import { TelegramReadOnly } from './TelegramReadOnly'
 import { useDeleteConversation } from './use-delete-conversation'
 import { pendingApproval, type ReplyPart } from './reply-parts'
 import { ReplyParts } from './tool-ui'
@@ -216,7 +218,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
       <div className="flex shrink-0 items-center gap-1 text-xs" role="group" aria-label="Confirm deletion">
         <span className="hidden text-muted-foreground sm:inline">Delete this conversation?</span>
         <Button type="button" variant="ghost" size="sm" className="h-7 text-danger hover:bg-danger/10 hover:text-danger" onClick={() => void confirm()} disabled={deleting}>
-          {deleting && <Loader2 className="animate-spin" />}
+          {deleting && <Spinner />}
           Delete
         </Button>
         <Button type="button" variant="ghost" size="sm" className="h-7" onClick={cancel} disabled={deleting}>
@@ -228,7 +230,7 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
   return (
     <div className="flex shrink-0 items-center gap-2">
       {error && (
-        <p role="alert" className="max-w-56 truncate text-[0.68rem] text-danger" title={error}>
+        <p role="alert" className="max-w-56 truncate text-2xs text-danger" title={error}>
           {error}
         </p>
       )}
@@ -248,6 +250,21 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
   )
 }
 
+/** The sidebar holds only the latest conversations: an older one is asked for by itself. */
+function useChannel(id: number, listed?: ConversationSummary['channel']) {
+  const [fetched, setFetched] = useState<{ id: number; channel: ConversationSummary['channel'] }>()
+  useEffect(() => {
+    if (listed) return
+    let stale = false
+    // The server refuses the message if this fails.
+    getConversation(id).then(found => !stale && setFetched({ id, channel: found?.channel }), () => {})
+    return () => {
+      stale = true
+    }
+  }, [id, listed])
+  return listed ?? (fetched?.id === id ? fetched.channel : undefined)
+}
+
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
@@ -255,7 +272,9 @@ function Conversation({ id }: { id: number }) {
   const messageFiles = useMemo(() => filesByMessage(messages, turnParts), [messages, turnParts])
   const noModel = useAgentModelMissing(failure)
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
-  const title = conversations.find(item => item.id === id)?.title ?? 'Conversation'
+  const listed = conversations.find(item => item.id === id)
+  const title = listed?.title ?? 'Conversation'
+  const channel = useChannel(id, listed?.channel)
 
   // Your own message always brings the thread to its end; the reply then follows while you stay there.
   const lastRole = messages.at(-1)?.role
@@ -324,20 +343,27 @@ function Conversation({ id }: { id: number }) {
           </button>
         </div>
       )}
-      {noModel && !pending && <NoModelNotice />}
-      <Composer
-        onSend={send}
-        allowFiles
-        allowVoice
-        badge={<ModelBadges />}
-        placeholder="Message your agent…"
-        hint={HINT}
-        busy={pending !== null || load !== 'ready' || noModel}
-        busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+      {channel === 'telegram' ? (
         // Stopping needs the reply's task, which exists once the message was accepted.
-        onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
-        stopping={stopping}
-      />
+        <TelegramReadOnly onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined} stopping={stopping} />
+      ) : (
+        <>
+          {noModel && !pending && <NoModelNotice />}
+          <Composer
+            onSend={send}
+            allowFiles
+            allowVoice
+            badge={<ModelBadges />}
+            placeholder="Message your agent…"
+            hint={HINT}
+            busy={pending !== null || load !== 'ready' || noModel}
+            busyHint={pending ? (pending.phase === 'approval' ? (pendingApproval(pending.parts)?.tool === 'ask_user' ? QUESTION_HINT : APPROVAL_HINT) : BUSY_HINT) : noModel ? NO_MODEL_HINT : undefined}
+            // Stopping needs the reply's task, which exists once the message was accepted.
+            onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined}
+            stopping={stopping}
+          />
+        </>
+      )}
     </div>
   )
 }

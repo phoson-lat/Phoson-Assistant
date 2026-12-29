@@ -126,12 +126,12 @@ export function CodeBlock({
             {filename}
           </span>
         ) : null}
-        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/55">
+        <span className="text-2xs font-medium uppercase tracking-wide text-muted-foreground/55">
           {language}
         </span>
         <span
           className={cn(
-            "ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
+            "ml-auto inline-flex shrink-0 items-center gap-1 text-2xs font-medium",
             streaming
               ? "text-blue-600 dark:text-blue-400"
               : "text-emerald-600 dark:text-emerald-400",

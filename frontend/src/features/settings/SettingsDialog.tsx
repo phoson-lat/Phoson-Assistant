@@ -112,13 +112,13 @@ export function SettingsDialog() {
           <DialogTitle className="text-base">Settings</DialogTitle>
           <DialogDescription className="text-xs">Your account and how Phoson works for you on this instance.</DialogDescription>
         </DialogHeader>
-        <div className="h-px bg-[var(--dashboard-border)]" />
+        <div className="h-px bg-hairline" />
 
         <div className="flex h-[min(72vh,600px)] min-h-0 min-w-0 flex-col sm:flex-row">
           {/* ── Section list: a row on phones, a column from `sm` up ───────── */}
           <nav
             aria-label="Settings sections"
-            className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-[var(--dashboard-border)] p-2 sm:w-52 sm:flex-col sm:overflow-x-visible sm:overflow-y-auto sm:border-r sm:border-b-0"
+            className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-hairline p-2 sm:w-52 sm:flex-col sm:overflow-x-visible sm:overflow-y-auto sm:border-r sm:border-b-0"
           >
             {SECTIONS.map(({ id, label, icon: Icon }) => {
               const active = id === current
@@ -129,7 +129,7 @@ export function SettingsDialog() {
                   onClick={() => open(id)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[0.8125rem] transition-colors sm:w-full',
+                    'flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-compact transition-colors sm:w-full',
                     active ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-muted-foreground dashboard-hover hover:text-foreground',
                   )}
                 >
@@ -163,9 +163,9 @@ export function SettingsDialog() {
           </div>
         </div>
 
-        <div className="h-px bg-[var(--dashboard-border)]" />
+        <div className="h-px bg-hairline" />
         <div className="flex items-center gap-2 px-5 py-3">
-          <span className="min-w-0 flex-1 truncate text-[0.68rem] text-muted-foreground">{user ? `Signed in as ${user.email}` : 'Development preview'}</span>
+          <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">{user ? `Signed in as ${user.email}` : 'Development preview'}</span>
           <Button variant="ghost" size="sm" onClick={close}>
             Close
           </Button>

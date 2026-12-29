@@ -134,6 +134,11 @@
 
 /* ── Theme inline map ─────────────────────────────────────────────── */
 @theme inline {
+  /* The app's small text steps and its one line colour. */
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.6875rem;
+  --text-compact: 0.8125rem;
+  --color-hairline: var(--phoson-hairline);
   --font-sans: var(--font-dm-sans), 'DM Sans', sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);

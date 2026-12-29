@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { applyPartEvent, type ReplyPart } from '@/features/chat/reply-parts'
 import { formatDurationMs } from '@/features/chat/tool-labels'
 import { ReplyParts } from '@/features/chat/tool-ui'
+import { ErrorText } from '@/components/ui/error-text'
 
 /*
  * Agent-facing pieces of the Tasks screen: an avatar that shows whether the agent is
@@ -32,7 +33,7 @@ export function AgentAvatar({ status, enabled }: { status: DelegatedTaskStatus; 
             ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-violet-soft'
             : status === 'failed'
               ? 'border-danger/40 bg-danger/10 text-danger'
-              : 'border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] text-muted-foreground',
+              : 'border-hairline bg-[var(--phoson-surface-2)] text-muted-foreground',
           !enabled && 'opacity-60',
         )}
       >
@@ -63,7 +64,7 @@ export function AgentPulse({ running, queued }: { running: number; queued: numbe
     <span
       className={cn(
         'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs',
-        busy ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)]' : 'border-[var(--phoson-hairline)] text-muted-foreground',
+        busy ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)]' : 'border-hairline text-muted-foreground',
       )}
     >
       <span className="relative flex size-2">
@@ -76,13 +77,13 @@ export function AgentPulse({ running, queued }: { running: number; queued: numbe
 }
 
 const runIcon = {
-  queued: { icon: Clock, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Queued' },
+  queued: { icon: Clock, ring: 'border-hairline text-muted-foreground', label: 'Queued' },
   running: { icon: Loader2, ring: 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-violet-soft', label: 'Running' },
-  cancelling: { icon: Loader2, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopping…' },
+  cancelling: { icon: Loader2, ring: 'border-hairline text-muted-foreground', label: 'Stopping…' },
   waiting: { icon: ShieldAlert, ring: 'border-warning/40 text-warning', label: 'Needs your approval' },
   done: { icon: Check, ring: 'border-success/40 text-success', label: 'Completed' },
   failed: { icon: X, ring: 'border-danger/40 text-danger', label: 'Failed' },
-  cancelled: { icon: Ban, ring: 'border-[var(--phoson-hairline)] text-muted-foreground', label: 'Stopped' },
+  cancelled: { icon: Ban, ring: 'border-hairline text-muted-foreground', label: 'Stopped' },
 } as const
 
 function runDuration(execution: TaskExecution) {
@@ -149,7 +150,7 @@ function RunTrace({ executionId, live, waiting, onSettled }: {
         ? <ThinkingIndicator label={waiting ? 'Waiting for the agent' : 'Agent is working'} className="text-xs" />
         : <p className="text-xs text-muted-foreground">Loading activity…</p>)}
       {parts.length > 0 && <ReplyParts parts={parts} streaming={live} />}
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
     </TracePanel>
   )
 }
@@ -170,8 +171,8 @@ function TracePanel({ label, live, children }: { label: string; live?: boolean; 
     <div
       aria-label={label}
       className={cn(
-        'mt-2 rounded-lg border bg-[var(--phoson-surface)] px-3 py-2 text-[0.8125rem]',
-        live ? 'border-[var(--dashboard-accent-border)]' : 'border-[var(--phoson-hairline)]',
+        'mt-2 rounded-lg border bg-[var(--phoson-surface)] px-3 py-2 text-compact',
+        live ? 'border-[var(--dashboard-accent-border)]' : 'border-hairline',
       )}
     >
       {children}
@@ -222,7 +223,7 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
       className={cn(
         'relative mt-3 space-y-3',
         // The spine only connects runs; a single run stands alone.
-        total > 1 && 'before:absolute before:top-3 before:bottom-3 before:left-[0.6875rem] before:w-px before:bg-[var(--phoson-hairline)]',
+        total > 1 && 'before:absolute before:top-3 before:bottom-3 before:left-[0.6875rem] before:w-px before:bg-hairline',
       )}
     >
       {executions.map((execution, i) => {
@@ -241,14 +242,14 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
                 <span className="font-medium">Run #{total - i}</span>
                 <span className="text-muted-foreground">{meta.label}</span>
                 <span className="text-muted-foreground">· {relativeTime(execution.created_at)}</span>
-                {duration && <span className="font-mono text-[0.7rem] text-muted-foreground">· {duration}</span>}
-                {execution.attempts > 1 && <span className="font-mono text-[0.7rem] text-warning">· Attempts {execution.attempts}</span>}
+                {duration && <span className="font-mono text-2xs text-muted-foreground">· {duration}</span>}
+                {execution.attempts > 1 && <span className="font-mono text-2xs text-warning">· Attempts {execution.attempts}</span>}
                 {active && (
                   <button
                     type="button"
                     onClick={() => void stop(execution.id)}
                     disabled={stopping.has(execution.id)}
-                    className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.7rem] text-muted-foreground dashboard-hover hover:text-danger disabled:opacity-50"
+                    className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground dashboard-hover hover:text-danger disabled:opacity-50"
                   >
                     <Square className="size-2.5 fill-current" />
                     {stopping.has(execution.id) ? 'Stopping…' : 'Stop run'}
@@ -259,7 +260,7 @@ export function RunTimeline({ executions, onRunSettled }: { executions: TaskExec
                     type="button"
                     onClick={() => toggle(execution.id)}
                     aria-expanded={shown.has(execution.id)}
-                    className="ml-auto rounded px-1.5 py-0.5 text-[0.7rem] text-muted-foreground dashboard-hover hover:text-foreground"
+                    className="ml-auto rounded px-1.5 py-0.5 text-2xs text-muted-foreground dashboard-hover hover:text-foreground"
                   >
                     {shown.has(execution.id) ? 'Hide trace' : 'Show trace'}
                   </button>

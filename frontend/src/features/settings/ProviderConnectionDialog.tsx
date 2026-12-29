@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 
 import { ProviderLogo } from '@/components/provider-logo'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import {
   type ProviderId,
 } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/ui/spinner'
 import { ChatGPTDeviceFlow } from './ChatGPTDeviceFlow'
 import { Field, invalidProps } from './controls'
 import { ENCRYPTION_NOT_CONFIGURED } from './provider-messages'
@@ -176,7 +177,7 @@ export function ProviderConnectionDialog({
                         'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-xs transition-colors',
                         active
                           ? 'border-[var(--dashboard-accent-border)] bg-[var(--dashboard-active)] text-foreground'
-                          : 'border-[var(--phoson-hairline)] text-muted-foreground dashboard-hover hover:text-foreground',
+                          : 'border-hairline text-muted-foreground dashboard-hover hover:text-foreground',
                       )}
                     >
                       <ProviderLogo id={item.id} size={16} className={active ? 'text-violet' : undefined} />
@@ -260,13 +261,13 @@ export function ProviderConnectionDialog({
             )}
           </div>
 
-          <DialogFooter className="border-t border-[var(--dashboard-border)] px-5 py-3">
+          <DialogFooter className="border-t border-hairline px-5 py-3">
             <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
             {!deviceFlow && (
               <Button type="submit" size="sm" disabled={saving}>
-                {saving && <Loader2 className="animate-spin" />}
+                {saving && <Spinner />}
                 {saving ? 'Saving…' : editing ? 'Save changes' : 'Add provider'}
               </Button>
             )}

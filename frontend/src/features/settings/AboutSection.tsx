@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { forceVersionCheck, getUpdateStatus, getVersion, startUpdate, type UpdateStatus, type VersionInfo } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { SectionTitle } from './controls'
 
 const POLL_MS = 3000
@@ -84,7 +86,7 @@ export function AboutSection({ canUpdate }: { canUpdate: boolean }) {
     <div className="space-y-5">
       <SectionTitle title="About" hint="Version information and updates." />
 
-      <div className="space-y-3 rounded-xl border border-[var(--phoson-hairline)] p-4 text-xs">
+      <div className="space-y-3 rounded-xl border border-hairline p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="font-medium">{info ? `Version ${info.current}` : 'Version'}</p>
@@ -105,7 +107,7 @@ export function AboutSection({ canUpdate }: { canUpdate: boolean }) {
         )}
 
         {available && !inProgress && canUpdate && update?.supported && (
-          <div className="border-t border-[var(--phoson-hairline)] pt-3">
+          <div className="border-t border-hairline pt-3">
             {confirming ? (
               <div className="space-y-2">
                 <p className="text-warning">
@@ -113,7 +115,7 @@ export function AboutSection({ canUpdate }: { canUpdate: boolean }) {
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={() => void install()} disabled={starting}>
-                    {starting && <Loader2 className="animate-spin" />}
+                    {starting && <Spinner />}
                     Update now
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={starting}>
@@ -136,15 +138,15 @@ export function AboutSection({ canUpdate }: { canUpdate: boolean }) {
         )}
 
         {inProgress && (
-          <p role="status" className="flex items-center gap-2 border-t border-[var(--phoson-hairline)] pt-3">
-            <Loader2 className="size-3.5 animate-spin" />
+          <p role="status" className="flex items-center gap-2 border-t border-hairline pt-3">
+            <Spinner />
             {update?.message}
           </p>
         )}
         {update?.state === 'failed' && (
-          <p role="alert" className="text-danger">
+          <ErrorText className="text-[length:inherit]">
             The update to {update.version} failed: {update.message}
-          </p>
+          </ErrorText>
         )}
         {watching && update?.state === 'succeeded' && (
           <div role="status" className="flex flex-wrap items-center gap-3 text-success">
@@ -155,9 +157,9 @@ export function AboutSection({ canUpdate }: { canUpdate: boolean }) {
           </div>
         )}
         {error && (
-          <p role="alert" className="text-danger">
+          <ErrorText className="text-[length:inherit]">
             {error}
-          </p>
+          </ErrorText>
         )}
       </div>
     </div>

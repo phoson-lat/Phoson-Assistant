@@ -14,6 +14,7 @@ from backend.models.conversation import Conversation, Message
 from backend.models.proactivity import Proactivity
 from backend.models.user import Base, User
 from backend.schemas.auth import CurrentUser
+from backend.schemas.conversation import MessageCreate
 from backend.schemas.user import UserPreferencesPatch
 from backend.tasks.service import enqueue_message
 
@@ -54,7 +55,8 @@ def test_lists_the_users_conversations_with_their_channel(world):
     sessions, user_id, _ = world
     now = datetime.now(timezone.utc)
     with sessions.begin() as session:
-        chats = {name: Conversation(user_id=user_id, title=name) for name in ("web", "telegram", "checks", "empty")}
+        chats = {name: Conversation(user_id=user_id, title=name, channel="telegram" if name == "telegram" else None)
+                 for name in ("web", "telegram", "checks", "empty")}
         session.add_all(chats.values())
         session.flush()
         for minutes, name, payload in ((30, "web", None), (20, "telegram", {"channel": "telegram"}), (10, "checks", None)):
@@ -77,3 +79,22 @@ def test_remembers_that_the_time_zone_was_chosen(world):
     assert preferences.patch_preferences(UserPreferencesPatch(timezone="UTC"), user)["timezone_confirmed"] is True
     # A choice stands, even one saved while the device's zone was on its way.
     assert preferences.patch_preferences(device, user)["timezone"] == "UTC"
+
+
+def test_a_telegram_conversation_takes_no_messages_from_the_web(world):
+    sessions, user_id, _ = world
+    user = CurrentUser.model_construct(id=user_id)
+    with sessions.begin() as session:
+        # Only the agent wrote here and the bot has moved on with /new: the conversation remembers.
+        chat = Conversation(user_id=user_id, title="Telegram", channel="telegram")
+        session.add(chat)
+        session.flush()
+        session.add(Message(conversation_id=chat.id, role="assistant", content="hi"))
+    with pytest.raises(HTTPException) as refused:
+        conversations.post_message(chat.id, MessageCreate(content="from the web"), user)
+    assert refused.value.status_code == 409
+    assert [item.content for item in conversations.list_messages(chat.id, user)] == ["hi"]
+    assert conversations.get_conversation(chat.id, user).channel == "telegram"
+    with pytest.raises(HTTPException) as unknown:
+        conversations.get_conversation(chat.id, CurrentUser.model_construct(id=user_id + 100))
+    assert unknown.value.status_code == 404

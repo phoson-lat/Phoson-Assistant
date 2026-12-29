@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAgentModel } from '@/lib/agent-model'
 import { REASONING_EFFORTS, effortColor, effortIndex, effortLabel, type ReasoningEffort } from '@/lib/reasoning'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
 
 /*
  * How hard the agent's model thinks, after Phoson-Desktop's ReasoningEffortPicker: bars
@@ -22,7 +23,7 @@ function LevelBars({ index, color }: { index: number; color: string }) {
         return (
           <span
             key={level}
-            className={cn('w-[3px] rounded-full transition-all duration-200', !on && 'bg-[var(--dashboard-border)]')}
+            className={cn('w-[3px] rounded-full transition-all duration-200', !on && 'bg-hairline')}
             style={{ height: 5 + i * 2, background: on ? color : undefined, boxShadow: on ? `0 0 ${3 + i * 2}px ${color}` : 'none' }}
           />
         )
@@ -122,7 +123,7 @@ export function ReasoningEffortPicker() {
           aria-valuetext={effortLabel(effort)}
           onChange={event => void apply(REASONING_EFFORTS[Number(event.target.value)])}
         />
-        <div className="mt-1 flex justify-between text-[0.6rem] text-muted-foreground">
+        <div className="mt-1 flex justify-between text-3xs text-muted-foreground">
           {REASONING_EFFORTS.map((level, i) => (
             <span key={level} className={cn(index >= 0 && i <= index && 'text-foreground/70')}>
               {level}
@@ -133,15 +134,15 @@ export function ReasoningEffortPicker() {
           type="button"
           onClick={() => void apply(null)}
           aria-pressed={index < 0}
-          className={cn('mt-3 w-full rounded-md px-2 py-1.5 text-left text-[0.7rem] transition-colors dashboard-hover', index < 0 ? 'text-violet' : 'text-muted-foreground')}
+          className={cn('mt-3 w-full rounded-md px-2 py-1.5 text-left text-2xs transition-colors dashboard-hover', index < 0 ? 'text-violet' : 'text-muted-foreground')}
         >
           Auto — leave it to the model
         </button>
-        <p className="mt-2 text-[0.65rem] leading-snug text-muted-foreground">Applies to your agent's default model. Models without a reasoning setting ignore it.</p>
+        <p className="mt-2 text-2xs leading-snug text-muted-foreground">Applies to your agent's default model. Models without a reasoning setting ignore it.</p>
         {error && (
-          <p role="alert" className="mt-2 text-[0.7rem] text-danger">
+          <ErrorText className="mt-2 text-2xs">
             {error}
-          </p>
+          </ErrorText>
         )}
       </PopoverContent>
     </Popover>

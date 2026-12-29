@@ -2,6 +2,12 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- The notice of a new release sits at the foot of the sidebar, with a button that opens where to update; it no longer covers the top of the page.
+- Telegram conversations are read-only in the web app: you answer them in Telegram.
+
 ## [0.1.23] - 2026-12-29
 
 ### Added

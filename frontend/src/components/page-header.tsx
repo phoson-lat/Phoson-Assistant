@@ -32,7 +32,7 @@ export function PageHeader({ title, actions, titleId }: { title: string; actions
   )
   if (!slots) {
     return (
-      <div className="flex items-center gap-2 border-b border-[var(--dashboard-border)] px-4 py-2.5">
+      <div className="flex items-center gap-2 border-b border-hairline px-4 py-2.5">
         <div className="min-w-0 flex-1">{heading}</div>
         {actions}
       </div>

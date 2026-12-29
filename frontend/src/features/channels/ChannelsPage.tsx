@@ -25,10 +25,10 @@ export default function ChannelsPage() {
                 <h2 className="text-sm font-medium">Web</h2>
                 <span className="text-xs text-success">Built in</span>
               </div>
-              <p className="mt-1 text-[0.8125rem] text-muted-foreground">This interface. Always available while the server is reachable.</p>
+              <p className="mt-1 text-compact text-muted-foreground">This interface. Always available while the server is reachable.</p>
             </div>
           </div>
-          <div className="mt-4 flex justify-end border-t border-[var(--phoson-hairline)] pt-3">
+          <div className="mt-4 flex justify-end border-t border-hairline pt-3">
             <Button variant="ghost" size="sm" asChild>
               <Link to="/chat">Open chat</Link>
             </Button>

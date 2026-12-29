@@ -5,6 +5,7 @@ import { Lightbulb, Repeat } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { acceptSuggestion, ApiError, dismissSuggestion, generateSuggestions, listSuggestions, type Suggestion, type Suggestions } from '@/lib/api'
 import { useConversations } from '@/lib/conversations'
+import { ErrorText } from '@/components/ui/error-text'
 
 const POLL_MS = 3000
 const message = (cause: unknown) => (cause instanceof ApiError ? cause.message : 'Something went wrong. Try again.')
@@ -80,9 +81,9 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
           <div className="flex items-start gap-2">
             {item.kind === 'automation' ? <Repeat className="mt-0.5 size-3.5 shrink-0 text-violet-soft" /> : <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-violet-soft" />}
             <div className="min-w-0 flex-1">
-              <h2 className="text-[0.8125rem] font-medium">{item.title}</h2>
+              <h2 className="text-compact font-medium">{item.title}</h2>
               <p className="text-xs text-muted-foreground">{item.reason}</p>
-              <p className="mt-1 text-[0.7rem] whitespace-pre-wrap text-muted-foreground/80">{item.request}</p>
+              <p className="mt-1 text-2xs whitespace-pre-wrap text-muted-foreground/80">{item.request}</p>
             </div>
           </div>
           <div className="mt-2 flex justify-end gap-1.5">
@@ -105,7 +106,7 @@ export function SuggestionCards({ canRun }: { canRun: boolean }) {
           {data.failed ? 'Your agent could not look for ideas. Try again.' : 'Nothing worth suggesting yet.'}
         </p>
       )}
-      {error && <p role="alert" className="text-center text-xs text-danger">{error}</p>}
+      {error && <ErrorText className="text-center">{error}</ErrorText>}
     </section>
   )
 }

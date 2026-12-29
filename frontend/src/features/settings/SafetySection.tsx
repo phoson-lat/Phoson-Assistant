@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 
 import { Input } from '@/components/ui/input'
 import { ApiError, getSafety, saveSafety, type Safety } from '@/lib/api'
+import { ErrorText } from '@/components/ui/error-text'
 import { Field, SettingsCard, ToggleRow, useSave } from './controls'
 
 const dollars = (value: number) => `$${value.toFixed(2)}`
@@ -66,7 +67,7 @@ export function SafetySection() {
           checked={saved.paused}
           onChange={paused => void pause.run(async () => setSaved(await saveSafety({ paused }))).catch(() => {})}
         />
-        {pause.error && <p role="alert" className="text-xs text-danger">{pause.error}</p>}
+        {pause.error && <ErrorText>{pause.error}</ErrorText>}
         <ToggleRow
           id="safety-learn"
           label="Learn from conversations"
@@ -88,13 +89,13 @@ export function SafetySection() {
         <Field label="Limit (USD)" htmlFor="safety-limit" hint="Leave empty for no limit. Checked before each run, so a run in progress can go over it.">
           <Input id="safety-limit" inputMode="decimal" value={limit} onChange={event => setLimit(event.target.value.replace(/[^\d.]/g, ''))} className="h-9 text-xs tabular-nums md:text-xs" />
         </Field>
-        <p className="text-[0.68rem] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           {dollars(saved.spent_usd)} spent this month.
           {saved.unpriced && ' Some models have no known price and are not counted.'}
           {' '}Subscriptions and local models cost nothing here.
         </p>
       </SettingsCard>
-      <p className="text-[0.68rem] text-muted-foreground">
+      <p className="text-2xs text-muted-foreground">
         To decide what agents may do without asking, set each tool to Allow, Ask or Deny in{' '}
         <Link to="/tools" className="underline underline-offset-2">Tools</Link>.
       </p>

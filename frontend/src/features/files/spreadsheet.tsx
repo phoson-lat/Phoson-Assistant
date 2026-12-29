@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
 
 import type { Attachment } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { extensionOf } from './file-kind'
 import { MAX_ROWS, columnName, parseDelimited, readWorkbook, type Sheet } from './sheet-data'
 
@@ -88,7 +89,7 @@ function Grid({ sheet }: { sheet: Sheet }) {
       title={text.length > 40 ? text : undefined}
       onClick={() => setSelected({ row: rowIndex, column })}
       className={cn(
-        'absolute top-0 h-full truncate border-r border-b border-[var(--dashboard-border)] px-2 leading-[26px]',
+        'absolute top-0 h-full truncate border-r border-b border-hairline px-2 leading-[26px]',
         /^-?[\d.,]+%?$/.test(text) && 'text-right tabular-nums',
         sticky && 'font-semibold text-foreground',
         selected?.row === rowIndex && selected.column === column && 'z-[1] outline-2 -outline-offset-2 outline-violet',
@@ -101,7 +102,7 @@ function Grid({ sheet }: { sheet: Sheet }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-[var(--dashboard-border)] px-3 font-mono text-xs">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline px-3 font-mono text-xs">
         <span className="w-14 shrink-0 text-muted-foreground">{selected ? `${columnName(selected.column)}${selected.row + 1}` : ''}</span>
         <span className="min-w-0 truncate" title={selectedText}>{selectedText}</span>
       </div>
@@ -117,16 +118,16 @@ function Grid({ sheet }: { sheet: Sheet }) {
           {/* Column letters and the header row stay in view while the rows scroll. */}
           <div className="sticky top-0 z-[2] bg-[var(--phoson-surface-2)]" style={{ width: totalWidth }}>
             <div role="row" className="relative text-muted-foreground" style={{ height: ROW_HEIGHT }}>
-              <div className="sticky left-0 z-[1] h-full border-r border-b border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)]" style={{ width: NUMBER_WIDTH }} />
+              <div className="sticky left-0 z-[1] h-full border-r border-b border-hairline bg-[var(--phoson-surface-2)]" style={{ width: NUMBER_WIDTH }} />
               {widths.map((width, column) => (
-                <div key={column} role="columnheader" className="absolute top-0 h-full border-r border-b border-[var(--dashboard-border)] text-center leading-[26px]" style={{ left: lefts[column], width }}>
+                <div key={column} role="columnheader" className="absolute top-0 h-full border-r border-b border-hairline text-center leading-[26px]" style={{ left: lefts[column], width }}>
                   {columnName(column)}
                 </div>
               ))}
             </div>
             {header && (
               <div role="row" className="relative bg-background" style={{ height: ROW_HEIGHT }}>
-                <div className="sticky left-0 z-[1] h-full border-r border-b border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] text-center leading-[26px] text-muted-foreground" style={{ width: NUMBER_WIDTH }}>1</div>
+                <div className="sticky left-0 z-[1] h-full border-r border-b border-hairline bg-[var(--phoson-surface-2)] text-center leading-[26px] text-muted-foreground" style={{ width: NUMBER_WIDTH }}>1</div>
                 {header.map((text, column) => cell(text, 0, column, true))}
               </div>
             )}
@@ -135,7 +136,7 @@ function Grid({ sheet }: { sheet: Sheet }) {
             const index = first + offset
             return (
               <div key={index} role="row" className="absolute left-0 hover:bg-muted/40" style={{ top: (index + 2) * ROW_HEIGHT, height: ROW_HEIGHT, width: totalWidth }}>
-                <div className="sticky left-0 z-[1] h-full border-r border-b border-[var(--dashboard-border)] bg-[var(--phoson-surface-2)] text-center leading-[26px] text-muted-foreground" style={{ width: NUMBER_WIDTH }}>
+                <div className="sticky left-0 z-[1] h-full border-r border-b border-hairline bg-[var(--phoson-surface-2)] text-center leading-[26px] text-muted-foreground" style={{ width: NUMBER_WIDTH }}>
                   {index + 2}
                 </div>
                 {row.map((text, column) => cell(text, index + 1, column))}
@@ -154,11 +155,11 @@ export function SpreadsheetView({ file, blob }: { file: Attachment; blob: Blob }
   if (state === null) {
     return (
       <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Reading the spreadsheet…
+        <Spinner className="size-4" /> Reading the spreadsheet…
       </div>
     )
   }
-  if ('error' in state) return <p role="alert" className="p-6 text-sm text-danger">{state.error}</p>
+  if ('error' in state) return <ErrorText className="p-6 text-sm">{state.error}</ErrorText>
   const sheet = state.sheets[Math.min(active, state.sheets.length - 1)]
   if (!sheet || sheet.rows.length === 0) return <p className="p-6 text-sm text-muted-foreground">This file has no rows.</p>
   const columns = sheet.rows.reduce((most, row) => Math.max(most, row.length), 0)
@@ -167,7 +168,7 @@ export function SpreadsheetView({ file, blob }: { file: Attachment; blob: Blob }
       <div className="min-h-0 flex-1">
         <Grid key={sheet.name} sheet={sheet} />
       </div>
-      <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-[var(--dashboard-border)] px-2 text-xs">
+      <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-hairline px-2 text-xs">
         {state.sheets.length > 1 &&
           state.sheets.map((item, index) => (
             <button

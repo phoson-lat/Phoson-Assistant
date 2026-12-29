@@ -19,7 +19,7 @@ export function UsageChip({ usage }: { usage: MessageUsage }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="rounded-md px-1 text-[0.65rem] tabular-nums text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
+          className="rounded-md px-1 text-2xs tabular-nums text-muted-foreground transition-colors dashboard-hover hover:text-foreground"
           aria-label={`Usage: ${formatTokens(usage.tokens)} tokens, ${cost}`}
         >
           {formatTokens(usage.tokens)} tokens · {cost}
@@ -33,12 +33,12 @@ export function UsageChip({ usage }: { usage: MessageUsage }) {
           {usage.cache_read_tokens > 0 && <Row label="Cache read" value={formatTokens(usage.cache_read_tokens)} />}
           {usage.cache_write_tokens > 0 && <Row label="Cache write" value={formatTokens(usage.cache_write_tokens)} />}
           <Row label="Model calls" value={String(usage.calls)} />
-          <div className="my-1.5 border-t border-[var(--phoson-hairline)]" />
+          <div className="my-1.5 border-t border-hairline" />
           <Row label="Model" value={usage.model.split('/').pop() || '—'} />
           <Row label="Billing" value={BILLING_LABELS[usage.billing] ?? usage.billing} />
           <Row label="Estimated cost" value={usage.billing === 'api' ? cost : formatCost(0)} />
           {usage.billing === 'api' && usage.unpriced_calls > 0 && (
-            <p className="pt-1 text-[0.68rem] text-muted-foreground">This model has no known price, so part of the cost is not counted.</p>
+            <p className="pt-1 text-2xs text-muted-foreground">This model has no known price, so part of the cost is not counted.</p>
           )}
         </div>
       </PopoverContent>

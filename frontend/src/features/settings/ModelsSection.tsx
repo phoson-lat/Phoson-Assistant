@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CircleAlert, Loader2, Pencil, Plus, RotateCw, Trash2, Zap } from 'lucide-react'
+import { CircleAlert, Pencil, Plus, RotateCw, Trash2, Zap } from 'lucide-react'
 
 import { StatusBadge } from '@/components/page'
 import { ProviderLogo } from '@/components/provider-logo'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
+import { EmptyState } from '@/components/ui/empty-state'
 import {
   ApiError,
   deleteProviderConnection,
@@ -173,7 +175,7 @@ function ConnectionRow({
   return (
     <li className="py-3">
       <div className="flex items-start gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)]">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-hairline bg-[var(--phoson-surface-2)]">
           <ProviderLogo id={connection.provider} size={16} />
         </span>
         <div className="min-w-0 flex-1">
@@ -181,7 +183,7 @@ function ConnectionRow({
             <p className="truncate text-xs font-medium">{connection.name}</p>
             {inUse && <StatusBadge tone="violet">Used by the agent</StatusBadge>}
           </div>
-          <p className="truncate text-[0.68rem] text-muted-foreground">
+          <p className="truncate text-2xs text-muted-foreground">
             {catalogName}
             {connection.provider === 'ollama' && ` · ${connection.base_url}`} ·{' '}
             {chatgpt ? (connection.has_api_key ? 'Signed in with ChatGPT' : 'Not signed in') : connection.has_api_key ? 'Key saved' : 'No key'}
@@ -190,14 +192,14 @@ function ConnectionRow({
             {chatgpt && <StatusBadge tone="muted">Connected · testing not available yet</StatusBadge>}
             {!chatgpt && !test && <StatusBadge tone="muted">Saved · not tested</StatusBadge>}
             {test?.status === 'testing' && (
-              <span className="inline-flex items-center gap-1.5 text-[0.68rem] text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" />
+              <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <Spinner className="size-3" />
                 Testing…
               </span>
             )}
             {test?.status === 'ok' && <StatusBadge tone="success">Connection works</StatusBadge>}
             {test?.status === 'failed' && (
-              <span className="flex items-start gap-1.5 text-[0.68rem] text-danger">
+              <span className="flex items-start gap-1.5 text-2xs text-danger">
                 <CircleAlert className="mt-px size-3 shrink-0" />
                 {test.message}
               </span>
@@ -249,7 +251,7 @@ function ConnectionRow({
               disabled={deleting}
               onClick={() => void remove()}
             >
-              {deleting && <Loader2 className="animate-spin" />}
+              {deleting && <Spinner />}
               Delete
             </Button>
           </div>
@@ -298,7 +300,7 @@ export function ModelsSection() {
           </div>
         ) : (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" />
+            <Spinner />
             Loading providers…
           </p>
         )}
@@ -380,7 +382,7 @@ export function ModelsSection() {
             <h2 id="providers-title" className="text-sm font-medium">
               Providers
             </h2>
-            <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+            <p className="mt-0.5 text-2xs text-muted-foreground">
               Credentials are encrypted on the server and never shown again. Requests to providers leave your infrastructure.
             </p>
           </div>
@@ -397,11 +399,11 @@ export function ModelsSection() {
           </Button>
         </div>
         {connections.length === 0 ? (
-          <p className="mt-4 rounded-[var(--radius)] border border-dashed border-[var(--phoson-hairline)] p-4 text-center text-xs text-muted-foreground">
+          <EmptyState className="mt-4 rounded-[var(--radius)] p-4">
             No providers yet. Add OpenAI, Anthropic, OpenRouter, your ChatGPT account or a local Ollama server.
-          </p>
+          </EmptyState>
         ) : (
-          <ul className="mt-2 divide-y divide-[var(--phoson-hairline)]">
+          <ul className="mt-2 divide-y divide-hairline">
             {connections.map(connection => (
               <ConnectionRow
                 key={connection.id}

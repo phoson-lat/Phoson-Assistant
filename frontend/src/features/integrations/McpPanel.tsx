@@ -1,5 +1,5 @@
 import { useEffect, useState, type ClipboardEvent, type FormEvent } from 'react'
-import { Loader2, Plug, Plus, RefreshCw } from 'lucide-react'
+import { Plug, Plus, RefreshCw } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 
 import { StatusBadge } from '@/components/page'
@@ -9,6 +9,8 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ApiError, completeOAuth, connectMcpServer, disconnectMcpServer, fetchMcpServerIcon, setMcpServerIcon, listMcpServers, refreshMcpServer, setMcpServerEnabled, startMcpSignIn, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
 import { readIcon, rememberServerIcon, rememberServerIcons } from '@/lib/mcp-icons'
+import { ErrorText } from '@/components/ui/error-text'
+import { Spinner } from '@/components/ui/spinner'
 import { IntegrationCard } from './IntegrationCard'
 import { readReturn, returnAddress } from './oauth'
 
@@ -88,7 +90,7 @@ function SignIn({ server, onConnected }: {
           disabled={busy}
           onClick={() => run(async () => setTarget((await startMcpSignIn({ ...server, redirect_uri: back.uri })).authorize_url), 'Could not start the sign-in.')}
         >
-          {busy && <Loader2 className="animate-spin" />}
+          {busy && <Spinner />}
           Sign in to {server.name}
         </Button>
       ) : (
@@ -103,12 +105,12 @@ function SignIn({ server, onConnected }: {
         <div className="flex flex-wrap gap-2">
           <Input aria-label="Address you were sent to" value={address} onChange={event => setAddress(event.target.value)} placeholder="http://localhost/integrations/oauth/callback?code=…" className="h-8 min-w-0 flex-1 font-mono text-xs md:text-xs" />
           <Button type="button" size="sm" disabled={busy || !address.trim()} onClick={finish}>
-            {busy && <Loader2 className="animate-spin" />}
+            {busy && <Spinner />}
             Finish
           </Button>
         </div>
       )}
-      {error && <p className="text-danger" role="alert">{error}</p>}
+      {error && <ErrorText className="text-[length:inherit]">{error}</ErrorText>}
     </div>
   )
 }
@@ -175,7 +177,7 @@ function ConnectForm({ initial, onConnected, onSignedIn, onCancel }: { initial: 
 
   const field = 'h-8 text-xs md:text-xs'
   return (
-    <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connect an MCP server">
+    <form onSubmit={submit} className="mt-4 grid gap-3 border-t border-hairline pt-4" aria-label="Connect an MCP server">
       {initial && <p className="text-xs text-warning">Filled in from a link. Check the address is the service you expect before connecting.</p>}
       <label className="grid gap-1 text-xs">
         <span className="font-medium">Name</span>
@@ -225,9 +227,9 @@ function ConnectForm({ initial, onConnected, onSignedIn, onCancel }: { initial: 
         </>
       )}
       {error && (
-        <p className="text-xs text-danger" role="alert">
+        <ErrorText>
           {error}
-        </p>
+        </ErrorText>
       )}
       {/* Kept only while the fields still say what the server answered for. */}
       {signIn && signIn.name === name.trim() && signIn.url === url.trim() && signIn.transport === transport && (
@@ -241,7 +243,7 @@ function ConnectForm({ initial, onConnected, onSignedIn, onCancel }: { initial: 
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <Plug />}
+          {busy ? <Spinner /> : <Plug />}
           Connect
         </Button>
       </div>
@@ -279,7 +281,7 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
   }
 
   return (
-    <li className="min-w-0 rounded-md border border-[var(--phoson-hairline)] px-3 py-2.5">
+    <li className="min-w-0 rounded-md border border-hairline px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
@@ -312,7 +314,7 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
               onNotice(`${next.name} offers ${toolCount(next.tools.length)}.`)
             }, 'Could not refresh the server.')}
           >
-            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            {busy ? <Spinner /> : <RefreshCw />}
           </Button>
           {server.signed_in && (
             <Button variant="ghost" size="sm" className="h-7 text-xs" aria-expanded={signingIn} onClick={() => setSigningIn(value => !value)}>
@@ -330,13 +332,13 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
       {server.tools.length > 0 && (
         <ul className="mt-2 flex flex-wrap gap-1" aria-label={`Tools of ${server.name}`}>
           {(all ? server.tools : server.tools.slice(0, TOOLS_SHOWN)).map(tool => (
-            <li key={tool} className="max-w-full truncate rounded-md bg-[var(--phoson-surface-2)] px-1.5 py-0.5 font-mono text-[0.68rem] text-muted-foreground">
+            <li key={tool} className="max-w-full truncate rounded-md bg-[var(--phoson-surface-2)] px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
               {tool}
             </li>
           ))}
           {server.tools.length > TOOLS_SHOWN && (
             <li>
-              <button type="button" className="rounded-md px-1.5 py-0.5 text-[0.68rem] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setAll(value => !value)} aria-expanded={all}>
+              <button type="button" className="rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => setAll(value => !value)} aria-expanded={all}>
                 {all ? 'Show fewer' : `+${server.tools.length - TOOLS_SHOWN} more`}
               </button>
             </li>
@@ -345,7 +347,7 @@ function Server({ server, onChange, onRemove, onNotice, onSignedIn }: {
       )}
       {choosingIcon && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-          <label className="cursor-pointer rounded-md border border-[var(--phoson-hairline)] px-2 py-1 font-medium">
+          <label className="cursor-pointer rounded-md border border-hairline px-2 py-1 font-medium">
             Upload image
             <input
               type="file"
@@ -477,7 +479,7 @@ export function McpPanel({ onNotice, version = 0 }: { onNotice: (message: string
       }
     >
       {servers && servers.length > 0 && (
-        <ul className="mt-4 grid grid-cols-1 gap-2 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connected MCP servers">
+        <ul className="mt-4 grid grid-cols-1 gap-2 border-t border-hairline pt-4" aria-label="Connected MCP servers">
           {servers.map(server => (
             <Server key={server.id} server={server} onSignedIn={signedIn} onChange={replace} onRemove={remove} onNotice={onNotice} />
           ))}

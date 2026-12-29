@@ -42,12 +42,12 @@ export function BrowserLive({ conversationId, steps }: { conversationId: number;
 
   if (!view) return null
   return (
-    <aside aria-label="Agent's browser" className="shrink-0 border-t border-[var(--phoson-hairline)] p-3 lg:w-[28rem] lg:border-t-0 lg:border-l">
+    <aside aria-label="Agent's browser" className="shrink-0 border-t border-hairline p-3 lg:w-[28rem] lg:border-t-0 lg:border-l">
       <div className="mb-2 flex items-center gap-2 text-xs">
         <Globe className="size-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{view.title || 'Browser'}</p>
-          <p className="truncate text-[0.68rem] text-muted-foreground">{view.url}</p>
+          <p className="truncate text-2xs text-muted-foreground">{view.url}</p>
         </div>
         <button type="button" onClick={() => setView(null)} aria-label="Close the browser view" className="text-muted-foreground hover:text-foreground">
           <X className="size-3.5" />
@@ -56,7 +56,7 @@ export function BrowserLive({ conversationId, steps }: { conversationId: number;
       <img
         src={`data:image/jpeg;base64,${view.frames[Math.min(frame, view.frames.length - 1)]}`}
         alt={`The agent's browser on ${view.title || view.url}`}
-        className="mx-auto max-h-[30vh] w-full rounded-md border border-[var(--phoson-hairline)] object-contain lg:max-h-none"
+        className="mx-auto max-h-[30vh] w-full rounded-md border border-hairline object-contain lg:max-h-none"
       />
     </aside>
   )

@@ -31,8 +31,9 @@ describe('ChatPage (development preview)', () => {
     expect(screen.getByLabelText('Message')).toHaveValue('')
   })
 
-  it('notes that Telegram replies stay in the original thread', () => {
+  it('only reads a Telegram thread', () => {
     renderAt('/chat/daily-brief', '/chat/:threadId?', <ChatPage />, PREVIEW)
-    expect(screen.getByText(/Replies go to the original Telegram thread/)).toBeInTheDocument()
+    expect(screen.getByText(/Reply in Telegram/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).not.toBeInTheDocument()
   })
 })

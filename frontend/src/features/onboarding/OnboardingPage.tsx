@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleAlert, ShieldAlert, ShieldCheck, X } from 'lucide-react'
 
 import { PhosonLogo } from '@/components/phoson-logo'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { ApiError, completeSetup, type SetupResult } from '@/lib/api'
 import { PREVIEW_ALLOWED, useSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/ui/spinner'
 
 // Layout and motion follow Phoson-Desktop's features/onboarding.tsx.
 const STEPS = ['Welcome', 'Setup code', 'Account', 'Review'] as const
@@ -59,9 +60,9 @@ function validate(step: number, form: Form): Errors {
 function Note({ title, tone = 'warning', children }: { title: string; tone?: 'warning' | 'danger'; children: ReactNode }) {
   const Icon = tone === 'danger' ? CircleAlert : ShieldAlert
   return (
-    <div className="flex gap-3 rounded-[var(--radius)] border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] p-3.5">
+    <div className="flex gap-3 rounded-[var(--radius)] border border-hairline bg-[var(--phoson-surface-2)] p-3.5">
       <Icon className={cn('mt-0.5 size-4 shrink-0', tone === 'danger' ? 'text-danger' : 'text-warning')} />
-      <div className="min-w-0 text-[0.8125rem]">
+      <div className="min-w-0 text-compact">
         <p className="font-medium">{title}</p>
         <div className="mt-0.5 text-muted-foreground">{children}</div>
       </div>
@@ -207,7 +208,7 @@ export default function OnboardingPage() {
                 key={label}
                 className={cn(
                   'h-1.5 rounded-full transition-all duration-300',
-                  finished || i <= step ? 'w-6 bg-violet' : 'w-4 bg-[var(--dashboard-border)]',
+                  finished || i <= step ? 'w-6 bg-violet' : 'w-4 bg-hairline',
                   !finished && i === step && 'phoson-dot-fill',
                 )}
               />
@@ -237,7 +238,7 @@ export default function OnboardingPage() {
                   {created.display_name} is now the administrator of this Phoson instance. Sign in to start using it.
                 </StepHeading>
                 {(
-                  <dl className={cn(ANIM, 'divide-y divide-[var(--phoson-hairline)] border-y border-[var(--phoson-hairline)] text-sm')} style={at(220)}>
+                  <dl className={cn(ANIM, 'divide-y divide-hairline border-y border-hairline text-sm')} style={at(220)}>
                     <div className="flex justify-between gap-4 py-3">
                       <dt className="text-muted-foreground">Administrator</dt>
                       <dd className="truncate">{created.display_name}</dd>
@@ -282,8 +283,8 @@ export default function OnboardingPage() {
                   The code proves you control the server. It is valid once and expires after the time chosen when it was issued.
                 </StepHeading>
                 <div className={cn(ANIM, 'space-y-3')} style={at(220)}>
-                  <p className="text-[0.8125rem] text-muted-foreground">Run this command on the server to print a new code:</p>
-                  <pre className="overflow-x-auto rounded-[var(--radius)] border border-[var(--phoson-hairline)] bg-[var(--phoson-surface-2)] px-3.5 py-2.5 font-mono text-xs">
+                  <p className="text-compact text-muted-foreground">Run this command on the server to print a new code:</p>
+                  <pre className="overflow-x-auto rounded-[var(--radius)] border border-hairline bg-[var(--phoson-surface-2)] px-3.5 py-2.5 font-mono text-xs">
                     {SETUP_CODE_COMMAND}
                   </pre>
                 </div>
@@ -329,7 +330,7 @@ export default function OnboardingPage() {
             {!finished && step === 3 && (
               <div className="max-w-xl space-y-8">
                 <StepHeading title="Review and create">Check the details below. The setup code is used up when the account is created.</StepHeading>
-                <dl className={cn(ANIM, 'divide-y divide-[var(--phoson-hairline)] border-y border-[var(--phoson-hairline)] text-sm')} style={at(220)}>
+                <dl className={cn(ANIM, 'divide-y divide-hairline border-y border-hairline text-sm')} style={at(220)}>
                   {[
                     ['Administrator', form.display_name.trim()],
                     ['Email', form.email.trim()],
@@ -355,7 +356,7 @@ export default function OnboardingPage() {
         </main>
 
         {/* ── Footer ─────────────────────────────────────────────────── */}
-        <footer className="flex items-center justify-between border-t border-[var(--dashboard-border)] pt-5">
+        <footer className="flex items-center justify-between border-t border-hairline pt-5">
           {finished ? (
             <span className="text-xs text-muted-foreground">Self-hosted administrator setup</span>
           ) : step > 0 ? (
@@ -381,7 +382,7 @@ export default function OnboardingPage() {
             </Button>
           ) : (
             <Button type="submit" disabled={submitting}>
-              {submitting && <Loader2 className="animate-spin" />}
+              {submitting && <Spinner />}
               {submitting ? 'Creating account…' : 'Create administrator'}
             </Button>
           )}
