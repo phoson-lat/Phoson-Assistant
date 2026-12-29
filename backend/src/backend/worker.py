@@ -20,7 +20,7 @@ from backend import proactivity, safety, suggestions
 from backend.events import pipeline
 from backend.github import tunnel
 from backend.infrastructure.database.session import SessionLocal
-from backend.agents.memory import read_memory
+from backend.agents.memory import read_memory, topics as memory_topics
 from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
@@ -172,7 +172,9 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
-        agent = _profile(owner, memory=read_memory(session, owner.id).content)
+        agent = _profile(owner, memory=read_memory(session, owner.id).content,
+                             topics=tuple((item.name, item.content.strip().split("\n", 1)[0].lstrip("# "))
+                                          for item in memory_topics(session, owner.id)))
         agent_id = owner.id
         tool_policies = user_policies(session, user_id)
         task_instructions = delegated.instructions if delegated else ""
@@ -236,8 +238,9 @@ def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection,
     return row[0], row[1], row[2]
 
 
-def _profile(agent, memory: str = "") -> AgentProfile:
-    return AgentProfile(name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals, memory=memory)
+def _profile(agent, memory: str = "", topics: tuple[tuple[str, str], ...] = ()) -> AgentProfile:
+    return AgentProfile(name=agent.name, role=agent.role, instructions=agent.instructions, goals=agent.goals, memory=memory,
+                        topics=topics)
 
 
 def _stage_attachments(attachments: list[MessageAttachment]) -> set[int]:

@@ -10,6 +10,7 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   sandbox_exec: { verb: 'running command', icon: SquareTerminal },
   create_task: { verb: 'creating task', icon: ListPlus },
   create_agent: { verb: 'creating agent', icon: Bot },
+  read_memory: { verb: 'recalling', icon: BookOpen },
   update_memory: { verb: 'updating memory', icon: BookOpen },
   load_skill: { verb: 'reading a skill', icon: BookOpen },
   propose_skill: { verb: 'writing a skill', icon: Pencil },

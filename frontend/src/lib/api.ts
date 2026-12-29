@@ -478,6 +478,20 @@ export const getAgentMemory = (agentId: number, signal?: AbortSignal) => request
 export const saveAgentMemory = (agentId: number, content: string, version: number) =>
   request<AgentMemory>(`/agents/${agentId}/memory`, { method: 'PUT', body: JSON.stringify({ content, version }) })
 
+export type MemoryTopic = { name: string; content: string; version: number; updated_at: string; limit: number }
+export type MemoryChange = { id: number; topic: string | null; before: string; after: string; author: 'agent' | 'user'; created_at: string }
+
+export const getMemoryTopics = (agentId: number, signal?: AbortSignal) => request<MemoryTopic[]>(`/agents/${agentId}/memory/topics`, { signal })
+
+/** `version` 0 creates the topic; empty content deletes it. */
+export const saveMemoryTopic = (agentId: number, name: string, content: string, version: number) =>
+  request<MemoryTopic[]>(`/agents/${agentId}/memory/topics`, { method: 'PUT', body: JSON.stringify({ name, content, version }) })
+
+export const getMemoryHistory = (agentId: number, signal?: AbortSignal) => request<MemoryChange[]>(`/agents/${agentId}/memory/history`, { signal })
+
+export const undoMemoryChange = (agentId: number, changeId: number) =>
+  request<null>(`/agents/${agentId}/memory/history/${changeId}/undo`, { method: 'POST' })
+
 /* Delegated tasks */
 
 export type TaskTriggerKind = 'manual' | 'schedule' | 'once' | 'webhook' | 'github'

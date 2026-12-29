@@ -160,6 +160,26 @@ describe('AgentsPage', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ content: 'Repo uses pnpm 10.', version: 3 })
   })
 
+  it('opens a topic and undoes a change', async () => {
+    const memory = { content: 'Repo uses pnpm.', version: 3, updated_at: at, limit: 12000 }
+    const fetchMock = mockServer({
+      'GET /api/agents': { status: 200, body: [primary, writer] },
+      'GET /api/agents/3/memory': { status: 200, body: memory },
+      'GET /api/agents/3/memory/topics': { status: 200, body: [{ name: 'Atlas', content: 'Ships Fridays.', version: 1, updated_at: at, limit: 8000 }] },
+      'GET /api/agents/3/memory/history': { status: 200, body: [{ id: 7, topic: 'Atlas', before: '', after: 'Ships Fridays.', author: 'agent', created_at: at }] },
+      'POST /api/agents/3/memory/history/7/undo': { status: 200, body: {} },
+      'PUT /api/agents/3/memory': { status: 200, body: { ...memory, content: 'Repo uses pnpm 10.', version: 4 } },
+    })
+    renderAt('/agents', '/agents', <AgentsPage />)
+    await screen.findByRole('listitem', { name: 'Writer' })
+    fireEvent.click(screen.getByRole('button', { name: 'Memory of Writer' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Atlas' }))
+    expect(screen.getByLabelText('Topic notes')).toHaveValue('Ships Fridays.')
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/memory/history/7/undo'))).toBe(true))
+  })
+
   it('offers to reload when the agent changed its memory meanwhile', async () => {
     let version = 1
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
