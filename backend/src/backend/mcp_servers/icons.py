@@ -8,6 +8,8 @@ import base64
 import binascii
 import ipaddress
 import socket
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -18,20 +20,39 @@ MAX_ICON = 100_000
 MAX_PAGE = 200_000
 TIMEOUT = 5.0
 MAX_REDIRECTS = 3
+# For the whole search: connecting or signing in waits for it.
+BUDGET = 8.0
+_searches = ThreadPoolExecutor(max_workers=4, thread_name_prefix="favicon")
 
 
 def _sniff(data: bytes) -> str | None:
     """The type of an image, from its bytes: what a server calls it does not count."""
-    for start, kind in ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"\x00\x00\x01\x00", "x-icon")):
-        if data.startswith(start):
-            return kind
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+    # The start and the end of each format, so a cut or empty file is not taken.
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR" and b"IEND" in data[-12:]:
+        return "png"
+    if data.startswith(b"\xff\xd8\xff") and data.rstrip(b"\0").endswith(b"\xff\xd9"):
+        return "jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")) and data.rstrip(b"\0").endswith(b";"):
+        return "gif"
+    if data.startswith(b"\x00\x00\x01\x00") and _whole_icon(data):
+        return "x-icon"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 8 + int.from_bytes(data[4:8], "little"):
         return "webp"
     head = data[:1000].lstrip().lower()
     # Shown only as an image, where an SVG runs no script.
-    if head.startswith(b"<svg") or (head.startswith((b"<?xml", b"<!--")) and b"<svg" in head):
+    if (head.startswith(b"<svg") or (head.startswith((b"<?xml", b"<!--")) and b"<svg" in head)) and (
+            b"</svg>" in data[-1000:].lower() or data.rstrip().endswith(b"/>")):
         return "svg+xml"
     return None
+
+
+def _whole_icon(data: bytes) -> bool:
+    """Whether every picture an ICO file lists is inside it."""
+    count = int.from_bytes(data[4:6], "little")
+    entries = [data[6 + 16 * n:22 + 16 * n] for n in range(count)]
+    return count > 0 and all(
+        len(entry) == 16 and 0 < int.from_bytes(entry[8:12], "little") <= len(data) - int.from_bytes(entry[12:16], "little")
+        for entry in entries)
 
 
 def data_url(data: bytes) -> str | None:
@@ -77,10 +98,12 @@ def _open(url: str, parts, address):
             yield response
 
 
-def _get(url: str, limit: int, public: bool) -> tuple[bytes, str]:
+def _get(url: str, limit: int, public: bool, deadline: float = float("inf")) -> tuple[bytes, str]:
     """(body, final address), or empty. A public server's icon never comes from a private address."""
     try:
         for _ in range(MAX_REDIRECTS + 1):
+            if time.monotonic() > deadline:
+                break
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
                 break
@@ -96,10 +119,12 @@ def _get(url: str, limit: int, public: bool) -> tuple[bytes, str]:
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     data += chunk
+                    if time.monotonic() > deadline:
+                        return b"", url
                     if len(data) > limit:
                         break
                 return bytes(data), url
-    except (httpx.HTTPError, OSError, ValueError, UnicodeError):
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
         pass
     return b"", url
 
@@ -115,15 +140,18 @@ class _Links(HTMLParser):
             self.found.append(values["href"])
 
 
-def _of_site(origin: str, public: bool) -> str | None:
-    page, address = _get(origin + "/", MAX_PAGE, public)
+def _of_site(origin: str, public: bool, deadline: float) -> str | None:
+    page, address = _get(origin + "/", MAX_PAGE, public, deadline)
     links = _Links()
     links.feed(page[:MAX_PAGE].decode("utf-8", "replace"))
     for href in [*links.found[:3], "/favicon.ico"]:
-        url = urljoin(address, href)
+        try:
+            url = urljoin(address, href)
+        except ValueError:
+            continue
         if url.startswith("data:"):
             continue
-        data, _ = _get(url, MAX_ICON, public)
+        data, _ = _get(url, MAX_ICON, public, deadline)
         icon = data_url(data)
         if icon:
             return icon
@@ -131,7 +159,17 @@ def _of_site(origin: str, public: bool) -> str | None:
 
 
 def find(server_url: str) -> str | None:
-    """The favicon of the server's site; None when there is none to be had."""
+    """The favicon of the server's site; None when there is none to be had in time."""
+    search = _searches.submit(_search, server_url, time.monotonic() + BUDGET)
+    try:
+        # The wait covers what the deadline cannot interrupt, such as a slow name lookup.
+        return search.result(timeout=BUDGET)
+    except TimeoutError:
+        search.cancel()
+        return None
+
+
+def _search(server_url: str, deadline: float) -> str | None:
     try:
         parts = urlsplit(server_url)
         host = parts.hostname or ""
@@ -143,4 +181,4 @@ def find(server_url: str) -> str | None:
     name, _, parent = host.partition(".")
     if name in ("mcp", "api") and "." in parent:
         origins.append(f"{parts.scheme}://{parent}")
-    return next((icon for icon in (_of_site(origin, public) for origin in origins) if icon), None)
+    return next((icon for icon in (_of_site(origin, public, deadline) for origin in origins) if icon), None)

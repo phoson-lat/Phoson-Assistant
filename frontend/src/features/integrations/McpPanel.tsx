@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ApiError, completeOAuth, connectMcpServer, disconnectMcpServer, fetchMcpServerIcon, setMcpServerIcon, listMcpServers, refreshMcpServer, setMcpServerEnabled, startMcpSignIn, type McpConnection, type McpServer, type McpTransport } from '@/lib/api'
-import { readIcon, rememberServerIcons } from '@/lib/mcp-icons'
+import { readIcon, rememberServerIcon, rememberServerIcons } from '@/lib/mcp-icons'
 import { IntegrationCard } from './IntegrationCard'
 import { readReturn, returnAddress } from './oauth'
 
@@ -431,23 +431,35 @@ export function McpPanel({ onNotice, version = 0 }: { onNotice: (message: string
     const controller = new AbortController()
     listMcpServers(controller.signal)
       // Servers added by signing in are shown on their own cards.
-      .then(found => setServers(current => [
-        ...found.filter(server => !server.integration),
-        // One connected from a link before this answered is not in it.
-        ...(current ?? []).filter(server => !found.some(item => item.id === server.id)),
-      ]))
+      .then(found => {
+        // Aborted means a newer change; the chat shows the same icons, integrations' too.
+        if (controller.signal.aborted) return
+        rememberServerIcons(found)
+        setServers(current => [
+          ...found.filter(server => !server.integration),
+          // One connected from a link before this answered is not in it.
+          ...(current ?? []).filter(server => !found.some(item => item.id === server.id)),
+        ])
+      })
       .catch(caught => {
         if (!controller.signal.aborted) setError(errorText(caught, 'Could not load MCP servers.'))
       })
     return () => controller.abort()
   }, [version, reloads])
 
-  // The chat shows the same icons.
-  useEffect(() => {
-    if (servers) rememberServerIcons(servers)
-  }, [servers])
+  function replace(next: McpServer) {
+    const before = servers?.find(item => item.id === next.id)
+    rememberServerIcon(next)
+    setServers(current => current?.map(item => (item.id === next.id ? next : item)) ?? [next])
+    // A list asked for before this change would bring the old icon back: ask again.
+    if (before && before.icon !== next.icon) setReloads(count => count + 1)
+  }
 
-  const replace = (next: McpServer) => setServers(current => current?.map(item => (item.id === next.id ? next : item)) ?? [next])
+  function remove(id: number) {
+    const gone = servers?.find(item => item.id === id)
+    if (gone) rememberServerIcon({ name: gone.name, icon: null })
+    setServers(current => current?.filter(item => item.id !== id) ?? null)
+  }
 
   return (
     <IntegrationCard
@@ -467,7 +479,7 @@ export function McpPanel({ onNotice, version = 0 }: { onNotice: (message: string
       {servers && servers.length > 0 && (
         <ul className="mt-4 grid grid-cols-1 gap-2 border-t border-[var(--phoson-hairline)] pt-4" aria-label="Connected MCP servers">
           {servers.map(server => (
-            <Server key={server.id} server={server} onSignedIn={signedIn} onChange={replace} onRemove={id => setServers(current => current?.filter(item => item.id !== id) ?? null)} onNotice={onNotice} />
+            <Server key={server.id} server={server} onSignedIn={signedIn} onChange={replace} onRemove={remove} onNotice={onNotice} />
           ))}
         </ul>
       )}

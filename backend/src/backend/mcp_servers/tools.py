@@ -39,9 +39,42 @@ def tool_name(server: str, remote: str) -> str:
     return name
 
 
+# Keys whose values are data, or names the server chose, rather than schemas.
+_DATA = {"enum", "const", "default", "examples", "required"}
+_NAMED = {"properties", "$defs", "definitions", "dependentSchemas"}
+
+
+def _without_patterns(schema):
+    """The schema with no regular expressions.
+
+    Each provider reads its own dialect and rejects the whole request over one it cannot, and the
+    server checks what it receives anyway.
+    """
+    if isinstance(schema, list):
+        return [_without_patterns(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    cleaned = {}
+    for key, value in schema.items():
+        if key == "pattern" and isinstance(value, str):
+            continue
+        if key == "patternProperties":
+            continue
+        if key in _DATA:
+            cleaned[key] = value
+        elif key in _NAMED and isinstance(value, dict):
+            cleaned[key] = {name: _without_patterns(item) for name, item in value.items()}
+        else:
+            cleaned[key] = _without_patterns(value)
+    # Without the patterns, nothing says which other names are allowed.
+    if "patternProperties" in schema and cleaned.get("additionalProperties") is False:
+        del cleaned["additionalProperties"]
+    return cleaned
+
+
 def parameters(schema) -> dict:
     """An input schema shaped as model providers require: one bad tool fails the whole request."""
-    cleaned = {key: value for key, value in (schema if isinstance(schema, dict) else {}).items() if key != "$schema"}
+    cleaned = _without_patterns({key: value for key, value in (schema if isinstance(schema, dict) else {}).items() if key != "$schema"})
     cleaned["type"] = "object"
     properties = cleaned.get("properties")
     if not isinstance(properties, dict):

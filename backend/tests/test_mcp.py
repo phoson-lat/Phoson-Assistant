@@ -45,6 +45,19 @@ class NameAndPolicyTests(unittest.TestCase):
         self.assertEqual(len(long), 64)
         self.assertNotEqual(long, tool_name("linear", "x" * 99))
 
+    def test_regular_expressions_are_not_sent_to_the_model(self):
+        bad = r"^[a-zA-Z0-9@#%^&()_+\-=[\]{}|;:,.<>?~`]$"
+        cleaned = parameters({"type": "object", "properties": {
+            "password": {"type": "string", "pattern": bad},
+            # A property that happens to be called pattern stays.
+            "pattern": {"type": "string", "default": "a"},
+            "tags": {"type": "array", "items": {"anyOf": [{"type": "string", "pattern": bad}]}},
+            "env": {"type": "object", "patternProperties": {"^X": {}}, "additionalProperties": False},
+        }})
+        self.assertEqual(cleaned["properties"], {
+            "password": {"type": "string"}, "pattern": {"type": "string", "default": "a"},
+            "tags": {"type": "array", "items": {"anyOf": [{"type": "string"}]}}, "env": {"type": "object"}})
+
     def test_a_malformed_schema_is_tidied(self):
         cleaned = parameters({"type": "array", "required": [{}, "a", "missing"], "properties": {"a": {}}})
         self.assertEqual(cleaned, {"type": "object", "properties": {"a": {}}, "required": ["a"]})
