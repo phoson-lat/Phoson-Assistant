@@ -67,6 +67,13 @@ export function SafetySection() {
           onChange={paused => void pause.run(async () => setSaved(await saveSafety({ paused }))).catch(() => {})}
         />
         {pause.error && <p role="alert" className="text-xs text-danger">{pause.error}</p>}
+        <ToggleRow
+          id="safety-learn"
+          label="Learn from conversations"
+          hint="When you are quiet for a while, your agent keeps what is worth remembering, and tidies it at night. Undo any change from its memory."
+          checked={saved.learn ?? true}
+          onChange={learn => void pause.run(async () => setSaved(await saveSafety({ learn }))).catch(() => {})}
+        />
       </SettingsCard>
       <SettingsCard
         title="Monthly spending limit"

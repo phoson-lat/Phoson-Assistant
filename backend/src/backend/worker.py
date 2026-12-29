@@ -24,7 +24,7 @@ from backend.agents.memory import read_memory, topics as memory_topics
 from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
-from backend import browser_live
+from backend import browser_live, memory_learning
 from backend.api.attachments import attachments_dir, safe_filename
 from backend.integrations.engine.sandbox_tools import (
     IMAGE_TYPES, MAX_SHARED_BYTES, SHARING_TOOLS, SandboxClient, new_client, sandbox_settings, shared_path,
@@ -168,7 +168,10 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
         if row is None:
             raise RuntimeError("Task is no longer claimed by this worker")
         conversation_id, user_id, payload = row
-        read_only = (payload or {}).get("trigger") in proactivity.TRIGGERS
+        trigger = (payload or {}).get("trigger")
+        read_only = trigger in proactivity.TRIGGERS
+        memory_only = trigger in memory_learning.TRIGGERS
+        memory_author = memory_learning.TIDY_AUTHOR if trigger == memory_learning.TIDY else "agent"
         delegated = session.scalar(select(DelegatedTask).where(DelegatedTask.conversation_id == conversation_id))
         # A task runs as the agent that owns it; any other conversation is the user's chat with the primary agent.
         owner = delegated.agent if delegated else ensure_primary_agent(session, user_id)
@@ -198,8 +201,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                             base_url=_safe_url(base_url, provider), account_id=tokens.account_id, context=context,
                             agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                             user_id=user_id, conversation_id=conversation_id,
-                            allow_task_creation=delegated is None, read_only=read_only, tool_policies=tool_policies,
-                            reasoning_effort=reasoning_effort)
+                            allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
+                            memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
     api_key = ""
     if encrypted:
         key = os.getenv("PHOSON_CREDENTIAL_KEY")
@@ -215,8 +218,8 @@ def _task_engine_config(task_id: int, token: str) -> EngineConfig | None:
                         base_url=_safe_url(base_url, provider), context=context,
                         agent=agent, task_instructions=task_instructions, team=team, agent_id=agent_id,
                         user_id=user_id, conversation_id=conversation_id,
-                        allow_task_creation=delegated is None, read_only=read_only, tool_policies=tool_policies,
-                        reasoning_effort=reasoning_effort)
+                        allow_task_creation=delegated is None, read_only=read_only, memory_only=memory_only,
+                        memory_author=memory_author, tool_policies=tool_policies, reasoning_effort=reasoning_effort)
 
 
 def _agent_model(session, owner, user_id: int) -> tuple[str, ProviderConnection, str | None]:
@@ -288,7 +291,7 @@ def _history(task_id: int, token: str) -> tuple[int, list[dict]] | None:
             Message.conversation_id == task.conversation_id,
             Message.id <= boundary.id,
         ).order_by(Message.id)).all()
-        if task.payload.get("trigger") in proactivity.TRIGGERS:
+        if task.payload.get("trigger") in (*proactivity.TRIGGERS, *memory_learning.TRIGGERS):
             # A background check stands alone: its prompt says what was already told.
             messages = [boundary]
         attachments = session.scalars(select(MessageAttachment).where(
@@ -729,10 +732,17 @@ def _fail(task_id: int, token: str, error: BaseException, *, reason: str = "erro
 def _blocked(task_id: int, token: str) -> str | None:
     """Why this run may not start: the user paused their agents or reached their limit."""
     with SessionLocal.begin() as session:
-        user_id = session.scalar(select(Conversation.user_id).join(
+        row = session.execute(select(Conversation.user_id, WorkerTask.payload).join(
             WorkerTask, WorkerTask.conversation_id == Conversation.id
-        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token))
-        return None if user_id is None else safety.blocked_reason(session, user_id)
+        ).where(WorkerTask.id == task_id, WorkerTask.claim_token == token)).one_or_none()
+        if row is None:
+            return None
+        user_id, payload = row
+        if (payload or {}).get("trigger") in memory_learning.TRIGGERS:
+            learning = memory_learning.blocked_reason(session, user_id)
+            if learning:
+                return learning
+        return safety.blocked_reason(session, user_id)
 
 
 SCHEDULER_BATCH = 20
@@ -1055,6 +1065,12 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 logger.info("Enqueued background checks count=%s", checks)
         except Exception:
             logger.exception("Background check tick failed")
+        try:
+            learning = await asyncio.to_thread(memory_learning.enqueue_due, SessionLocal)
+            if learning:
+                logger.info("Enqueued memory reviews count=%s", learning)
+        except Exception:
+            logger.exception("Memory review tick failed")
         try:
             worked = await process_one(timeout=timeout)
             wait = poll_interval
