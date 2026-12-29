@@ -2,6 +2,11 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Watch the agent's browser while it works: a view beside the chat shows each step, with what it is about to click or type marked.
+
 ## [0.1.20] - 2026-12-28
 
 ### Added

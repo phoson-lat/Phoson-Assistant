@@ -13,6 +13,7 @@ import { useConversations } from '@/lib/conversations'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import type { ChatMessage } from '@/lib/sample-data'
 import { ThinkingIndicator } from '@/components/thinking-indicator'
+import { BrowserLive, browserSteps } from './BrowserLive'
 import { Composer, Message, TurnError, Welcome } from './chat-ui'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningEffortPicker } from './ReasoningEffortPicker'
@@ -277,38 +278,41 @@ function Conversation({ id }: { id: number }) {
     <div className="flex h-full min-h-0 flex-col" aria-labelledby="page-title" role="region">
       <PageHeader titleId="page-title" title={title} actions={<DeleteConversationButton id={id} title={title} busy={pending !== null} />} />
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
-          {load === 'loading' && (
-            <p role="status" className="text-center text-xs text-muted-foreground">
-              Loading conversation…
-            </p>
-          )}
-          {load === 'error' && (
-            <div role="alert" className="flex flex-col items-center gap-3 text-center text-xs">
-              <p className="text-danger">{loadError}</p>
-              <Button variant="outline" size="sm" onClick={reload}>
-                <RotateCw />
-                Try again
-              </Button>
-            </div>
-          )}
-          {messages.map((message, i) => {
-            const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-            return (
-              <ReplyFilesProvider key={message.id} files={messageFiles.get(message.id) ?? NO_FILES}>
-                <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div ref={contentRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {load === 'loading' && (
+              <p role="status" className="text-center text-xs text-muted-foreground">
+                Loading conversation…
+              </p>
+            )}
+            {load === 'error' && (
+              <div role="alert" className="flex flex-col items-center gap-3 text-center text-xs">
+                <p className="text-danger">{loadError}</p>
+                <Button variant="outline" size="sm" onClick={reload}>
+                  <RotateCw />
+                  Try again
+                </Button>
+              </div>
+            )}
+            {messages.map((message, i) => {
+              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+              return (
+                <ReplyFilesProvider key={message.id} files={messageFiles.get(message.id) ?? NO_FILES}>
+                  <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+                </ReplyFilesProvider>
+              )
+            })}
+            {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
+            {pending && (
+              <ReplyFilesProvider files={files} waiting>
+                <PendingReplyView reply={pending} />
               </ReplyFilesProvider>
-            )
-          })}
-          {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
-          {pending && (
-            <ReplyFilesProvider files={files} waiting>
-              <PendingReplyView reply={pending} />
-            </ReplyFilesProvider>
-          )}
-          {failure && <TurnError message={failure} />}
+            )}
+            {failure && <TurnError message={failure} />}
+          </div>
         </div>
+        <BrowserLive conversationId={id} steps={browserSteps(pending?.parts)} />
       </div>
 
       {notice && (

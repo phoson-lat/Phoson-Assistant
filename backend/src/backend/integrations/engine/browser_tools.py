@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Callable
 
 from phoson_agent import AgentTool
 
 from backend.integrations.engine.sandbox_tools import SandboxClient
+
+logger = logging.getLogger(__name__)
 
 BROWSER = "browser"
 BROWSER_INTERACT = "browser_interact"
 BROWSER_VIDEO = "browser_video"
 
 
-def browser_tools(sandbox: SandboxClient, script: str, session: str) -> list[AgentTool]:
-    """`session` keeps each conversation's pages apart."""
+def browser_tools(sandbox: SandboxClient, script: str, session: str,
+                  on_step: Callable[..., None] | None = None) -> list[AgentTool]:
+    """`session` keeps each conversation's pages apart; `on_step` shows the user what was done."""
 
     def run(request: dict) -> str:
         answer = sandbox.execute(["python3", script], timeout=120, stdin=json.dumps({**request, "session": session}))
@@ -23,6 +28,13 @@ def browser_tools(sandbox: SandboxClient, script: str, session: str) -> list[Age
             raise RuntimeError("The browser did not answer") from None
         if "error" in result:
             raise RuntimeError(result["error"])
+        # For the user's eyes: the model gets the page's text, not the captures.
+        frames = result.pop("live", None)
+        if frames and on_step is not None:
+            try:
+                on_step(frames=frames, url=result["url"], title=result["title"])
+            except OSError:
+                logger.warning("Could not save the browser's live view", exc_info=True)
         if "elements" not in result:
             return json.dumps(result)
         elements = "\n".join(result["elements"]) or "none"

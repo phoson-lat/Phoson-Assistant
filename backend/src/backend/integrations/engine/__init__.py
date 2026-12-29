@@ -7,6 +7,7 @@ interface to callers; it does not start workers or configure application state.
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import logging
 import os
@@ -24,6 +25,7 @@ from phoson_llm import build_chat
 from phoson_llm.schemas.inputs import REASONING_EFFORTS, Message, ModelConfig
 
 from backend.agents.system_prompt import SYSTEM_PROMPT
+from backend import browser_live
 from backend.integrations.engine.browser_tools import browser_tools
 from backend.integrations.engine.sandbox_tools import (
     ROOT_PROMPT, SANDBOX_OFFLINE_PROMPT, SANDBOX_ONLINE_PROMPT, SANDBOX_PROMPT, SANDBOX_TOOL_NAMES, SandboxClient, build_sandbox_tools, new_client, sandbox_settings, web_tools,
@@ -264,7 +266,8 @@ def _browser_tools(config) -> list[AgentTool]:
     if not isinstance(script, str):
         client.close()
         return []
-    return browser_tools(sandbox, script, f"c{config.conversation_id}")
+    return browser_tools(sandbox, script, f"c{config.conversation_id}",
+                         on_step=functools.partial(browser_live.save, config.conversation_id))
 
 
 class EngineRuntime:
