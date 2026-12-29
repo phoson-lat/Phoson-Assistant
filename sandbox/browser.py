@@ -10,6 +10,7 @@ is not public, redirects and WebSockets included.
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import ipaddress
 import json
@@ -38,6 +39,8 @@ MAX_SESSIONS = 3
 MAX_FRAMES = 150
 MAX_TEXT = 6000
 MAX_ELEMENTS = 80
+# The captures sent back for the user to watch; the sandbox cuts a longer answer.
+MAX_LIVE = 200_000
 # How long each captured step stays on screen in the video.
 FRAME_SECONDS = 1.4
 
@@ -226,6 +229,8 @@ class Session:
         self.frames = len(list(self.folder.glob("frame-*.jpg")))
         self.listed: dict[int, tuple[object, str]] = {}
         self.used = time.monotonic()
+        # What this call captured.
+        self.new: list[Path] = []
         # A link that opens a new tab moves the session to it.
         self.context.on("page", lambda page: setattr(self, "page", page))
 
@@ -241,7 +246,9 @@ class Session:
             return
         try:
             self.page.evaluate(OVERLAY_JS, [caption[:160], ref])
-            self.page.screenshot(path=str(self.folder / f"frame-{self.frames:04d}.jpg"), type="jpeg", quality=70)
+            frame = self.folder / f"frame-{self.frames:04d}.jpg"
+            self.page.screenshot(path=str(frame), type="jpeg", quality=60)
+            self.new.append(frame)
             self.frames += 1
         except Exception:  # noqa: BLE001 - the video misses a frame, the work goes on
             pass
@@ -285,7 +292,22 @@ class Session:
             self.page = open_pages[-1] if open_pages else self.context.new_page()
             self.listed = {}
 
+    def live(self) -> list[str]:
+        """This call's captures as base64, oldest first; the newest are kept when not all fit."""
+        kept, size = [], 0
+        for frame in reversed(self.new):
+            try:
+                data = base64.b64encode(frame.read_bytes()).decode("ascii")
+            except OSError:
+                continue
+            size += len(data)
+            if size > MAX_LIVE:
+                break
+            kept.append(data)
+        return kept[::-1]
+
     def act(self, request: dict) -> dict:
+        self.new = []
         action = request.get("action")
         self.current_page()
         if action == "open":
@@ -331,7 +353,7 @@ class Session:
             return self.describe(max(0, offset) if isinstance(offset, int) else 0)
         else:
             raise ValueError("Unknown action")
-        return self.describe()
+        return {**self.describe(), "live": self.live()}
 
     def close(self) -> None:
         self.context.close()

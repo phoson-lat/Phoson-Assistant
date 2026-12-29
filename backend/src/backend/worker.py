@@ -24,6 +24,7 @@ from backend.agents.memory import read_memory, topics as memory_topics
 from backend.worker_status import FINISHED
 from backend.agents.service import ensure_primary_agent, list_agents
 from backend.integrations.engine import AgentProfile, EngineConfig, EngineRuntime
+from backend import browser_live
 from backend.api.attachments import attachments_dir, safe_filename
 from backend.integrations.engine.sandbox_tools import (
     IMAGE_TYPES, MAX_SHARED_BYTES, SHARING_TOOLS, SandboxClient, new_client, sandbox_settings, shared_path,
@@ -1038,6 +1039,10 @@ async def run_worker(*, poll_interval: float = 1.0, timeout: int = DEFAULT_RUN_T
                 await asyncio.to_thread(_erase_old_event_bodies)
             except Exception:
                 logger.exception("Could not erase old event bodies")
+            try:
+                await asyncio.to_thread(browser_live.sweep)
+            except Exception:
+                logger.exception("Could not remove old browser views")
         try:
             scheduled = await asyncio.to_thread(enqueue_due_tasks)
             if scheduled:

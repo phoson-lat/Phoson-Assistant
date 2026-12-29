@@ -26,4 +26,10 @@ describe('SafetySection', () => {
     const sent = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([, init]) => JSON.parse(String(init?.body)))
     expect(sent).toEqual([{ paused: true }, { monthly_limit_usd: 20 }])
   })
+
+  it('warns when commands run on the server itself', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...SAVED, commands: 'host' }), { headers: { 'Content-Type': 'application/json' } })))
+    render(<MemoryRouter><SafetySection /></MemoryRouter>)
+    expect(await screen.findByRole('note')).toHaveTextContent('directly on this server')
+  })
 })

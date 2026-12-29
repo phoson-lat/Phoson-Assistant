@@ -90,6 +90,12 @@ def test_the_user_edits_topics_without_overwriting_newer_ones(world):
         agents.put_memory_topic(agent_id, MemoryTopicUpdate(name="people", content="x", version=0), user)
     assert stale.value.status_code == 409
     assert agents.put_memory_topic(agent_id, MemoryTopicUpdate(name="People", content="", version=topic.version), user) == []
+    # A topic made again does not take the deleted one's version, so the old edit is still refused.
+    [again] = agents.put_memory_topic(agent_id, MemoryTopicUpdate(name="People", content="Bea", version=0), user)
+    assert again.version != topic.version
+    with pytest.raises(HTTPException) as old:
+        agents.put_memory_topic(agent_id, MemoryTopicUpdate(name="People", content="x", version=topic.version), user)
+    assert old.value.status_code == 409
 
 
 def test_only_the_latest_changes_are_kept(world, monkeypatch):

@@ -110,15 +110,19 @@ def write(session: Session, agent_id: int, topic: str | None, change, *, author:
             if not after:
                 session.delete(row)
             elif row:
-                row.content, row.version = after, row.version + 1
+                row.content = after
             else:
                 if len(topics(session, agent_id)) >= MAX_TOPICS:
                     raise ValueError(f"There are already {MAX_TOPICS} topics; add to one of them")
                 session.add(MemoryTopic(agent_id=agent_id, name=name, content=after))
         topic = name
     if after != before:
-        session.add(MemoryRevision(agent_id=agent_id, topic=topic, before=before, after=after, author=author))
+        revision = MemoryRevision(agent_id=agent_id, topic=topic, before=before, after=after, author=author)
+        session.add(revision)
         session.flush()
+        if topic is not None and after:
+            # Never reused, so an edit of a deleted topic cannot pass for one of its successor.
+            find_topic(session, agent_id, topic).version = revision.id
         kept = select(MemoryRevision.id).where(MemoryRevision.agent_id == agent_id).order_by(MemoryRevision.id.desc()).limit(KEEP_REVISIONS)
         session.execute(delete(MemoryRevision).where(MemoryRevision.agent_id == agent_id, MemoryRevision.id.not_in(kept)))
     return after

@@ -24,6 +24,7 @@ const VERBS: Record<string, { verb: string; icon: LucideIcon }> = {
   connect_service: { verb: 'preparing a connection link', icon: Plug },
   bash: { verb: 'running command', icon: Terminal },
   current_time: { verb: 'checking the time', icon: Clock },
+  discover: { verb: 'looking for tools', icon: Search },
   web_search: { verb: 'searching the web', icon: Search },
   github_repositories: { verb: 'listing repositories', icon: FolderTree },
   github_pull_requests: { verb: 'listing pull requests', icon: GitPullRequest },
