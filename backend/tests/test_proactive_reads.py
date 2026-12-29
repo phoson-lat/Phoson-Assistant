@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -62,9 +63,14 @@ def world(monkeypatch):
 
 
 def test_a_check_reads_only_the_servers_the_user_allowed():
+    allowed = [True]
+
+    async def answer(args, context=None):
+        return "ok"
+
     def tool(name, read_only, background):
         return AgentTool(name=name, description="d", parameters={"type": "object", "properties": {}},
-                         handler=lambda args, context=None: "", metadata={"read_only": read_only, "background": background})
+                         handler=answer, metadata={"read_only": read_only, "background": (lambda: allowed[0]) if background else None})
 
     served = [tool("mcp_a_list", True, True), tool("mcp_a_send", False, True), tool("mcp_b_list", True, False),
               tool("mcp_a_hidden", True, True)]
@@ -76,6 +82,12 @@ def test_a_check_reads_only_the_servers_the_user_allowed():
     names = {item.name for item in built._tools}
     assert "mcp_a_list" in names and not names & {"mcp_a_send", "mcp_b_list", "mcp_a_hidden", "keep_note"}
     assert "close_note" in names
+    # Taken back while the run goes on.
+    [listing] = [item for item in built._tools if item.name == "mcp_a_list"]
+    assert asyncio.run(listing.handler({})) == "ok"
+    allowed[0] = False
+    with pytest.raises(RuntimeError, match="turned off"):
+        asyncio.run(listing.handler({}))
 
 
 def test_saves_which_servers_checks_may_read(world):

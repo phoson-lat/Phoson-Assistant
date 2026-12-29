@@ -14,7 +14,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone as dt_timezone
 from dataclasses import dataclass, field, replace
-from typing import Any, Mapping
+from typing import Callable, Any, Mapping
 
 from phoson_agent import (
     AgentDoneEvent, AgentEngine, AgentErrorEvent, AgentStepDoneEvent, AgentTokenEvent, AgentTool,
@@ -235,6 +235,18 @@ def _read_only(tools: list[AgentTool], policies: Mapping[str, str]) -> list[Agen
             and policies.get(tool.name, default_policy(tool.name)) == "allow"]
 
 
+def _while_allowed(tool: AgentTool, still_allowed: Callable[[], bool]) -> AgentTool:
+    """Asks again at each call: the user may take the permission back while a run goes on."""
+    handler = tool.handler
+
+    async def guarded(args, context=None):
+        if not await asyncio.to_thread(still_allowed):
+            raise RuntimeError("Reading this service in the background was turned off")
+        return await handler(args, context)
+
+    return replace(tool, handler=guarded)
+
+
 def _off_loop(tool: AgentTool) -> AgentTool:
     """Run a synchronous tool handler in a thread.
 
@@ -361,9 +373,11 @@ class EngineRuntime:
         tools = [_off_loop(tool) for tool in tools if policies.get(tool.name) != "deny"]
         if config.read_only:
             # The user let checks read these servers, so their read-only tools need not ask.
-            for tool in tools:
-                if tool.metadata.get("background") and tool.metadata.get("read_only") and policies.get(tool.name) != "deny":
+            for index, tool in enumerate(tools):
+                still_allowed = tool.metadata.get("background")
+                if still_allowed and tool.metadata.get("read_only") and policies.get(tool.name) not in ("allow", "deny"):
                     policies[tool.name] = "allow"
+                    tools[index] = _while_allowed(tool, still_allowed)
             tools = _read_only(tools, policies)
         if config.memory_only:
             from backend.memory_learning import TOOLS

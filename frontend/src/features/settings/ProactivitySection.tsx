@@ -148,7 +148,7 @@ export function ProactivitySection() {
         </div>
       )}
       <p className="text-[0.68rem] text-muted-foreground">
-        Quiet hours in Notifications also apply. Only tools a service marks as read-only are used in the background.
+        Quiet hours in Notifications also apply to checks, not to the brief. Only tools a service marks as read-only are used in the background.
         The daily limit needs a model with a known price.
         {!saved.telegram && ' Link Telegram in Channels to be told there.'}
       </p>

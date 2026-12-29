@@ -109,7 +109,8 @@ def enabled_servers(session: Session, user_id: int) -> list[McpServer]:
 
 
 def _agent_tool(name: str, tool: dict, target: client.Connection, oauth_id: int | None = None,
-                switched_on: Callable[[], bool] | None = None, background: bool = False) -> AgentTool:
+                switched_on: Callable[[], bool] | None = None,
+                background: Callable[[], bool] | None = None) -> AgentTool:
     remote = tool["name"]
 
     async def handler(args, context=None):
@@ -133,6 +134,11 @@ def _switched_on(session_factory: Callable, server_id: int) -> bool:
         return bool(session.scalar(select(McpServer.enabled).where(McpServer.id == server_id)))
 
 
+def _reads_in_background(session_factory: Callable, server_id: int) -> bool:
+    with session_factory() as session:
+        return bool(session.scalar(select(McpServer.background_read).where(McpServer.id == server_id)))
+
+
 def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -> list[AgentTool]:
     """From the tools cached when each server was connected: a run starts without contacting any."""
     if user_id is None:
@@ -150,7 +156,9 @@ def mcp_tools(user_id: int | None, *, session_factory: Callable | None = None) -
             for name, tool in server_tools(record):
                 try:
                     tools.append(_agent_tool(name, tool, target, record.oauth_connection_id,
-                                             partial(_switched_on, session_factory, record.id), record.background_read))
+                                             partial(_switched_on, session_factory, record.id),
+                                             partial(_reads_in_background, session_factory, record.id)
+                                             if record.background_read else None))
                 except Exception:  # noqa: BLE001 - one bad definition must not take the others away
                     logger.warning("Skipping the MCP tool %s", name, exc_info=True)
     return tools
