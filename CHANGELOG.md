@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.21] - 2026-12-28
 
 ### Added
 - Settings → Autonomy & safety warns when agents run commands directly on the server instead of in the sandbox.
