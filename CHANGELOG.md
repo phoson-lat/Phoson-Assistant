@@ -13,6 +13,9 @@ All notable changes to Phoson Assistant are documented in this file.
 - Calendar and Drive now use Google's variant for assistants, which cannot delete events or share files. Reconnect Google to move to it.
 - The setup steps say to mark the OAuth client as used by an AI agent; without it Google rejects the token.
 
+### Fixed
+- With some providers, such as OpenAI, a reply failed when a connected MCP server had a tool with a regular expression they do not accept, such as Dokploy's.
+
 ## [0.1.19] - 2026-12-28
 
 ### Security
