@@ -178,19 +178,32 @@ def task_results(session, bot: TelegramBot) -> list[Outgoing]:
                      order=(task.id, 0, 0)) for task, title, agent_name in rows]
 
 
+def _brief_voice(session, settings: VoiceSettings, task: WorkerTask, text: str) -> tuple:
+    """The morning brief, read aloud when the user asked for that."""
+    if not task.payload.get("speak") or task.status != "done":
+        return ()
+    language = speech.language_of(text, "")
+    if not speech.speaks(language):
+        return ()
+    voice = settings.voice_es if language == "es" else settings.voice_en
+    return language, voice, settings.voice_speed, remote.speaker_of(session, settings)
+
+
 def proactive_notes(session, bot: TelegramBot) -> list[Outgoing]:
     """What the background checks found worth saying; the quiet ones send nothing."""
     key = "proactive:" + WorkerTask.id.cast(TelegramDelivery.key.type)
     tasks = session.scalars(select(WorkerTask).join(Conversation, Conversation.id == WorkerTask.conversation_id)
-                            .where(Conversation.user_id == bot.user_id, WorkerTask.payload["trigger"].astext == proactivity.TRIGGER,
+                            .where(Conversation.user_id == bot.user_id, WorkerTask.payload["trigger"].astext.in_(proactivity.SPOKEN_UP),
                                    WorkerTask.status == "done", WorkerTask.payload["quiet"].astext.is_distinct_from("true"),
                                    _since_linked(bot, WorkerTask.created_at), _not_sent(bot, key))
                             .order_by(WorkerTask.id).limit(BATCH)).all()
     out = []
+    settings = settings_of(session, bot.user_id)
     for task in tasks:
         text = reply_text(session, task)
         if text != NO_TEXT and not proactivity.is_quiet(text):
-            out.append(Outgoing(f"proactive:{task.id}", text, order=(task.id, 0, 0)))
+            out.append(Outgoing(f"proactive:{task.id}", text, order=(task.id, 0, 0),
+                                speak=_brief_voice(session, settings, task, text)))
     return out
 
 

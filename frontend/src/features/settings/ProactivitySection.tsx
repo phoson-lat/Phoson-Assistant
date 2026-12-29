@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ApiError, checkNow, getProactivity, saveProactivity, type Proactivity, type ProactivitySettings } from '@/lib/api'
+import { ApiError, briefNow, checkNow, deleteNote, getProactivity, saveProactivity, type Proactivity, type ProactivitySettings } from '@/lib/api'
 import { relativeTime } from '@/lib/conversations'
 import { Field, SettingsCard, SimpleSelect, ToggleRow, useSave } from './controls'
 
@@ -19,6 +19,10 @@ const settingsOf = (value: Proactivity): ProactivitySettings => ({
   start_hour: value.start_hour,
   end_hour: value.end_hour,
   daily_budget_usd: value.daily_budget_usd,
+  brief_enabled: value.brief_enabled ?? false,
+  brief_hour: value.brief_hour ?? 8,
+  brief_voice: value.brief_voice ?? false,
+  background_sources: value.background_sources ?? [],
 })
 
 export function ProactivitySection() {
@@ -53,12 +57,24 @@ export function ProactivitySection() {
     save.run(async () => show(await saveProactivity(draft!))).catch(() => {})
   }
 
-  async function check() {
+  const reads = draft.background_sources ?? []
+  const toggleSource = (id: number, on: boolean) => change({ background_sources: on ? [...reads, id] : reads.filter(item => item !== id) })
+
+  async function forget(id: number) {
+    try {
+      await deleteNote(id)
+      setSaved(current => current && { ...current, notes: current.notes?.filter(note => note.id !== id) })
+    } catch (cause) {
+      setChecked(cause instanceof ApiError ? cause.message : 'Could not delete the note.')
+    }
+  }
+
+  async function check(brief = false) {
     setChecked('')
     try {
-      const result = await checkNow()
+      const result = await (brief ? briefNow() : checkNow())
       setSaved(result)
-      setChecked('Checking now. You will only hear from your agent if something deserves it.')
+      setChecked(brief ? 'Preparing your brief.' : 'Checking now. You will only hear from your agent if something deserves it.')
     } catch (cause) {
       setChecked(cause instanceof ApiError ? cause.message : 'Could not start the check.')
     }
@@ -100,13 +116,45 @@ export function ProactivitySection() {
           <SimpleSelect label="To" value={String(draft.end_hour)} onChange={value => change({ end_hour: Number(value) })} options={hours(1, 24)} />
         </Field>
       </div>
+      <ToggleRow id="proactive-brief" label="Morning brief" hint="Once a day: meetings, messages to answer, work waiting for you and what is failing. It runs even with checks off." checked={draft.brief_enabled ?? false} onChange={brief_enabled => change({ brief_enabled })} />
+      {draft.brief_enabled && (
+        <div className="space-y-3">
+          <Field label="Brief at">
+            <SimpleSelect label="Brief at" value={String(draft.brief_hour ?? 8)} onChange={value => change({ brief_hour: Number(value) })} options={hours(0, 23)} />
+          </Field>
+          <ToggleRow id="proactive-brief-voice" label="Also as a voice note" hint="On Telegram, after the text." checked={draft.brief_voice ?? false} onChange={brief_voice => change({ brief_voice })} />
+        </div>
+      )}
+      {!!saved.sources?.length && (
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium">What checks and briefs can read</legend>
+          <p className="text-[0.68rem] text-muted-foreground">Turned on, their read-only tools run in the background without asking. Tools set to Deny stay off.</p>
+          {saved.sources.map(source => (
+            <ToggleRow key={source.id} id={`proactive-source-${source.id}`} label={source.name} hint={source.read_tools ? `${source.read_tools} read-only ${source.read_tools === 1 ? 'tool' : 'tools'}` : 'No read-only tools; reconnect it if it should have some.'} checked={reads.includes(source.id)} onChange={on => toggleSource(source.id, on)} />
+          ))}
+        </fieldset>
+      )}
+      {!!saved.notes?.length && (
+        <div className="space-y-1">
+          <p className="text-xs font-medium">Your agent's pending notes</p>
+          <ul className="space-y-1">
+            {saved.notes.map(note => (
+              <li key={note.id} className="flex items-start justify-between gap-3 text-[0.68rem]">
+                <span>{note.content}</span>
+                <button type="button" onClick={() => void forget(note.id)} className="shrink-0 text-violet-soft underline-offset-2 hover:underline" aria-label={`Delete note: ${note.content}`}>Delete</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="text-[0.68rem] text-muted-foreground">
-        Quiet hours in Notifications also apply. Tools from connected services are used only if they are marked read-only and set to Allow in Tools; reconnect a service connected earlier so it is recognized.
+        Quiet hours in Notifications also apply to checks, not to the brief. Only tools a service marks as read-only are used in the background.
         The daily limit needs a model with a known price.
         {!saved.telegram && ' Link Telegram in Channels to be told there.'}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" size="sm" variant="outline" onClick={() => void check()} disabled={dirty}>Check now</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => void check(true)} disabled={dirty}>Brief me now</Button>
         <span className="text-[0.68rem] text-muted-foreground" aria-live="polite">
           {checked || (saved.last_check_at ? `Last check ${relativeTime(saved.last_check_at)}` : 'No checks yet')}
         </span>

@@ -59,6 +59,8 @@ CATALOG: dict[str, ToolInfo] = {tool.name: tool for tool in (
     ToolInfo("install_skill", "Copy skill files", "Copy the files of a skill you approved into the sandbox, to run its scripts.", "Skills"),
     ToolInfo("propose_skill", "Propose skills", "Write a skill for you to review. Nothing uses it until you approve it.", "Skills"),
     ToolInfo("import_skill", "Import skills", "Download a skill from GitHub for you to review.", "Skills"),
+    ToolInfo("keep_note", "Keep a note", "Add something to follow up on to the agent's pending notes.", "Memory"),
+    ToolInfo("close_note", "Close a note", "Remove a settled pending note.", "Memory"),
     ToolInfo("read_memory", "Read memory", "Open a topic of an agent's notes.", "Memory"),
     ToolInfo("update_memory", "Update memory", "Change an agent's persistent notes.", "Memory"),
 )}

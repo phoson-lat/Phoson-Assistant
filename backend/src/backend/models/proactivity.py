@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, false, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models.user import Base
@@ -26,3 +26,17 @@ class Proactivity(Base):
     next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_suggested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    brief_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    brief_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=8, server_default="8")
+    brief_voice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    last_brief_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentNote(Base):
+    """Something the primary agent means to follow up on."""
+    __tablename__ = "agent_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    content: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

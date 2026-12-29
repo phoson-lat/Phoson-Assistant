@@ -934,12 +934,24 @@ export type ProactivitySettings = {
   start_hour: number
   end_hour: number
   daily_budget_usd: number
+  brief_enabled?: boolean
+  brief_hour?: number
+  brief_voice?: boolean
+  background_sources?: number[]
 }
 
-export type Proactivity = ProactivitySettings & { last_check_at: string | null; conversation_id: number | null; telegram: boolean }
+export type Proactivity = ProactivitySettings & {
+  last_check_at: string | null
+  conversation_id: number | null
+  telegram: boolean
+  sources?: { id: number; name: string; icon: string | null; read_tools: number }[]
+  notes?: { id: number; content: string; created_at: string }[]
+}
 
 export const getProactivity = () => request<Proactivity>('/proactivity')
 export const saveProactivity = (settings: ProactivitySettings) => request<Proactivity>('/proactivity', { method: 'PUT', body: JSON.stringify(settings) })
+export const briefNow = () => request<Proactivity>('/proactivity/brief', { method: 'POST' })
+export const deleteNote = (id: number) => request<null>(`/proactivity/notes/${id}`, { method: 'DELETE' })
 export const checkNow = () => request<Proactivity>('/proactivity/check', { method: 'POST' })
 
 export const transcriptionModels = (provider: 'openrouter' | 'groq') => request<string[]>(`/voice/models?provider=${provider}`)
