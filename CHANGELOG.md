@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.23] - 2026-12-29
 
 ### Added
 - Background checks can read the services you choose: turn on each one in Settings → Proactivity.
