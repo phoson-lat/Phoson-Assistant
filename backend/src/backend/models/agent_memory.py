@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models import agent as _agent  # noqa: F401  (registers the agents table for the foreign key)
@@ -47,3 +47,15 @@ class MemoryRevision(Base):
     # "agent" or "user".
     author: Mapped[str] = mapped_column(String(8), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MemoryLearning(Base):
+    """Whether a user's agent learns from their conversations on its own, and when it last did."""
+    __tablename__ = "memory_learning"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    # Where the reviews run, so what they did can be read.
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("conversations.id", ondelete="SET NULL"))
+    last_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_tidy_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -7,6 +7,7 @@ All notable changes to Phoson Assistant are documented in this file.
 ### Added
 - Agent memory by topics: agents keep the details of a project or a person apart and open them when needed. Read, edit and delete them from the agent's memory.
 - A history of memory changes, with undo.
+- The agent learns from your conversations on its own once you have been quiet for a while, and tidies its memory at night. Turn it off in Settings → Autonomy & safety.
 
 ## [0.1.21] - 2026-12-28
 

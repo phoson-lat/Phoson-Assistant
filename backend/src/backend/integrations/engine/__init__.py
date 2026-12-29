@@ -161,6 +161,8 @@ class EngineConfig:
     allow_task_creation: bool = field(default=True, repr=False)
     # A background check: only tools that read, and only those the user allows without asking.
     read_only: bool = field(default=False, repr=False)
+    # A memory review: only the memory tools.
+    memory_only: bool = field(default=False, repr=False)
     # The user's tool policies by tool name ("allow", "ask" or "deny"); unlisted tools are allowed.
     tool_policies: Mapping[str, str] = field(default_factory=dict, repr=False)
     # low…max, or None for the model's own default. Adapters without the setting ignore it.
@@ -351,6 +353,9 @@ class EngineRuntime:
         tools = [_off_loop(tool) for tool in tools if policies.get(tool.name) != "deny"]
         if config.read_only:
             tools = _read_only(tools, policies)
+        if config.memory_only:
+            from backend.memory_learning import TOOLS
+            tools = [tool for tool in tools if tool.name in TOOLS]
         names = {tool.name for tool in tools}
         served = [tool for tool in tools if tool.name.startswith(mcp.PREFIX)]
         loading = {"plugins": [deferred.Deferred(served)], "tool_budget_tokens": deferred.budget()} if served else {}
