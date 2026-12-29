@@ -4,7 +4,9 @@ import { listMcpServers, type McpServer } from '@/lib/api'
 
 /* The icons of the connected MCP servers by name, shared by the chat and Integrations. */
 
-let icons: Record<string, string> = {}
+// Without a prototype: a server may be called "constructor".
+const none = (): Record<string, string> => Object.create(null)
+let icons = none()
 let asked = false
 // Bumped by every newer list and by sign-out, so an older answer still on its way is dropped.
 let generation = 0
@@ -12,7 +14,7 @@ const listeners = new Set<() => void>()
 
 function replace(next: Record<string, string>) {
   if (Object.keys(next).length === Object.keys(icons).length && Object.entries(next).every(([name, icon]) => icons[name] === icon)) return
-  icons = next
+  icons = Object.assign(none(), next)
   listeners.forEach(listener => listener())
 }
 
@@ -20,6 +22,17 @@ function replace(next: Record<string, string>) {
 export function rememberServerIcons(servers: Pick<McpServer, 'name' | 'icon'>[]) {
   generation += 1
   replace(Object.fromEntries(servers.flatMap(server => (server.icon ? [[server.name, server.icon]] : []))))
+}
+
+/** One server changed; the rest of the list is as it was. */
+export function rememberServerIcon({ name, icon }: Pick<McpServer, 'name' | 'icon'>) {
+  generation += 1
+  // A list still on its way is now old, so it may be asked for again.
+  asked = false
+  const next = { ...icons }
+  if (icon) next[name] = icon
+  else delete next[name]
+  replace(next)
 }
 
 export function forgetServerIcons() {
