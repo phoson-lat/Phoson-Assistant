@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-import { getPreferences, updatePreferences } from '@/lib/api'
+import { updatePreferences } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { deviceTimeZone } from './preferences'
 
@@ -13,8 +13,8 @@ export function useDeviceTimeZone() {
   useEffect(() => {
     const zone = deviceTimeZone()
     if (userId === undefined || zone === 'UTC') return
-    getPreferences()
-      .then(saved => (saved.timezone_confirmed === false && saved.timezone === 'UTC' ? updatePreferences({ timezone: zone }) : null))
+    // The server keeps a zone someone chose.
+    updatePreferences({ device_timezone: zone })
       .catch(() => {}) // Tried again the next time the app opens.
   }, [userId])
 }

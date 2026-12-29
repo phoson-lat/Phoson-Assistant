@@ -72,4 +72,8 @@ def test_remembers_that_the_time_zone_was_chosen(world):
     assert preferences.get_preferences(user).timezone_confirmed is False
     preferences.patch_preferences(UserPreferencesPatch(language="es"), user)
     assert preferences.get_preferences(user).timezone_confirmed is False
+    device = UserPreferencesPatch(device_timezone="America/Mexico_City")
+    assert preferences.patch_preferences(device, user)["timezone"] == "America/Mexico_City"
     assert preferences.patch_preferences(UserPreferencesPatch(timezone="UTC"), user)["timezone_confirmed"] is True
+    # A choice stands, even one saved while the device's zone was on its way.
+    assert preferences.patch_preferences(device, user)["timezone"] == "UTC"

@@ -227,6 +227,8 @@ export type UserPreferences = {
 export type UserPreferencesPatch = {
   language?: string
   timezone?: string
+  /** Applied by the server only while no zone has been chosen. */
+  device_timezone?: string
   notifications?: { enabled?: boolean; quiet_hours?: QuietHours | null }
 }
 

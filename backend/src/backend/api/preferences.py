@@ -31,9 +31,12 @@ def patch_preferences(payload: UserPreferencesPatch, user: CurrentUser = Depends
         patch = payload.model_dump(mode="json", exclude_unset=True)
         if "notifications" in patch:
             value["notifications"].update(patch.pop("notifications"))
+        device = patch.pop("device_timezone", None)
         value.update(patch)
         if "timezone" in patch:
             value["timezone_confirmed"] = True
+        elif device and not value["timezone_confirmed"] and value["timezone"] == "UTC":
+            value["timezone"] = device
         value = UserPreferences.model_validate(value).model_dump(mode="json")
         if record is None:
             record = UserPreferencesRecord(user_id=user.id, preferences=value)
