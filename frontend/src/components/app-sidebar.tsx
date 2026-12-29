@@ -42,7 +42,7 @@ const rowClass = (active?: boolean) =>
     active ? 'bg-[var(--phoson-surface-2)] text-foreground' : 'text-foreground/85 dashboard-hover',
   )
 
-type SidebarItem = { id: string; title: string; channel: ChannelId; updated: string; unread?: boolean; deletable?: boolean }
+type SidebarItem = { id: string; title: string; channel: ChannelId | 'auto'; updated: string; unread?: boolean; deletable?: boolean }
 
 /** The row's link: title, channel and either the unread dot or the last activity. */
 function ConversationLink({ thread, onNavigate, trailing, reserve }: { thread: SidebarItem; onNavigate?: () => void; trailing?: ReactNode; reserve?: string }) {
@@ -180,7 +180,7 @@ export function AppSidebar({ mobile = false, open = false, onDismiss, collapsed 
   const { conversations } = useConversations()
   // Signed in: the real conversations; development preview: the sample threads.
   const items: SidebarItem[] = user
-    ? conversations.map(item => ({ id: String(item.id), title: item.title, channel: 'web', updated: relativeTime(item.updatedAt), deletable: true }))
+    ? conversations.map(item => ({ id: String(item.id), title: item.title, channel: item.channel ?? 'web', updated: relativeTime(item.updatedAt), deletable: true }))
     : threads
   const { section: settingsSection, open: openSettings } = useSettingsDialog()
   // Close the mobile drawer with Escape (in addition to the overlay).

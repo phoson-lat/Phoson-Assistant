@@ -247,11 +247,6 @@ describe('SettingsDialog', () => {
       expect(screen.getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'true')
     })
 
-    it('labels server-less sections as previews', () => {
-      renderSettings('/settings/data')
-      expect(screen.getByText(/not connected to the server yet/i)).toBeInTheDocument()
-    })
-
     it('opens old /settings links as the modal, mapping the former profile section to the account', () => {
       renderSettings('/settings/profile')
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()

@@ -96,6 +96,8 @@ class NotificationPreferencesPatch(StrictModel):
 class UserPreferences(StrictModel):
     language: str = Field(default="en", min_length=2, max_length=35)
     timezone: str = "UTC"
+    # Whether someone chose the time zone; until then the app takes the device's.
+    timezone_confirmed: bool = False
     notifications: NotificationPreferences = Field(default_factory=NotificationPreferences)
 
     @field_validator("language")

@@ -9,6 +9,15 @@ All notable changes to Phoson Assistant are documented in this file.
 - A morning brief at the hour you choose, on Telegram, optionally also as a voice note.
 - Your agent keeps pending notes that its checks follow up on; see and delete them in Settings → Proactivity.
 
+### Changed
+- The time zone is taken from your device until you choose one; before, it stayed on UTC.
+
+### Fixed
+- The sidebar lists your conversations from the server, so those from other browsers, Telegram and the agent's own runs show up.
+
+### Removed
+- Settings → Data, which was a mock-up: its export and delete buttons did nothing.
+
 ## [0.1.22] - 2026-12-29
 
 ### Added
