@@ -275,6 +275,12 @@ function Conversation({ id }: { id: number }) {
   const title = listed?.title ?? 'Conversation'
   const channel = useChannel(id, listed?.channel)
 
+  // How many messages were already there: only one sent from now on moves the view. An anchor in the
+  // history would be jumped to whenever rows are swapped.
+  const loaded = useRef<number | null>(null)
+  if (load !== 'ready') loaded.current = null
+  else loaded.current ??= messages.length
+
   if (load === 'not-found') {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
@@ -283,6 +289,32 @@ function Conversation({ id }: { id: number }) {
           Start a new conversation
         </Link>
       </div>
+    )
+  }
+
+  const error = failure && <TurnError message={failure} />
+  // One list, keyed by position: the reply being written and the saved one are then the same row, and
+  // a message that gets its server id is not remounted. Either would lose the reader's place.
+  const rows = messages.map((message, i) => {
+    const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
+    return (
+      <ReplyFilesProvider key={i} files={messageFiles.get(message.id) ?? NO_FILES}>
+        <MessageScrollerItem id={`turn-${i}`} anchor={message.role === 'user' && loaded.current !== null && i >= loaded.current}>
+          <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
+          {!pending && i === messages.length - 1 && error}
+        </MessageScrollerItem>
+      </ReplyFilesProvider>
+    )
+  })
+  if (pending) {
+    // Files a reply names are copied when it is saved: until then they show as on their way.
+    rows.push(
+      <ReplyFilesProvider key={messages.length} files={files} waiting>
+        <MessageScrollerItem id={`turn-${messages.length}`}>
+          <PendingReplyView reply={pending} />
+          {error}
+        </MessageScrollerItem>
+      </ReplyFilesProvider>,
     )
   }
 
@@ -306,31 +338,7 @@ function Conversation({ id }: { id: number }) {
                 </Button>
               </div>
             )}
-            {messages.map((message, i) => {
-              const parts = message.role === 'assistant' ? (message.parts ?? partsFor(turnParts, messages, i)) : undefined
-              return (
-                // By position: the thread only grows at its end, and a message changes id once saved,
-                // which would remount it and lose the reader's place.
-                <ReplyFilesProvider key={i} files={messageFiles.get(message.id) ?? NO_FILES}>
-                  <MessageScrollerItem id={`turn-${i}`} anchor={message.role === 'user'}>
-                    <Message message={toChatMessage(message)} onDecide={noop} body={parts && <ReplyParts parts={parts} />} attachments={listedAttachments(message)} />
-                  </MessageScrollerItem>
-                </ReplyFilesProvider>
-              )
-            })}
-            {/* Files a reply names are copied when it is saved: until then they show as on their way. */}
-            {pending && (
-              <ReplyFilesProvider files={files} waiting>
-                <MessageScrollerItem id="pending">
-                  <PendingReplyView reply={pending} />
-                </MessageScrollerItem>
-              </ReplyFilesProvider>
-            )}
-            {failure && (
-              <MessageScrollerItem id="failure">
-                <TurnError message={failure} />
-              </MessageScrollerItem>
-            )}
+            {rows}
         </MessageScroller>
         <BrowserLive conversationId={id} steps={browserSteps(pending?.parts)} />
       </div>

@@ -82,6 +82,33 @@ describe('LiveChat', () => {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
   })
 
+  it('keeps the reply in its row when it is saved, and anchors no earlier message', async () => {
+    rememberConversation()
+    const stream = openSseResponse()
+    mockServer({
+      'GET /api/conversations/7/messages': [ok([userMessage(9, 'Hello'), agentMessage(10, 'Hi!')]), ok([userMessage(9, 'Hello'), agentMessage(10, 'Hi!'), userMessage(11, 'Tell me a joke'), agentMessage(12, 'A joke.')])],
+      'POST /api/conversations/7/messages': { status: 202, body: userMessage(11, 'Tell me a joke') },
+      'GET /api/conversations/7/messages/11/task': ok({ id: 5, status: 'queued', attempts: 0 }),
+      'GET /api/worker-tasks/5/events': () => stream.response,
+    })
+    const { container } = renderChat('/chat/7')
+    await screen.findByText('Hi!')
+    typeAndSend('Tell me a joke')
+    await act(async () => stream.push(sse(1, 'attempt.started', { attempt: 1 }) + sse(2, 'assistant.delta', { attempt: 1, content: 'A joke.' })))
+    await screen.findByText('A joke.')
+    const row = () => container.querySelector('[data-message-id="turn-3"]')
+    const writing = row()
+
+    await act(async () => {
+      stream.push(sse(3, 'assistant.completed', { attempt: 1, content: 'A joke.' }))
+      stream.close()
+    })
+
+    await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).toBeNull())
+    expect(row()).toBe(writing)
+    expect([...container.querySelectorAll('[data-scroll-anchor="true"]')].map(item => item.getAttribute('data-message-id'))).toEqual(['turn-2'])
+  })
+
   it('shows partial text while streaming and blocks sending until the reply finishes', async () => {
     rememberConversation()
     const stream = openSseResponse()
