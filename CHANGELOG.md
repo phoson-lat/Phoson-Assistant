@@ -2,7 +2,7 @@
 
 All notable changes to Phoson Assistant are documented in this file.
 
-## [Unreleased]
+## [0.1.24] - 2026-12-29
 
 ### Changed
 - The notice of a new release sits at the foot of the sidebar, with a button that opens where to update; it no longer covers the top of the page.
