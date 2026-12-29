@@ -100,3 +100,30 @@ class AgentMemoryUpdate(BaseModel):
 
     content: str
     version: int = Field(ge=0)
+
+
+class MemoryTopicView(BaseModel):
+    name: str
+    content: str
+    version: int
+    updated_at: datetime
+    limit: int
+
+
+class MemoryTopicUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60)
+    # Empty deletes the topic.
+    content: str
+    # The version that was read; 0 for a new topic.
+    version: int = Field(ge=0)
+
+
+class MemoryChangeView(BaseModel):
+    id: int
+    topic: str | None
+    before: str
+    after: str
+    author: str
+    created_at: datetime

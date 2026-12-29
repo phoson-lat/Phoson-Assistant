@@ -13,6 +13,7 @@ import {
   ApiError, createAgent, deleteAgent, getAgentMemory, getUsage, listAgents, listProviderConnections, listProviderModels, saveAgentMemory, updateAgent,
   type Agent, type AgentInput, type AgentMemory, type AgentUsage, type ProviderConnection, type ProviderModel,
 } from '@/lib/api'
+import { MemoryTopics } from './MemoryTopics'
 import { relativeTime } from '@/lib/conversations'
 import { costLabel, formatTokens } from '@/lib/usage'
 import { cn } from '@/lib/utils'
@@ -234,7 +235,7 @@ function MemoryDialog({ agent, onOpenChange, onSaved }: { agent?: Agent; onOpenC
 
   return (
     <Dialog open={agent !== undefined} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{agent ? `${agent.name}'s memory` : 'Memory'}</DialogTitle>
           <DialogDescription>
@@ -283,6 +284,7 @@ function MemoryDialog({ agent, onOpenChange, onSaved }: { agent?: Agent; onOpenC
             </DialogFooter>
           </form>
         )}
+        {agent && memory && <MemoryTopics agentId={agent.id} onUndone={() => setReloadKey(key => key + 1)} />}
       </DialogContent>
     </Dialog>
   )

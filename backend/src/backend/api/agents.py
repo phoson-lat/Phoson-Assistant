@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from backend.agents.memory import MAX_MEMORY_CHARS, check_size, lock_memory, read_memory
+from backend.agents.memory import (
+    MAX_MEMORY_CHARS, MAX_TOPIC_CHARS, Changed, check_size, find_topic, history, lock_memory, read_memory, topics, undo, write,
+)
 from backend.agents.service import (
     MAX_AGENTS, AgentActivity, agent_activity, agent_count, find_agent_by_name, find_owned_agent, list_agents,
 )
@@ -14,7 +16,9 @@ from backend.infrastructure.database.session import SessionLocal
 from backend.models.agent import Agent
 from backend.models.delegated_task import DelegatedTask
 from backend.models.provider_connection import ProviderConnection
-from backend.schemas.agent import AgentCreate, AgentMemoryUpdate, AgentMemoryView, AgentUpdate, AgentView
+from backend.schemas.agent import (
+    AgentCreate, AgentMemoryUpdate, AgentMemoryView, AgentUpdate, AgentView, MemoryChangeView, MemoryTopicUpdate, MemoryTopicView,
+)
 from backend.schemas.auth import CurrentUser
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -151,9 +155,65 @@ def put_agent_memory(agent_id: int, payload: AgentMemoryUpdate, user: CurrentUse
         memory = lock_memory(session, agent_id)
         if memory.version != payload.version:
             raise HTTPException(status_code=409, detail="The agent updated its memory while you were editing. Reload to see the latest notes.")
-        memory.content = content
-        memory.version += 1
+        write(session, agent_id, None, lambda _: content, author="user")
         session.flush()
         session.refresh(memory)
         return AgentMemoryView(content=memory.content, version=memory.version, updated_at=memory.updated_at,
                                limit=MAX_MEMORY_CHARS)
+
+
+def _owned_or_404(session, agent_id: int, user_id: int) -> None:
+    if find_owned_agent(session, agent_id, user_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+
+
+def _topic_views(session, agent_id: int) -> list[MemoryTopicView]:
+    return [MemoryTopicView(name=item.name, content=item.content, version=item.version, updated_at=item.updated_at,
+                            limit=MAX_TOPIC_CHARS) for item in topics(session, agent_id)]
+
+
+@router.get("/{agent_id}/memory/topics", response_model=list[MemoryTopicView])
+def get_memory_topics(agent_id: int, user: CurrentUser = Depends(current_user)):
+    with SessionLocal() as session:
+        _owned_or_404(session, agent_id, user.id)
+        return _topic_views(session, agent_id)
+
+
+@router.put("/{agent_id}/memory/topics", response_model=list[MemoryTopicView])
+def put_memory_topic(agent_id: int, payload: MemoryTopicUpdate, user: CurrentUser = Depends(current_user)):
+    try:
+        with SessionLocal.begin() as session:
+            _owned_or_404(session, agent_id, user.id)
+            lock_memory(session, agent_id)
+            current = find_topic(session, agent_id, payload.name)
+            if (current.version if current else 0) != payload.version:
+                raise HTTPException(status_code=409, detail="That topic changed while you were editing. Reload to see it.")
+            write(session, agent_id, payload.name, lambda _: payload.content.strip(), author="user")
+            session.flush()
+            session.expire_all()
+            return _topic_views(session, agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.get("/{agent_id}/memory/history", response_model=list[MemoryChangeView])
+def get_memory_history(agent_id: int, user: CurrentUser = Depends(current_user)):
+    with SessionLocal() as session:
+        _owned_or_404(session, agent_id, user.id)
+        return [MemoryChangeView(id=item.id, topic=item.topic, before=item.before, after=item.after, author=item.author,
+                                 created_at=item.created_at) for item in history(session, agent_id)]
+
+
+@router.post("/{agent_id}/memory/history/{revision_id}/undo", status_code=204)
+def undo_memory_change(agent_id: int, revision_id: int, user: CurrentUser = Depends(current_user)):
+    try:
+        with SessionLocal.begin() as session:
+            _owned_or_404(session, agent_id, user.id)
+            undo(session, agent_id, revision_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except Changed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return Response(status_code=204)
