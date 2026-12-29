@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { useSettingsDialog } from '@/features/settings/SettingsDialog'
 import { useAgentModel } from '@/lib/agent-model'
-import { ApiError, createConversation, postMessageWithFiles, type Attachment, type ServerMessage } from '@/lib/api'
+import { ApiError, createConversation, getConversation, postMessageWithFiles, type Attachment, type ConversationSummary, type ServerMessage } from '@/lib/api'
 import { referencedPaths } from '@/lib/local-path'
 import { ReplyFilesProvider } from '@/features/files/reply-files'
 import { useConversations } from '@/lib/conversations'
@@ -250,6 +250,21 @@ function DeleteConversationButton({ id, title, busy }: { id: number; title: stri
   )
 }
 
+/** The sidebar holds only the latest conversations: an older one is asked for by itself. */
+function useChannel(id: number, listed?: ConversationSummary['channel']) {
+  const [fetched, setFetched] = useState<{ id: number; channel: ConversationSummary['channel'] }>()
+  useEffect(() => {
+    if (listed) return
+    let stale = false
+    // The server refuses the message if this fails.
+    getConversation(id).then(found => !stale && setFetched({ id, channel: found?.channel }), () => {})
+    return () => {
+      stale = true
+    }
+  }, [id, listed])
+  return listed ?? (fetched?.id === id ? fetched.channel : undefined)
+}
+
 function Conversation({ id }: { id: number }) {
   const { conversations } = useConversations()
   const { messages, turnParts, load, loadError, pending, failure, notice, dismissNotice, send, reload, stop, stopping } = useLiveConversation(id)
@@ -259,6 +274,7 @@ function Conversation({ id }: { id: number }) {
   const { scrollRef, contentRef, stick } = useStickToBottom<HTMLDivElement, HTMLDivElement>(load)
   const listed = conversations.find(item => item.id === id)
   const title = listed?.title ?? 'Conversation'
+  const channel = useChannel(id, listed?.channel)
 
   // Your own message always brings the thread to its end; the reply then follows while you stay there.
   const lastRole = messages.at(-1)?.role
@@ -327,7 +343,7 @@ function Conversation({ id }: { id: number }) {
           </button>
         </div>
       )}
-      {listed?.channel === 'telegram' ? (
+      {channel === 'telegram' ? (
         // Stopping needs the reply's task, which exists once the message was accepted.
         <TelegramReadOnly onStop={pending && pending.phase !== 'sending' ? () => void stop() : undefined} stopping={stopping} />
       ) : (

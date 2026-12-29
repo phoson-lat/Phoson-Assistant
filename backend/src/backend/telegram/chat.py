@@ -43,7 +43,7 @@ def _conversation(session, bot: TelegramBot, first_text: str) -> Conversation:
     conversation = session.get(Conversation, bot.conversation_id) if bot.conversation_id else None
     if conversation is None or conversation.user_id != bot.user_id:
         title = " ".join(first_text.split())[:60] or "Telegram"
-        conversation = Conversation(user_id=bot.user_id, title=f"Telegram · {title}"[:200])
+        conversation = Conversation(user_id=bot.user_id, title=f"Telegram · {title}"[:200], channel=CHANNEL)
         session.add(conversation)
         session.flush()
         bot.conversation_id = conversation.id

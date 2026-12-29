@@ -314,6 +314,8 @@ export const getBrowserView = (conversationId: number, signal?: AbortSignal) =>
   request<BrowserView | null>(`/conversations/${conversationId}/browser`, { signal })
 
 export type ConversationSummary = { id: number; title: string | null; created_at: string; updated_at: string; channel: 'web' | 'telegram' | 'auto' }
+export const getConversation = (id: number) => request<ConversationSummary>(`/conversations/${id}`)
+
 export const listConversations = () => request<ConversationSummary[]>('/conversations')
 
 export const deleteConversation = (conversationId: number) => request<null>(`/conversations/${conversationId}`, { method: 'DELETE' })

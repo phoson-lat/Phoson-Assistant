@@ -47,6 +47,17 @@ describe('the conversation list', () => {
     expect(stored()).toEqual([9])
   })
 
+  it('asks for a conversation too old to be listed', async () => {
+    mockServer({
+      'GET /api/conversations': { status: 200, body: [] },
+      'GET /api/conversations/2': { status: 200, body: { id: 2, title: 'Old chat', created_at: at, updated_at: at, channel: 'telegram' } },
+      'GET /api/conversations/2/messages': { status: 200, body: [{ id: 13, conversation_id: 2, role: 'assistant', content: 'Hi!', created_at: at }] },
+    })
+    renderApp('/chat/2', <App />)
+
+    expect(await screen.findByText(/Reply in Telegram/)).toBeInTheDocument()
+  })
+
   it('offers no way to write into a Telegram conversation', async () => {
     mockServer({
       'GET /api/conversations': { status: 200, body: [{ id: 9, title: 'From Telegram', created_at: at, updated_at: at, channel: 'telegram' }] },

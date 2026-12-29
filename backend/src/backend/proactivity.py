@@ -329,7 +329,7 @@ def publish(session: Session, task: WorkerTask, reply: str) -> None:
         return  # Without Telegram it stays in the checks' conversation, in the web app.
     chat = session.get(Conversation, bot.conversation_id) if bot.conversation_id else None
     if chat is None or chat.user_id != bot.user_id:
-        chat = Conversation(user_id=bot.user_id, title="Telegram")
+        chat = Conversation(user_id=bot.user_id, title="Telegram", channel="telegram")
         session.add(chat)
         session.flush()
         bot.conversation_id = chat.id
